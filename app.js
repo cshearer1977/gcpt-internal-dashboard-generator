@@ -43,7 +43,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261201.9',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261201.10',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -107,13 +107,16 @@ function setView(view){
     if($('#filter-start-year').dataset.mode!==yearMode){optionList($('#filter-start-year'),years,years[0]);optionList($('#filter-end-year'),years,years.at(-1));$('#filter-start-year').dataset.mode=yearMode;}
   }
   $('#period2-filter-wrap').hidden=view!=='country_compare';
+  $('#geography-filter-wrap').hidden=view==='country_compare';
+  $('#period-filter-label').textContent=view==='country_compare'?'Period 1':'Period';
   $('#period-filter-wrap').hidden=['overview','half_totals','status_changes','additions_retirements','planned_retirements'].includes(view);
   document.querySelector('.visual-grid').classList.toggle('time-series-layout',isTimeSeries||view==='additions_retirements');
+  document.querySelector('.visual-grid').classList.toggle('country-compare-layout',view==='country_compare');
   updateTimeSeriesControls();
   const [title]=views.filter(v=>v[0]===view).map(v=>v[1]);$('#view-intro').innerHTML=`<h2>${title}</h2><p>${descriptions[view]}</p>`;renderView();}
 
 function updateTimeSeriesControls(){
-  $('#unit-filter-wrap').hidden=!['half_totals','status_changes','additions_retirements','planned_retirements'].includes(activeView)||$('#filter-metric').value!=='capacity_mw';
+  $('#unit-filter-wrap').hidden=!['half_totals','status_changes','additions_retirements','planned_retirements','country_compare'].includes(activeView)||$('#filter-metric').value!=='capacity_mw';
 }
 ['#filter-geography','#filter-metric','#filter-plant-type','#filter-period','#filter-period2','#filter-status','#filter-frequency','#filter-capacity-unit','#filter-start-period','#filter-end-period','#filter-start-year','#filter-end-year'].forEach(id=>$(id).addEventListener('change',()=>{updateTimeSeriesControls();renderView();}));
 
@@ -137,7 +140,7 @@ function drawBars(rows,type,markers=[]){
     const width=1100,height=390,pad={l:76,r:24,t:28,b:52};
     const values=rows.flatMap(r=>[Number(r.added)||0,Number(r.retired)||0,Number(r.net)||0]),min=Math.min(0,...values),max=Math.max(0,...values),spread=max-min||1;
     const x=i=>pad.l+(i+.5)*(width-pad.l-pad.r)/rows.length,y=v=>pad.t+(max-v)*(height-pad.t-pad.b)/spread,zero=y(0);
-    const slot=(width-pad.l-pad.r)/rows.length,barWidth=Math.max(2,Math.min(10,slot*.28)),step=Math.max(1,Math.ceil(rows.length/12));
+    const slot=(width-pad.l-pad.r)/rows.length,barWidth=Math.max(4,Math.min(22,slot*.6)),step=Math.max(1,Math.ceil(rows.length/12));
     const bars=rows.map((r,i)=>{const added=Number(r.added)||0,retired=Number(r.retired)||0,barX=x(i)-barWidth/2;return `<rect class="bar-added" x="${barX}" y="${Math.min(y(added),zero)}" width="${barWidth}" height="${Math.abs(zero-y(added))}"/><rect class="bar-retired" x="${barX}" y="${Math.min(y(retired),zero)}" width="${barWidth}" height="${Math.abs(zero-y(retired))}"/>`;}).join('');
     const points=rows.map((r,i)=>`${x(i)},${y(Number(r.net)||0)}`).join(' '),dots=rows.map((r,i)=>`<circle class="net-point" cx="${x(i)}" cy="${y(Number(r.net)||0)}" r="3"/>`).join('');
     const labels=rows.map((r,i)=>i%step===0||i===rows.length-1?`<text x="${x(i)}" y="${height-18}" text-anchor="middle">${r.label}</text>`:'').join('');
@@ -145,6 +148,24 @@ function drawBars(rows,type,markers=[]){
     panel.innerHTML=`<h3>Additions, retirements, and net change</h3><div class="chart-legend"><span><i class="legend-swatch added-swatch"></i>Added</span><span><i class="legend-swatch retired-swatch"></i>Retired</span><span><i class="legend-line"></i>Net change</span></div><div class="chart-tooltip" hidden></div><svg class="line-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Additions, retirements, and net change by year"><line class="grid" x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${height-pad.b}"/><line class="zero-line" x1="${pad.l}" y1="${zero}" x2="${width-pad.r}" y2="${zero}"/><text class="value-label" x="${pad.l-10}" y="${pad.t+4}" text-anchor="end">${formatNumber(max)}</text><text class="value-label" x="${pad.l-10}" y="${height-pad.b+4}" text-anchor="end">${formatNumber(min)}</text>${bars}<polyline class="net-series" points="${points}"/>${dots}${hits}${labels}</svg>`;
     const tooltip=panel.querySelector('.chart-tooltip');
     panel.querySelectorAll('.hit-point').forEach(hit=>{hit.addEventListener('pointerenter',()=>{tooltip.hidden=false;tooltip.textContent=hit.dataset.tooltip;});hit.addEventListener('pointermove',event=>{const box=panel.getBoundingClientRect();tooltip.style.left=`${event.clientX-box.left}px`;tooltip.style.top=`${event.clientY-box.top}px`;});hit.addEventListener('pointerleave',()=>{tooltip.hidden=true;});});
+    return;
+  }
+  if(type==='bar'){
+    const width=1100,height=360,pad={l:72,r:24,t:30,b:52};
+    const values=rows.map(r=>Number(r.value)||0),min=Math.min(0,...values),max=Math.max(0,...values),spread=max-min||1;
+    const slot=(width-pad.l-pad.r)/rows.length,x=i=>pad.l+(i+.5)*slot,y=v=>pad.t+(max-v)*(height-pad.t-pad.b)/spread,zero=y(0);
+    const barWidth=Math.max(4,Math.min(26,slot*.66)),step=Math.max(1,Math.ceil(rows.length/12));
+    const bars=rows.map((r,i)=>`<rect class="bar-retired" x="${x(i)-barWidth/2}" y="${Math.min(y(values[i]),zero)}" width="${barWidth}" height="${Math.max(1,Math.abs(zero-y(values[i])))}"/>`).join('');
+    const labels=rows.map((r,i)=>i%step===0||i===rows.length-1?`<text x="${x(i)}" y="${height-18}" text-anchor="middle">${r.label}</text>`:'').join('');
+    const hits=rows.map((r,i)=>`<rect class="hit-point" data-tooltip="${r.label}: ${formatNumber(r.value)} ${r.unit||''}" x="${x(i)-slot/2}" y="${pad.t}" width="${slot}" height="${height-pad.t-pad.b}"/>`).join('');
+    const milestoneLines=markers.map(m=>{const i=rows.findIndex(r=>String(r.label)===String(m.year));if(i<0)return '';return `<line class="milestone ${m.kind}" x1="${x(i)}" y1="${pad.t}" x2="${x(i)}" y2="${height-pad.b}"/><text class="milestone-label ${m.kind}" x="${x(i)+5}" y="${pad.t+14}">${m.label} ${m.year}</text>`;}).join('');
+    panel.innerHTML=`<h3>Planned retirements by year</h3><div class="chart-tooltip" hidden></div><svg class="line-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Planned retirements by year"><line class="grid" x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${height-pad.b}"/><line class="zero-line" x1="${pad.l}" y1="${zero}" x2="${width-pad.r}" y2="${zero}"/><text class="value-label" x="${pad.l-10}" y="${pad.t+4}" text-anchor="end">${formatNumber(max)}</text><text class="value-label" x="${pad.l-10}" y="${height-pad.b+4}" text-anchor="end">${formatNumber(min)}</text>${milestoneLines}${bars}${hits}${labels}</svg>`;
+    const tooltip=panel.querySelector('.chart-tooltip');
+    panel.querySelectorAll('.hit-point').forEach(hit=>{hit.addEventListener('pointerenter',()=>{tooltip.hidden=false;tooltip.textContent=hit.dataset.tooltip;});hit.addEventListener('pointermove',event=>{const box=panel.getBoundingClientRect();tooltip.style.left=`${event.clientX-box.left}px`;tooltip.style.top=`${event.clientY-box.top}px`;});hit.addEventListener('pointerleave',()=>{tooltip.hidden=true;});});
+    return;
+  }
+  if(type==='country-summary'){
+    panel.innerHTML='<h3>Countries by direction of change</h3><div class="direction-cards">'+rows.map(r=>`<div class="direction-card ${r.kind}"><strong>${formatNumber(r.value)}</strong><span>${r.label}</span></div>`).join('')+'</div>';
     return;
   }
   if(type==='line'){

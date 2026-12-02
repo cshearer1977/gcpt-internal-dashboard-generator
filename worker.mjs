@@ -6,7 +6,7 @@ const textDecoder=new TextDecoder();
 
 async function fetchText(path){
   const separator=path.includes('?')?'&':'?';
-  const response=await fetch(`${path}${separator}v=20261201.9`,{cache:'no-store'});
+  const response=await fetch(`${path}${separator}v=20261201.10`,{cache:'no-store'});
   if(!response.ok)throw new Error(`Could not load ${path}`);
   return response.text();
 }
@@ -164,16 +164,23 @@ elif view in ['additions_retirements','planned_retirements']:
         if len(netzero_years)==1 and low<=netzero_years[0]<=high:markers.append({'year':str(netzero_years[0]),'label':'Net zero','kind':'netzero'})
         result['cards']=[card(f'Planned retirement ({series_unit})',fmt(planned)),card('Coal phaseout',phaseout_label),card('Net zero',netzero_label),card('Years',f'{low}–{high}')]
         result['markers']=markers
-        result['chartType']='line';result['chart']=[{'label':str(r['year']),'value':r['Planned retirement'],'unit':series_unit} for _,r in p.iterrows()]
+        result['chartType']='bar';result['chart']=[{'label':str(r['year']),'value':r['Planned retirement'],'unit':series_unit} for _,r in p.iterrows()]
         result['columns']=[{'key':'year','label':'Year'},{'key':'Planned retirement','label':series_metric_name,'numeric':True}];result['rows']=records(p[['year','Planned retirement']])
 elif view=='country_compare':
     status=q['status'];p2=q['period2'];d=agg[(agg.analysis=='status')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==status)&(agg.geography.isin(countries))&(agg.period.isin([period,p2]))]
     p=d.pivot_table(index='geography',columns='period',values='value',aggfunc='sum',fill_value=0).reset_index().rename(columns={'geography':'country'})
     for c in [period,p2]:
         if c not in p:p[c]=0
-    p['Net change']=p[p2]-p[period];p=p.sort_values('Net change',ascending=False)
-    result['cards']=[card('Status',status),card('Period 1',period),card('Period 2',p2),card('Metric',metric_name)]
-    result['chart']=[{'label':r.country,'value':getattr(r,'_3',r[-1])} for r in p.head(15).itertuples()]
+    p['Net change']=p[p2]-p[period]
+    series_metric_name=metric_name;series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
+    if metric=='capacity_mw' and q.get('capacity_unit','mw')=='gw':
+        for c in [period,p2,'Net change']:p[c]=p[c]/1000
+        series_metric_name='Capacity (GW)';series_unit='GW'
+    first=float(p[period].sum());latest=float(p[p2].sum());net=latest-first;percent=net/first if first else 0
+    increased=int((p['Net change']>0).sum());decreased=int((p['Net change']<0).sum());unchanged=int((p['Net change']==0).sum())
+    p=p.sort_values('Net change',ascending=False)
+    result['cards']=[card(f'{period} ({series_unit})',fmt(first)),card(f'{p2} ({series_unit})',fmt(latest)),card(f'Net change ({series_unit})',fmt(net)),card('Percent change',f'{percent:.1%}')]
+    result['chartType']='country-summary';result['chart']=[{'label':'Increased','value':increased,'kind':'increased'},{'label':'Decreased','value':decreased,'kind':'decreased'},{'label':'No change','value':unchanged,'kind':'unchanged'}]
     result['columns']=[{'key':'country','label':'Country'},{'key':period,'label':period,'numeric':True},{'key':p2,'label':p2,'numeric':True},{'key':'Net change','label':'Net change','numeric':True}];result['rows']=records(p)
 elif view=='status_rank':
     status=q['status'];d=agg[(agg.analysis=='status')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==status)&(agg.period==period)&(agg.geography.isin(countries))][['geography','value']].rename(columns={'geography':'country'})
