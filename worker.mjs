@@ -6,7 +6,7 @@ const textDecoder=new TextDecoder();
 
 async function fetchText(path){
   const separator=path.includes('?')?'&':'?';
-  const response=await fetch(`${path}${separator}v=20261201.13`,{cache:'no-store'});
+  const response=await fetch(`${path}${separator}v=20261201.14`,{cache:'no-store'});
   if(!response.ok)throw new Error(`Could not load ${path}`);
   return response.text();
 }
@@ -156,6 +156,9 @@ elif view in ['additions_retirements','planned_retirements']:
         result['columns']=[{'key':'year','label':'Year'},{'key':'Added','label':'Added','numeric':True},{'key':'Retired','label':'Retired','numeric':True},{'key':'Net change','label':'Net change','numeric':True}];result['rows']=records(p[['year','Added','Retired','Net change']])
     else:
         planned=float(p['Planned retirement'].sum())
+        current_status=selected('status')
+        operating_capacity=float(current_status[(current_status.period==summary['latest_period'])&(current_status.category.isin(['operating','mothballed']))].value.sum())
+        if metric=='capacity_mw' and q.get('capacity_unit','mw')=='gw':operating_capacity/=1000
         c=commitments[commitments.geography.eq(geo)]
         def commitment_value(name):
             values=sorted(c.loc[c.commitment.eq(name),'year'].dropna().astype(int).unique().tolist())
@@ -165,7 +168,7 @@ elif view in ['additions_retirements','planned_retirements']:
         markers=[]
         if len(phaseout_years)==1 and low<=phaseout_years[0]<=high:markers.append({'year':str(phaseout_years[0]),'label':'Coal phaseout','kind':'phaseout'})
         if len(netzero_years)==1 and low<=netzero_years[0]<=high:markers.append({'year':str(netzero_years[0]),'label':'Net zero','kind':'netzero'})
-        result['cards']=[card(f'Planned retirement ({series_unit})',fmt(planned)),card('Coal phaseout',phaseout_label),card('Net zero',netzero_label),card('Years',f'{low}–{high}')]
+        result['cards']=[card(f'Planned retirement ({series_unit})',fmt(planned)),card(f'Currently operating + mothballed ({series_unit})',fmt(operating_capacity)),card('Coal phaseout',phaseout_label),card('Net zero',netzero_label),card('Years',f'{low}–{high}')]
         result['markers']=markers
         result['chartType']='bar';result['chart']=[{'label':str(r['year']),'value':r['Planned retirement'],'unit':series_unit} for _,r in p.iterrows()]
         result['columns']=[{'key':'year','label':'Year'},{'key':'Planned retirement','label':series_metric_name,'numeric':True}];result['rows']=records(p[['year','Planned retirement']])
@@ -231,17 +234,36 @@ elif view=='status_all':
         totals=[value/1000 for value in totals];series_unit='GW'
     first=counts[0] if counts else 0;latest=counts[-1] if counts else 0;percent=(latest-first)/first if first else 0
     result['cards']=[card(f'{display_periods[0] if display_periods else start} countries',f'{first:,}'),card(f'{display_periods[-1] if display_periods else end} countries',f'{latest:,}'),card('Net change',f'{latest-first:+,}'),card('Percent change',f'{percent:.1%}')]
-    result['chartType']='line';result['chart']=[{'label':label,'value':value,'unit':'countries'} for label,value in zip(display_periods,counts)]
+    result['chartType']='line-zero';result['chart']=[{'label':label,'value':value,'unit':'countries'} for label,value in zip(display_periods,counts)]
     total_row={'country':'Total',**dict(zip(display_periods,totals))};count_row={'country':'Total number of countries',**dict(zip(display_periods,counts))};rows=records(p[['country']+display_periods])+[total_row,count_row]
     result['columns']=[{'key':'country','label':'Country'}]+[{'key':c,'label':c,'numeric':True} for c in display_periods];result['rows']=rows
 elif view=='changes_all':
-    d=selected('change');d=d[~d.category.isin(['No change','[check]'])]
-    p=d.pivot_table(index='category',columns='period',values='value',aggfunc='sum',fill_value=0).reset_index()
-    ordered=[x for x in summary['historical_periods']+[summary['latest_period']] if x in p.columns]
-    p['Latest']=p[ordered[-1]] if ordered else 0;p=p.sort_values('Latest',ascending=False).drop(columns='Latest')
-    result['cards']=[card('Region',geo),card('Periods',f"{len(ordered)}"),card('Metric',metric_name),card('Plant type',pt)]
-    result['chart']=[{'label':str(row['category']).title(),'value':row[ordered[-1]] if ordered else 0} for _,row in p.head(15).iterrows()]
-    result['columns']=[{'key':'category','label':'Category'}]+[{'key':c,'label':c,'numeric':True} for c in ordered];result['rows']=records(p)
+    category=q['status'];frequency=q.get('frequency','annual');capacity_unit=q.get('capacity_unit','mw');ordered=summary['historical_periods']+[summary['latest_period']]
+    start=q.get('start_period',ordered[0]);end=q.get('end_period',ordered[-1]);start_i=ordered.index(start) if start in ordered else 0;end_i=ordered.index(end) if end in ordered else len(ordered)-1;low,high=sorted([start_i,end_i]);visible_periods=ordered[low:high+1]
+    if frequency=='annual':
+        visible_labels=[]
+        for period_name in visible_periods:
+            year=period_name[-4:]
+            if period_name.startswith('H2 ') or period_name==summary['latest_period']:
+                if year not in visible_labels:visible_labels.append(year)
+        analysis='annual_change'
+    else:
+        visible_labels=visible_periods;analysis='change'
+    d=agg[(agg.analysis==analysis)&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==category)&(agg.geography.isin(countries))][['geography','period','value']].copy();d['period']=d.period.astype(str)
+    p=d.pivot_table(index='geography',columns='period',values='value',aggfunc='sum',fill_value=0).reindex(index=countries,columns=visible_labels,fill_value=0).rename_axis('country').reset_index()
+    counts=[int((p[label].abs()>0).sum()) for label in visible_labels];totals=[float(p[label].sum()) for label in visible_labels]
+    series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
+    if metric=='capacity_mw' and capacity_unit=='gw':
+        for label in visible_labels:p[label]=p[label]/1000
+        totals=[value/1000 for value in totals];series_unit='GW'
+    p['Last period with activity']=p.apply(lambda row:next((label for label in reversed(visible_labels) if abs(float(row[label]))>0),'None'),axis=1)
+    first=counts[0] if counts else 0;latest=counts[-1] if counts else 0;percent=(latest-first)/first if first else 0
+    first_label=visible_labels[0] if visible_labels else start;last_label=visible_labels[-1] if visible_labels else end
+    result['cards']=[card(f'{first_label} countries',f'{first:,}'),card(f'{last_label} countries',f'{latest:,}'),card('Net change',f'{latest-first:+,}'),card('Percent change',f'{percent:.1%}')]
+    result['chartType']='line-zero';result['chart']=[{'label':label,'value':value,'unit':'countries'} for label,value in zip(visible_labels,counts)]
+    total_row={'country':'Total',**dict(zip(visible_labels,totals)),'Last period with activity':'—'};count_row={'country':'Total number of countries',**dict(zip(visible_labels,counts)),'Last period with activity':'—'}
+    rows=records(p[['country']+visible_labels+['Last period with activity']])+[total_row,count_row]
+    result['columns']=[{'key':'country','label':'Country'}]+[{'key':label,'label':label,'numeric':True} for label in visible_labels]+[{'key':'Last period with activity','label':'Last period with activity'}];result['rows']=rows
 json.dumps(result)
 `);
     self.postMessage({type:'result',id:message.id,data:JSON.parse(result)});
