@@ -6,7 +6,7 @@ const textDecoder=new TextDecoder();
 
 async function fetchText(path){
   const separator=path.includes('?')?'&':'?';
-  const response=await fetch(`${path}${separator}v=20261201.14`,{cache:'no-store'});
+  const response=await fetch(`${path}${separator}v=20261201.15`,{cache:'no-store'});
   if(!response.ok)throw new Error(`Could not load ${path}`);
   return response.text();
 }
@@ -46,7 +46,10 @@ agg=pd.read_csv(out/'dashboard_aggregates.csv', dtype={'period':str})
 rank=pd.read_csv(out/'status_rank_data.csv', dtype={'period':str})
 activity=pd.read_csv(out/'activity_by_year_data.csv', dtype={'year':str})
 commitments=pd.read_csv(out/'commitments.csv')
+units=pd.read_csv(out/'units_dashboard.csv')
 countries=sorted(rank['country'].dropna().astype(str).unique().tolist())
+region_column='Regions' if 'Regions' in units.columns else 'Geographies'
+activity_entities=sorted(set(countries)|set(agg.loc[agg.geography.astype(str).str.contains(' — ',regex=False),'geography'].dropna().astype(str)))
 release_year=int(summary['latest_period'][-4:])
 release_half=summary['latest_period'][:2]
 event_rows=agg[agg.analysis.eq('year_event')].copy()
@@ -66,7 +69,7 @@ json.dumps({'latest_period':summary['latest_period'],'periods':summary['historic
 'change_categories':sorted(agg.loc[(agg.analysis=='change')&(~agg.category.isin(['XXX','No change','[check]'])),'category'].dropna().astype(str).unique().tolist()),
 'addition_years':[str(y) for y in range(2000,actual_end+1)],
 'planned_years':[str(y) for y in range(planned_start,planned_end+1)],
-'countries':countries,'qa':summary['qa'],'latest_rows':summary['latest_rows'],'geography_count':summary['geography_count'],
+'countries':countries,'activity_entities':activity_entities,'qa':summary['qa'],'latest_rows':summary['latest_rows'],'geography_count':summary['geography_count'],
 'new_ids':summary['new_ids'],'missing_ids':summary['missing_ids'],'publish_ready':summary['publish_ready']})
 `);
     self.postMessage({type:'built',metadata:JSON.parse(metadataJson)});
@@ -207,8 +210,10 @@ elif view=='status_rank':
     result['chartType']='none'
     result['columns']=[{'key':'p1_rank','label':f'{period} rank','numeric':True},{'key':'p1_country','label':'Country'},{'key':'p1_value','label':f'{period} total','numeric':True},{'key':'p1_share','label':'Global share'},{'key':'p1_cumulative_share','label':'Cumulative share'},{'key':'p2_rank','label':f'{p2} rank','numeric':True},{'key':'p2_country','label':'Country'},{'key':'p2_value','label':f'{p2} total','numeric':True},{'key':'p2_share','label':'Global share'},{'key':'p2_cumulative_share','label':'Cumulative share'}];result['rows']=records(comparison)
 elif view=='activity':
-    activity_label=str(q.get('activity_year',summary['annual_periods'][-1]));year=activity_label[-4:];categories=['Newly proposed','Revived proposed','Started construction','Resumed construction','Newly operating','Retired','Cancelled']
-    d=agg[(agg.analysis=='annual_change')&(agg.period.astype(str)==str(year))&(agg.metric==metric)&(agg.plant_type==pt)&(agg.geography.isin(countries))&(agg.category.isin(categories))][['geography','category','value']].copy()
+    activity_label=str(q.get('activity_year',summary['annual_periods'][-1]));year=activity_label[-4:];categories=['Newly proposed','Revived proposed','Permitted','Started construction','Resumed construction','Newly operating','Retired','Cancelled']
+    d=agg[(agg.analysis=='annual_change')&(agg.period.astype(str)==str(year))&(agg.metric==metric)&(agg.plant_type==pt)&(agg.geography.isin(activity_entities))&(agg.category.isin(categories))][['geography','category','value']].copy()
+    permitted=agg[(agg.analysis=='permit')&(agg.period.astype(str)==str(year))&(agg.metric==metric)&(agg.plant_type==pt)&(agg.geography.isin(activity_entities))][['geography','category','value']].copy()
+    d=pd.concat([d,permitted],ignore_index=True)
     d.loc[d.category.eq('Retired'),'value']=d.loc[d.category.eq('Retired'),'value'].abs()
     p=d.pivot_table(index='geography',columns='category',values='value',aggfunc='sum',fill_value=0).reindex(columns=categories,fill_value=0).reset_index().rename(columns={'geography':'country'})
     p['Total activity']=p[categories].sum(axis=1);p=p[p['Total activity']>0].sort_values(['Total activity','country'],ascending=[False,True]).reset_index(drop=True);p['rank']=p.index+1
@@ -220,6 +225,35 @@ elif view=='activity':
     result['cards']=[card('Period',activity_label),card(f'Total activity ({series_unit})',fmt(total)),card('Countries',f"{len(p):,}"),card('Top country',top)]
     result['chartType']='stacked';result['series']=categories;result['chart']=[{'label':row['country'],'values':{c:row[c] for c in categories},'unit':series_unit} for _,row in p.head(15).iterrows()]
     cols=['rank','country']+categories+['Total activity'];result['columns']=[{'key':c,'label':c,'numeric':c!='country'} for c in cols];result['rows']=records(p[cols])
+elif view=='age':
+    status=q['status'];capacity_unit=q.get('capacity_unit','mw');u=units.copy()
+    membership=u[region_column].fillna('').astype(str).str.split(' | ',regex=False).apply(lambda labels:geo in labels)
+    u=u[membership]
+    if pt!='All':u=u[u['Plant type'].eq(pt)]
+    normalized_status=u['Status'].fillna('').astype(str).str.lower()
+    if status=='Operating + Mothballed':u=u[normalized_status.isin(['operating','mothballed'])]
+    elif status=='All proposed':u=u[normalized_status.isin(['announced','pre-permit','permitted'])]
+    elif status=='All development':u=u[normalized_status.isin(['announced','pre-permit','permitted','construction'])]
+    elif status=='Shelved + Cancelled':u=u[normalized_status.isin(['shelved','cancelled'])]
+    else:u=u[normalized_status.eq(str(status).lower())]
+    u['age']=pd.to_numeric(u['Plant age (years)'],errors='coerce');u=u[u.age.notna()&u.age.ge(0)].copy()
+    u['technology']=u['Combustion technology'].fillna('unknown').astype(str).str.strip().replace('','unknown')
+    bounds=list(range(0,81,5));labels=[f'{lo}–{lo+5}' if lo==0 else f'{lo+1}–{lo+5}' for lo in bounds]+['86+']
+    u['age_band']=pd.cut(u.age,bins=[-0.001]+[x+5 for x in bounds]+[float('inf')],labels=labels,right=True)
+    technologies=['subcritical','supercritical','ultra-supercritical','unknown','IGCC']
+    extras=[x for x in sorted(u.technology.dropna().unique()) if x not in technologies];technologies+=extras
+    if metric=='capacity_mw':grouped=u.groupby(['age_band','technology'],observed=False)['Capacity (MW)'].sum()
+    elif metric=='units':grouped=u.groupby(['age_band','technology'],observed=False)['GEM unit/phase ID'].nunique()
+    else:grouped=u.groupby(['age_band','technology'],observed=False)['GEM location ID'].nunique()
+    table=grouped.unstack(fill_value=0).reindex(index=labels,columns=technologies,fill_value=0)
+    series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
+    if metric=='capacity_mw' and capacity_unit=='gw':table=table/1000;series_unit='GW'
+    table['Total']=table.sum(axis=1);table=table.reset_index().rename(columns={'age_band':'Age range (years)'})
+    average=float(u.age.mean()) if len(u) else 0;median=float(u.age.median()) if len(u) else 0
+    decade=u.age.apply(lambda age:'50+' if age>=50 else f'{int(age//10)*10}–{int(age//10)*10+9}');mode=(decade.value_counts().index[0] if len(decade) else '—')
+    total=float(table['Total'].sum());result['cards']=[card('Average age',f'{average:.1f} years'),card('Median age',f'{median:.1f} years'),card('Most common age range',mode),card(f'Total ({series_unit})',fmt(total))]
+    result['chartType']='stacked';result['series']=technologies;result['chart']=[{'label':row['Age range (years)'],'values':{c:row[c] for c in technologies},'unit':series_unit} for _,row in table.iterrows()]
+    cols=['Age range (years)']+technologies+['Total'];result['columns']=[{'key':c,'label':c.title() if c not in ['IGCC','Age range (years)'] else c,'numeric':c!='Age range (years)'} for c in cols];result['rows']=records(table[cols])
 elif view=='status_all':
     status=q['status'];frequency=q.get('frequency','half_year');capacity_unit=q.get('capacity_unit','mw');ordered=summary['historical_periods']+[summary['latest_period']]
     start=q.get('start_period',ordered[0]);end=q.get('end_period',ordered[-1]);start_i=ordered.index(start) if start in ordered else 0;end_i=ordered.index(end) if end in ordered else len(ordered)-1;low,high=sorted([start_i,end_i]);visible_periods=ordered[low:high+1]

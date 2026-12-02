@@ -427,10 +427,17 @@ def main() -> None:
     permit_base["category"] = "Permitted"
     year_event_frames = []
     for source_column in ["Start year", "Retired year", "Planned retirement"]:
-        event = units[[
+        event_columns = [
             "GEM unit/phase ID", "GEM location ID", "Capacity (MW)",
             "Plant type", source_column,
-        ]].copy()
+        ]
+        if source_column == "Planned retirement":
+            event_columns.append("Coal phaseout commitment")
+        event = units[event_columns].copy()
+        if source_column == "Planned retirement":
+            planned_year = pd.to_numeric(event[source_column], errors="coerce")
+            phaseout_year = pd.to_numeric(event["Coal phaseout commitment"], errors="coerce")
+            event = event[phaseout_year.isna() | planned_year.ne(phaseout_year)]
         event["period"] = pd.to_numeric(event[source_column], errors="coerce")
         upper_year = 2100 if source_column == "Planned retirement" else int(latest_year)
         event = event[event["period"].between(2000, upper_year, inclusive="both")]
