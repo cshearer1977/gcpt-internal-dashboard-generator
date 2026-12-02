@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Generate the internal GCPT dashboard privately in your browser.">
   <title>GCPT internal dashboard generator</title>
-  <link rel="stylesheet" href="styles.css?v=20261201.5">
+  <link rel="stylesheet" href="styles.css?v=20261201.6">
   <style>.download-button{margin-left:auto;border:1px solid #16877a;border-radius:8px;padding:9px 14px;background:#fff;color:#16877a;font:inherit;font-size:.88rem;font-weight:750;cursor:pointer}.download-button:hover{background:#dff3ef}.visual-grid.time-series-layout{grid-template-columns:1fr}.visual-grid.time-series-layout .chart-panel,.visual-grid.time-series-layout .table-panel{grid-column:1}.chart-panel{position:relative}.chart-tooltip{position:absolute;z-index:5;pointer-events:none;padding:8px 10px;border-radius:7px;background:#12344d;color:#fff;font-size:.8rem;font-weight:700;box-shadow:0 5px 16px rgba(18,52,77,.25);transform:translate(12px,-115%);white-space:nowrap}.line-chart{display:block;width:100%;min-width:620px;height:auto;min-height:340px}.line-chart .grid{stroke:#d8e2e8;stroke-width:1}.line-chart .series{fill:none;stroke:#16877a;stroke-width:3}.line-chart .point{fill:#16877a}.line-chart .hit-point{fill:transparent;cursor:crosshair}.line-chart text{fill:#607482;font-size:11px}.line-chart .value-label{fill:#12344d;font-weight:700}@media(max-width:620px){.download-button{width:100%;margin-left:0}.line-chart{min-width:560px}}</style>
 </head>
 <body>
@@ -48,7 +48,7 @@
             <label>Metric<select id="filter-metric"><option value="capacity_mw">Capacity (MW)</option><option value="units">Units</option><option value="power_stations">Power stations</option></select></label>
             <label>Plant type<select id="filter-plant-type"><option>All</option><option>Grid</option><option>Captive</option></select></label>
             <label id="period-filter-wrap">Period<select id="filter-period"></select></label>
-            <label id="status-filter-wrap" hidden>Status<select id="filter-status"></select></label>
+            <label id="status-filter-wrap" hidden><span id="status-filter-label">Status</span><select id="filter-status"></select></label>
             <label id="frequency-filter-wrap" hidden>Time intervals<select id="filter-frequency"><option value="half_year">Half-yearly</option><option value="annual">Annual (H2 only)</option></select></label>
             <label id="unit-filter-wrap" hidden>Capacity unit<select id="filter-capacity-unit"><option value="mw">MW</option><option value="gw">GW</option></select></label>
             <label id="start-filter-wrap" hidden>Start period<select id="filter-start-period"></select></label>
@@ -63,8 +63,8 @@
       </div>
     </section>
   </main>
-  <footer>Internal analytical tool · Source files are processed locally and are not stored by this site · Release 2026.12.1.5</footer>
-  <script type="module" src="app.js?v=20261201.5"></script>
+  <footer>Internal analytical tool · Source files are processed locally and are not stored by this site · Release 2026.12.1.6</footer>
+  <script type="module" src="app.js?v=20261201.6"></script>
 </body>
 </html>
 

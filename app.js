@@ -12,16 +12,15 @@ let requestId = 0;
 const pending = new Map();
 
 const views = [
-  ['overview','Overview'],['half_totals','Half-year totals'],['half_changes','Half-year changes'],
-  ['annual_changes','Annual changes'],['events','Additions, retirements & plans'],
+  ['overview','Overview'],['half_totals','Status trends'],['status_changes','Status changes'],
+  ['events','Additions, retirements & plans'],
   ['country_compare','Country changes by period'],['status_rank','Status rank'],
   ['activity','Activity by year'],['status_all','Status all'],['changes_all','Changes all']
 ];
 const descriptions = {
   overview:'QA results and a snapshot of the newly generated dashboard.',
   half_totals:'Capacity, units, or power stations over time for the selected status.',
-  half_changes:'Status changes recorded during the selected half-year.',
-  annual_changes:'Changes from H2 to H2; the current H1 period compares against the previous H2.',
+  status_changes:'Status changes over time, shown half-yearly or as H2-to-H2 annual changes.',
   events:'Added, retired, and planned retirement capacity based on the latest GCPT year fields.',
   country_compare:'Compare a selected status across two reporting periods for every country.',
   status_rank:'Country ranking for a selected status and reporting period.',
@@ -42,7 +41,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261201.5',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261201.6',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -79,18 +78,22 @@ function initializeDashboard(){
 }
 
 function setView(view){activeView=view;document.querySelectorAll('.nav-button').forEach(b=>b.classList.toggle('active',b.dataset.view===view));
-  $('#status-filter-wrap').hidden=!['half_totals','country_compare','status_rank'].includes(view);
-  $('#frequency-filter-wrap').hidden=view!=='half_totals';
-  $('#start-filter-wrap').hidden=view!=='half_totals';
-  $('#end-filter-wrap').hidden=view!=='half_totals';
+  const isTimeSeries=['half_totals','status_changes'].includes(view);
+  $('#status-filter-wrap').hidden=!['half_totals','status_changes','country_compare','status_rank'].includes(view);
+  $('#status-filter-label').textContent=view==='status_changes'?'Change':'Status';
+  const selector=$('#filter-status'),mode=view==='status_changes'?'changes':'statuses',items=mode==='changes'?metadata.change_categories:metadata.statuses;
+  if(selector.dataset.mode!==mode){optionList(selector,items,mode==='changes'?'Retired':'Operating + Mothballed');selector.dataset.mode=mode;}
+  $('#frequency-filter-wrap').hidden=!isTimeSeries;
+  $('#start-filter-wrap').hidden=!isTimeSeries;
+  $('#end-filter-wrap').hidden=!isTimeSeries;
   $('#period2-filter-wrap').hidden=view!=='country_compare';
-  $('#period-filter-wrap').hidden=['overview','half_totals'].includes(view);
-  document.querySelector('.visual-grid').classList.toggle('time-series-layout',view==='half_totals');
+  $('#period-filter-wrap').hidden=['overview','half_totals','status_changes'].includes(view);
+  document.querySelector('.visual-grid').classList.toggle('time-series-layout',isTimeSeries);
   updateTimeSeriesControls();
   const [title]=views.filter(v=>v[0]===view).map(v=>v[1]);$('#view-intro').innerHTML=`<h2>${title}</h2><p>${descriptions[view]}</p>`;renderView();}
 
 function updateTimeSeriesControls(){
-  $('#unit-filter-wrap').hidden=activeView!=='half_totals'||$('#filter-metric').value!=='capacity_mw';
+  $('#unit-filter-wrap').hidden=!['half_totals','status_changes'].includes(activeView)||$('#filter-metric').value!=='capacity_mw';
 }
 ['#filter-geography','#filter-metric','#filter-plant-type','#filter-period','#filter-period2','#filter-status','#filter-frequency','#filter-capacity-unit','#filter-start-period','#filter-end-period'].forEach(id=>$(id).addEventListener('change',()=>{updateTimeSeriesControls();renderView();}));
 
