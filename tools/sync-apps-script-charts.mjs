@@ -29,7 +29,7 @@ let html = fs.readFileSync(outputPath, 'utf8');
 html = html
   .replace(/\n?<!-- BEGIN GENERATED CHART CSS -->[\s\S]*?<!-- END GENERATED CHART CSS -->\n?/g, '\n')
   .replace(/\n?\/\* BEGIN GENERATED CHART JS \*\/[\s\S]*?\/\* END GENERATED CHART JS \*\/\n?/g, '\n')
-  .replace(/\n?let activityLegendSelection = null;\n?/g, '\n');
+  .replace(/\n?\s*(?:let activityLegendSelection = null;|activityLegendSelection = null;)\n?/g, '\n');
 
 const inlineDrawStart = html.indexOf('function draw(data){');
 const inlineDrawEnd = html.indexOf('function drawTable(', inlineDrawStart);
