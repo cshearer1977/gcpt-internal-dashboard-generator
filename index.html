@@ -8,8 +8,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;600&family=Plus+Jakarta+Sans:wght@400;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=20261201.11">
-  <link rel="stylesheet" href="gem-theme.css?v=20261201.11">
+  <link rel="stylesheet" href="styles.css?v=20261201.12">
+  <link rel="stylesheet" href="gem-theme.css?v=20261201.12">
   <style>.download-button{margin-left:auto;border:1px solid #016b83;border-radius:0;padding:9px 14px;background:#fff;color:#016b83;font:inherit;font-size:.88rem;font-weight:750;cursor:pointer}.download-button:hover{background:#a5e9e4}.visual-grid.time-series-layout{grid-template-columns:1fr}.visual-grid.time-series-layout .chart-panel,.visual-grid.time-series-layout .table-panel{grid-column:1}.visual-grid.country-compare-layout{grid-template-columns:minmax(560px,1.35fr) minmax(300px,.65fr)}.visual-grid.country-compare-layout .table-panel{order:1}.visual-grid.country-compare-layout .chart-panel{order:2}.chart-panel{position:relative}.chart-tooltip{position:absolute;z-index:5;pointer-events:none;padding:8px 10px;border-radius:0;background:#002430;color:#fff;font-size:.9rem;font-weight:600;box-shadow:0 5px 16px rgba(0,36,48,.25);transform:translate(12px,-115%);white-space:nowrap}.line-chart{display:block;width:100%;min-width:620px;height:auto;min-height:340px;font-family:"Barlow Semi Condensed",sans-serif}.line-chart .grid{stroke:#cbcbcb;stroke-width:.5}.line-chart .zero-line{stroke:#3a4a50;stroke-width:1}.line-chart .series{fill:none;stroke:#016b83;stroke-width:3}.line-chart .net-series{fill:none;stroke:#002430;stroke-width:2.5}.line-chart .point{fill:#016b83}.line-chart .net-point{fill:#002430}.line-chart .bar-added{fill:#016b83}.line-chart .bar-retired{fill:#fe4f2d}.line-chart .hit-point{fill:transparent;cursor:crosshair}.line-chart text{fill:#3a4a50;font-size:14px}.line-chart .value-label{fill:#3a4a50;font-weight:600}.line-chart .milestone{stroke-width:1.5;stroke-dasharray:5 4}.line-chart .milestone.phaseout{stroke:#fe4f2d}.line-chart .milestone.netzero{stroke:#4a57a8}.line-chart .milestone-label{font-size:12px;font-weight:600}.line-chart .milestone-label.phaseout{fill:#fe4f2d}.line-chart .milestone-label.netzero{fill:#4a57a8}.chart-legend{display:flex;gap:16px;align-items:center;margin:-5px 0 10px;color:#3a4a50;font:1rem "Barlow Semi Condensed",sans-serif}.legend-swatch{display:inline-block;width:1.1rem;height:1.1rem;margin-right:4px;border-radius:0;vertical-align:-3px}.added-swatch{background:#016b83}.retired-swatch{background:#fe4f2d}.legend-line{display:inline-block;width:18px;margin-right:6px;border-top:3px solid #002430;vertical-align:3px}.direction-cards{display:grid;gap:12px}.direction-card{padding:20px;border-left:8px solid #cbcbcb;background:#f3f3f3}.direction-card strong{display:block;color:#002430;font:800 2.2rem "Plus Jakarta Sans",sans-serif}.direction-card span{color:#3a4a50;font:600 1rem "Barlow Semi Condensed",sans-serif}.direction-card.increased{border-color:#016b83;background:#e6f6f4}.direction-card.decreased{border-color:#fe4f2d;background:#fff0ed}.direction-card.unchanged{border-color:#7f8b8f}@media(max-width:980px){.visual-grid.country-compare-layout{grid-template-columns:1fr}}@media(max-width:620px){.download-button{width:100%;margin-left:0}.line-chart{min-width:560px}}</style>
 </head>
 <body>
@@ -54,6 +54,7 @@
             <label>Plant type<select id="filter-plant-type"><option>All</option><option>Grid</option><option>Captive</option></select></label>
             <label id="period-filter-wrap"><span id="period-filter-label">Period</span><select id="filter-period"></select></label>
             <label id="period2-filter-wrap" hidden>Period 2<select id="filter-period2"></select></label>
+            <label id="activity-year-filter-wrap" hidden>Year<select id="filter-activity-year"></select></label>
             <label id="frequency-filter-wrap" hidden>Time intervals<select id="filter-frequency"><option value="half_year">Half-yearly</option><option value="annual">Annual (H2 only)</option></select></label>
             <label id="unit-filter-wrap" hidden>Capacity unit<select id="filter-capacity-unit"><option value="mw">MW</option><option value="gw">GW</option></select></label>
             <label id="start-filter-wrap" hidden>Start period<select id="filter-start-period"></select></label>
@@ -69,8 +70,8 @@
       </div>
     </section>
   </main>
-  <footer>Internal analytical tool · Source files are processed locally and are not stored by this site · Release 2026.12.1.11</footer>
-  <script type="module" src="app.js?v=20261201.11"></script>
+  <footer>Internal analytical tool · Source files are processed locally and are not stored by this site · Release 2026.12.1.12</footer>
+  <script type="module" src="app.js?v=20261201.12"></script>
 </body>
 </html>
 

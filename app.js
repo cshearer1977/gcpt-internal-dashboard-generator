@@ -10,12 +10,13 @@ let activeView = 'overview';
 let timeRanges = {};
 let lastViewData = null;
 let requestId = 0;
+let activityLegendSelection = null;
 const pending = new Map();
 
 const views = [
   ['overview','Overview'],['half_totals','Status trends'],['status_changes','Status changes'],
   ['additions_retirements','Additions & retirements'],['planned_retirements','Planned retirements'],
-  ['country_compare','Changes by country'],['status_rank','Status rank'],
+  ['country_compare','Changes by country'],['status_rank','Country rankings'],
   ['activity','Activity by year'],['status_all','Status all'],['changes_all','Changes all']
 ];
 const descriptions = {
@@ -45,7 +46,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261201.11',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261201.12',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -75,6 +76,7 @@ function initializeDashboard(){
   optionList($('#filter-geography'),metadata.geographies,'Global');
   optionList($('#filter-period'),metadata.periods,metadata.periods.at(-2) || metadata.latest_period);
   optionList($('#filter-period2'),metadata.periods,metadata.latest_period);
+  optionList($('#filter-activity-year'),metadata.annual_periods,metadata.annual_periods.at(-1));
   optionList($('#filter-start-period'),metadata.periods,metadata.periods[0]);
   optionList($('#filter-end-period'),metadata.periods,metadata.latest_period);
   optionList($('#filter-start-year'),metadata.addition_years,metadata.addition_years[0]);
@@ -109,22 +111,25 @@ function setView(view){
     if($('#filter-start-year').dataset.mode!==yearMode){optionList($('#filter-start-year'),years,years[0]);optionList($('#filter-end-year'),years,years.at(-1));$('#filter-start-year').dataset.mode=yearMode;}
   }
   $('#period2-filter-wrap').hidden=!['country_compare','status_rank'].includes(view);
-  $('#geography-filter-wrap').hidden=['country_compare','status_rank'].includes(view);
+  $('#geography-filter-wrap').hidden=['country_compare','status_rank','activity'].includes(view);
   $('#period-filter-label').textContent=['country_compare','status_rank'].includes(view)?'Period 1':'Period';
   $('#period-filter-wrap').hidden=['overview','half_totals','status_changes','additions_retirements','planned_retirements'].includes(view);
+  $('#period-filter-wrap').hidden=$('#period-filter-wrap').hidden||view==='activity';
+  $('#activity-year-filter-wrap').hidden=view!=='activity';
   document.querySelector('.visual-grid').classList.toggle('time-series-layout',isTimeSeries||view==='additions_retirements');
   document.querySelector('.visual-grid').classList.toggle('country-compare-layout',view==='country_compare');
   document.querySelector('.visual-grid').classList.toggle('status-rank-layout',view==='status_rank');
+  document.querySelector('.visual-grid').classList.toggle('activity-layout',view==='activity');
   updateTimeSeriesControls();
   const [title]=views.filter(v=>v[0]===view).map(v=>v[1]);$('#view-intro').innerHTML=`<h2>${title}</h2><p>${descriptions[view]}</p>`;renderView();}
 
 function updateTimeSeriesControls(){
-  $('#unit-filter-wrap').hidden=!['half_totals','status_changes','additions_retirements','planned_retirements','country_compare','status_rank'].includes(activeView)||$('#filter-metric').value!=='capacity_mw';
+  $('#unit-filter-wrap').hidden=!['half_totals','status_changes','additions_retirements','planned_retirements','country_compare','status_rank','activity'].includes(activeView)||$('#filter-metric').value!=='capacity_mw';
 }
-['#filter-geography','#filter-metric','#filter-plant-type','#filter-period','#filter-period2','#filter-status','#filter-frequency','#filter-capacity-unit','#filter-start-period','#filter-end-period','#filter-start-year','#filter-end-year'].forEach(id=>$(id).addEventListener('change',()=>{updateTimeSeriesControls();renderView();}));
+['#filter-geography','#filter-metric','#filter-plant-type','#filter-period','#filter-period2','#filter-activity-year','#filter-status','#filter-frequency','#filter-capacity-unit','#filter-start-period','#filter-end-period','#filter-start-year','#filter-end-year'].forEach(id=>$(id).addEventListener('change',()=>{updateTimeSeriesControls();renderView();}));
 
 async function renderView(){
-  if(!metadata)return;const token=++requestId;const params={view:activeView,geography:$('#filter-geography').value,metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
+  if(!metadata)return;const token=++requestId;const params={view:activeView,geography:$('#filter-geography').value,metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
   $('#chart-panel').innerHTML='<div class="empty-state">Calculating view…</div>';$('#table-panel').innerHTML='';
   const data=await query(params);if(token>requestId)return;draw(data);
 }
@@ -134,9 +139,9 @@ function draw(data){
   if(data.error){$('#summary-cards').replaceChildren();$('#chart-panel').innerHTML=`<div class="empty-state">${data.error}</div>`;$('#table-panel').innerHTML='';return;}
   const cards=$('#summary-cards');cards.replaceChildren();
   (data.cards||[]).forEach(card=>{const d=document.createElement('div');d.className='summary-card';d.innerHTML=`<small>${card.label}</small><strong>${card.value}</strong>`;cards.append(d);});
-  drawBars(data.chart||[],data.chartType,data.markers||[]);drawTable(data.columns||[],data.rows||[]);
+  drawBars(data.chart||[],data.chartType,data.markers||[],data.series||[]);drawTable(data.columns||[],data.rows||[]);
 }
-function drawBars(rows,type,markers=[]){
+function drawBars(rows,type,markers=[],series=[]){
   const panel=$('#chart-panel');
   panel.hidden=type==='none';
   if(type==='none')return;
@@ -171,6 +176,17 @@ function drawBars(rows,type,markers=[]){
   }
   if(type==='country-summary'){
     panel.innerHTML='<h3>Countries by direction of change</h3><div class="direction-cards">'+rows.map(r=>`<div class="direction-card ${r.kind}"><strong>${formatNumber(r.value)}</strong><span>${r.label}</span></div>`).join('')+'</div>';
+    return;
+  }
+  if(type==='stacked'){
+    const palette=['#016b83','#fe4f2d','#002430','#4a57a8','#f2c94c','#6f7f84','#a5e9e4'];
+    if(!activityLegendSelection||![...activityLegendSelection].every(item=>series.includes(item)))activityLegendSelection=new Set(series);
+    const active=series.filter(item=>activityLegendSelection.has(item));
+    const totals=rows.map(row=>active.reduce((sum,item)=>sum+(Number(row.values[item])||0),0)),max=Math.max(...totals,1);
+    const legend=series.map((item,i)=>`<button type="button" class="stacked-legend-button${activityLegendSelection.has(item)?' active':''}" data-category="${item}" style="--series-color:${palette[i%palette.length]}"><i></i>${item}</button>`).join('');
+    const bars=rows.slice(0,15).map((row,rowIndex)=>{const total=totals[rowIndex],segments=active.map(item=>{const value=Number(row.values[item])||0,index=series.indexOf(item);return value?`<span class="stacked-segment" title="${row.label} · ${item}: ${formatNumber(value)} ${row.unit}" style="width:${value/Math.max(total,1)*100}%;background:${palette[index%palette.length]}"></span>`:'';}).join('');return `<div class="stacked-row"><span class="stacked-label">${row.label}</span><span class="stacked-track"><span class="stacked-total" style="width:${total/max*100}%">${segments}</span></span><strong>${formatNumber(total)}</strong></div>`;}).join('');
+    panel.innerHTML=`<h3>Annual activity by country</h3><div class="stacked-legend" aria-label="Filter chart categories">${legend}</div><div class="stacked-chart">${bars}</div>`;
+    panel.querySelectorAll('.stacked-legend-button').forEach(button=>button.onclick=()=>{const category=button.dataset.category;if(activityLegendSelection.has(category)){if(activityLegendSelection.size===1)return;activityLegendSelection.delete(category);}else activityLegendSelection.add(category);drawBars(rows,type,markers,series);});
     return;
   }
   if(type==='line'){

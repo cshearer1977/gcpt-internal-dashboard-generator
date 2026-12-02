@@ -40,6 +40,22 @@ body, button, input, select { font-family: "Plus Jakarta Sans", sans-serif; }
 .visual-grid.status-rank-layout { grid-template-columns: 1fr; }
 .visual-grid.status-rank-layout .table-panel { grid-column: 1; }
 .status-rank-layout th:nth-child(6), .status-rank-layout td:nth-child(6) { border-left: 8px solid #fff; }
+
+.visual-grid.activity-layout { grid-template-columns: minmax(580px, 1.25fr) minmax(420px, .75fr); }
+.visual-grid.activity-layout .table-panel { order: 1; }
+.visual-grid.activity-layout .chart-panel { order: 2; }
+.stacked-legend { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 20px; }
+.stacked-legend-button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; border: 1px solid #cbcbcb; background: #fff; color: #3a4a50; font: 600 .85rem "Barlow Semi Condensed", sans-serif; cursor: pointer; opacity: .48; }
+.stacked-legend-button.active { border-color: var(--series-color); opacity: 1; }
+.stacked-legend-button i { width: 11px; height: 11px; background: var(--series-color); }
+.stacked-chart { display: grid; gap: 10px; }
+.stacked-row { display: grid; grid-template-columns: minmax(90px, 135px) minmax(130px, 1fr) 58px; gap: 9px; align-items: center; font: .85rem "Barlow Semi Condensed", sans-serif; }
+.stacked-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stacked-track { height: 20px; background: #edf1f2; }
+.stacked-total { display: flex; height: 100%; min-width: 1px; }
+.stacked-segment { display: block; height: 100%; }
+.stacked-row strong { text-align: right; color: #002430; }
+@media (max-width: 980px) { .visual-grid.activity-layout { grid-template-columns: 1fr; } }
 th { background: var(--wash); color: var(--ink); }
 .bar-fill { background: var(--teal); }
 footer { color: var(--ink); }

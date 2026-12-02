@@ -6,7 +6,7 @@ const textDecoder=new TextDecoder();
 
 async function fetchText(path){
   const separator=path.includes('?')?'&':'?';
-  const response=await fetch(`${path}${separator}v=20261201.11`,{cache:'no-store'});
+  const response=await fetch(`${path}${separator}v=20261201.12`,{cache:'no-store'});
   if(!response.ok)throw new Error(`Could not load ${path}`);
   return response.text();
 }
@@ -192,19 +192,28 @@ elif view=='status_rank':
         if metric=='capacity_mw' and capacity_unit=='gw':d['value']=d.value/1000
         d['share']=d['percent'].map(lambda x:f'{x:.1%}');d['cumulative_share']=d['cumulative'].map(lambda x:f'{x:.1%}')
         d=d.rename(columns={c:f'{prefix}_{c}' for c in ['rank','country','value','share','cumulative_share']})
-        return d[[f'{prefix}_rank',f'{prefix}_country',f'{prefix}_value',f'{prefix}_share',f'{prefix}_cumulative_share']],total
-    left,left_total=ranking(period,'p1');right,right_total=ranking(p2,'p2');row_count=max(len(left),len(right));left=left.reindex(range(row_count));right=right.reindex(range(row_count));comparison=pd.concat([left,right],axis=1)
+        top_ten=float(d['percent'].head(10).sum())
+        return d[[f'{prefix}_rank',f'{prefix}_country',f'{prefix}_value',f'{prefix}_share',f'{prefix}_cumulative_share']],total,top_ten
+    left,left_total,left_top_ten=ranking(period,'p1');right,right_total,right_top_ten=ranking(p2,'p2');row_count=max(len(left),len(right));left=left.reindex(range(row_count));right=right.reindex(range(row_count));comparison=pd.concat([left,right],axis=1)
     if metric=='capacity_mw' and capacity_unit=='gw':left_total/=1000;right_total/=1000
     series_unit={'capacity_mw':('GW' if capacity_unit=='gw' else 'MW'),'units':'units','power_stations':'power stations'}[metric]
-    result['cards']=[card(f'{period} total ({series_unit})',fmt(left_total)),card(f'{period} countries',f'{len(left.dropna(subset=["p1_country"])):,}'),card(f'{p2} total ({series_unit})',fmt(right_total)),card(f'{p2} countries',f'{len(right.dropna(subset=["p2_country"])):,}')]
+    result['cards']=[card(f'{period} total ({series_unit})',fmt(left_total)),card(f'{period} top 10 share',f'{left_top_ten:.1%}'),card(f'{p2} total ({series_unit})',fmt(right_total)),card(f'{p2} top 10 share',f'{right_top_ten:.1%}')]
     result['chartType']='none'
     result['columns']=[{'key':'p1_rank','label':f'{period} rank','numeric':True},{'key':'p1_country','label':'Country'},{'key':'p1_value','label':f'{period} total','numeric':True},{'key':'p1_share','label':'Global share'},{'key':'p1_cumulative_share','label':'Cumulative share'},{'key':'p2_rank','label':f'{p2} rank','numeric':True},{'key':'p2_country','label':'Country'},{'key':'p2_value','label':f'{p2} total','numeric':True},{'key':'p2_share','label':'Global share'},{'key':'p2_cumulative_share','label':'Cumulative share'}];result['rows']=records(comparison)
 elif view=='activity':
-    year=period[-4:];d=activity[(activity.year.astype(str)==year)&(activity.metric==metric)].sort_values('rank')
-    result['cards']=[card('Year',year),card('Metric',metric_name),card('Countries',f"{len(d):,}"),card('Top country',d.country.iloc[0] if len(d) else '—')]
-    result['chart']=[{'label':row['country'],'value':row['Total activity']} for _,row in d.head(15).iterrows()]
-    cols=['rank','country','Newly proposed','Started construction','Newly operating','Retired','Cancelled','Total activity']
-    result['columns']=[{'key':c,'label':c,'numeric':c not in ['country']} for c in cols];result['rows']=records(d[cols])
+    year=q.get('activity_year',summary['annual_periods'][-1]);categories=['Newly proposed','Revived proposed','Started construction','Resumed construction','Newly operating','Retired','Cancelled']
+    d=agg[(agg.analysis=='annual_change')&(agg.period.astype(str)==str(year))&(agg.metric==metric)&(agg.plant_type==pt)&(agg.geography.isin(countries))&(agg.category.isin(categories))][['geography','category','value']].copy()
+    d.loc[d.category.eq('Retired'),'value']=d.loc[d.category.eq('Retired'),'value'].abs()
+    p=d.pivot_table(index='geography',columns='category',values='value',aggfunc='sum',fill_value=0).reindex(columns=categories,fill_value=0).reset_index().rename(columns={'geography':'country'})
+    p['Total activity']=p[categories].sum(axis=1);p=p[p['Total activity']>0].sort_values(['Total activity','country'],ascending=[False,True]).reset_index(drop=True);p['rank']=p.index+1
+    series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
+    if metric=='capacity_mw' and q.get('capacity_unit','mw')=='gw':
+        for c in categories+['Total activity']:p[c]=p[c]/1000
+        series_unit='GW'
+    total=float(p['Total activity'].sum());top=p.country.iloc[0] if len(p) else '—'
+    result['cards']=[card('Year',year),card(f'Total activity ({series_unit})',fmt(total)),card('Countries',f"{len(p):,}"),card('Top country',top)]
+    result['chartType']='stacked';result['series']=categories;result['chart']=[{'label':row['country'],'values':{c:row[c] for c in categories},'unit':series_unit} for _,row in p.head(15).iterrows()]
+    cols=['rank','country']+categories+['Total activity'];result['columns']=[{'key':c,'label':c,'numeric':c!='country'} for c in cols];result['rows']=records(p[cols])
 elif view in ['status_all','changes_all']:
     analysis='status' if view=='status_all' else 'change';d=selected(analysis)
     if view=='status_all':d=d[~d.category.eq('XXX')]
