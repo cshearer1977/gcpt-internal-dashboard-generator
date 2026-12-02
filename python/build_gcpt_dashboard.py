@@ -297,10 +297,15 @@ def main() -> None:
     )
     if not periods:
         raise ValueError("Historical input has no H1/H2 status columns")
-    if period_key(args.latest_period) <= period_key(periods[-1]):
+    if period_key(args.latest_period) < period_key(periods[-1]):
         raise ValueError(
-            f"Latest period {args.latest_period} must be after historical period {periods[-1]}"
+            f"Latest period {args.latest_period} cannot be before historical period {periods[-1]}"
         )
+    latest_period_replaced = period_key(args.latest_period) == period_key(periods[-1])
+    if latest_period_replaced:
+        # Database status exports can already contain the current reporting period.
+        # The latest GCPT Status is authoritative, so replace rather than duplicate it.
+        periods = periods[:-1]
 
     history, normalized_status_count, historical_alias_count = normalize_historical_statuses(
         history, periods
@@ -588,6 +593,7 @@ def main() -> None:
         "history_source": str(history_path),
         "gcpt_source": str(gcpt_path),
         "latest_period": args.latest_period,
+        "latest_period_replaced": latest_period_replaced,
         "historical_periods": periods,
         "annual_periods": [label for _, _, label in annual_pairs],
         "latest_rows": len(latest),
