@@ -6,7 +6,7 @@ const textDecoder=new TextDecoder();
 
 async function fetchText(path){
   const separator=path.includes('?')?'&':'?';
-  const response=await fetch(`${path}${separator}v=20261201.15`,{cache:'no-store'});
+  const response=await fetch(`${path}${separator}v=20261201.16`,{cache:'no-store'});
   if(!response.ok)throw new Error(`Could not load ${path}`);
   return response.text();
 }
@@ -101,45 +101,42 @@ if view=='overview':
     qa=pd.DataFrame(summary['qa'])
     result['columns']=[{'key':'test','label':'QA check'},{'key':'actual','label':'Actual'},{'key':'expected','label':'Expected'},{'key':'status','label':'Status'}];result['rows']=records(qa)
 elif view=='half_totals':
-    status=q['status'];frequency=q.get('frequency','half_year');capacity_unit=q.get('capacity_unit','mw');ordered=summary['historical_periods']+[summary['latest_period']]
+    status=q['status'];frequency=q.get('frequency','half_year');capacity_unit=q.get('capacity_unit','mw');geos=q.get('geographies') or [geo];ordered=summary['historical_periods']+[summary['latest_period']]
     start=q.get('start_period',ordered[0]);end=q.get('end_period',ordered[-1])
     start_i=ordered.index(start) if start in ordered else 0;end_i=ordered.index(end) if end in ordered else len(ordered)-1
     low,high=sorted([start_i,end_i]);visible_periods=ordered[low:high+1]
-    d=selected('status');d=d[d.category==status][['period','value']]
-    d=d[d.period.isin(visible_periods)];d['period']=pd.Categorical(d.period,categories=visible_periods,ordered=True);d=d.sort_values('period');d['period']=d.period.astype(str)
+    d=agg[(agg.analysis=='status')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==status)&(agg.geography.isin(geos))&(agg.period.isin(visible_periods))][['geography','period','value']]
+    p=d.pivot_table(index='period',columns='geography',values='value',aggfunc='sum',fill_value=0).reindex(index=visible_periods,columns=geos,fill_value=0)
     if frequency=='annual':
-        d=d[d.period.str.startswith('H2 ')].copy();d['period']=d.period.str[3:]
+        p=p.loc[[period_name for period_name in visible_periods if period_name.startswith('H2 ')]].copy();p.index=p.index.str[3:]
     series_metric_name=metric_name;series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
     if metric=='capacity_mw' and capacity_unit=='gw':
-        d['value']=d.value/1000;series_metric_name='Capacity (GW)';series_unit='GW'
-    first=float(d.value.iloc[0]) if len(d) else 0;latest=float(d.value.iloc[-1]) if len(d) else 0
-    percent=(latest-first)/first if first else 0
-    first_label=str(d.period.iloc[0]) if len(d) else start;latest_label=str(d.period.iloc[-1]) if len(d) else end
-    result['cards']=[card(f'{first_label} ({series_unit})',fmt(first)),card(f'{latest_label} ({series_unit})',fmt(latest)),card(f'Net change ({series_unit})',fmt(latest-first)),card('Percent change',f'{percent:.1%}')]
-    result['chartType']='line';result['chart']=[{'label':r.period,'value':r.value,'unit':series_unit} for r in d.itertuples()]
-    result['columns']=[{'key':'period','label':'Period'},{'key':'value','label':series_metric_name,'numeric':True}];result['rows']=records(d)
+        p=p/1000;series_metric_name='Capacity (GW)';series_unit='GW'
+    p.index=p.index.astype(str);first_label=p.index[0] if len(p) else start;latest_label=p.index[-1] if len(p) else end;table=p.reset_index().rename(columns={'index':'period'})
+    result['cards']=[card('Regions selected',f'{len(geos)}'),card('Start period',first_label),card('End period',latest_label),card('Metric',series_metric_name)]
+    result['chartType']='multi-line';result['series']=geos;result['chart']=[{'label':str(idx),'values':{g:row[g] for g in geos},'unit':series_unit} for idx,row in p.iterrows()]
+    result['columns']=[{'key':'period','label':'Period'}]+[{'key':g,'label':g,'numeric':True} for g in geos];result['rows']=records(table[['period']+geos])
 elif view=='status_changes':
-    category=q['status'];frequency=q.get('frequency','half_year');capacity_unit=q.get('capacity_unit','mw');ordered=summary['historical_periods']+[summary['latest_period']]
+    category=q['status'];frequency=q.get('frequency','half_year');capacity_unit=q.get('capacity_unit','mw');geos=q.get('geographies') or [geo];ordered=summary['historical_periods']+[summary['latest_period']]
     start=q.get('start_period',ordered[0]);end=q.get('end_period',ordered[-1])
     start_i=ordered.index(start) if start in ordered else 0;end_i=ordered.index(end) if end in ordered else len(ordered)-1
     low,high=sorted([start_i,end_i]);visible_periods=ordered[low:high+1]
     if frequency=='annual':
-        visible_years=list(dict.fromkeys(p[3:] for p in visible_periods))
-        d=selected('annual_change');d=d[(d.category==category)&(d.period.astype(str).isin(visible_years))][['period','value']]
-        d['period']=d.period.astype(str);d=d.groupby('period',as_index=False).value.sum().set_index('period').reindex(visible_years,fill_value=0).rename_axis('period').reset_index()
+        visible_years=list(dict.fromkeys(period_name[3:] for period_name in visible_periods))
+        d=agg[(agg.analysis=='annual_change')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==category)&(agg.geography.isin(geos))].copy();d['period']=d.period.astype(str);d=d[d.period.isin(visible_years)]
+        p=d.pivot_table(index='period',columns='geography',values='value',aggfunc='sum',fill_value=0).reindex(index=visible_years,columns=geos,fill_value=0)
         selected_start,selected_end=visible_years[0],visible_years[-1]
     else:
-        d=selected('change');d=d[(d.category==category)&(d.period.isin(visible_periods))][['period','value']]
-        d=d.groupby('period',as_index=False).value.sum().set_index('period').reindex(visible_periods,fill_value=0).rename_axis('period').reset_index()
+        d=agg[(agg.analysis=='change')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==category)&(agg.geography.isin(geos))&(agg.period.isin(visible_periods))]
+        p=d.pivot_table(index='period',columns='geography',values='value',aggfunc='sum',fill_value=0).reindex(index=visible_periods,columns=geos,fill_value=0)
         selected_start,selected_end=visible_periods[0],visible_periods[-1]
     series_metric_name=metric_name;series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
     if metric=='capacity_mw' and capacity_unit=='gw':
-        d['value']=d.value/1000;series_metric_name='Capacity (GW)';series_unit='GW'
-    first=float(d.value.iloc[0]) if len(d) else 0;latest=float(d.value.iloc[-1]) if len(d) else 0
-    percent=(latest-first)/abs(first) if first else 0
-    result['cards']=[card(f'{selected_start} ({series_unit})',fmt(first)),card(f'{selected_end} ({series_unit})',fmt(latest)),card(f'Net change ({series_unit})',fmt(latest-first)),card('Percent change',f'{percent:.1%}')]
-    result['chartType']='line';result['chart']=[{'label':r.period,'value':r.value,'unit':series_unit} for r in d.itertuples()]
-    result['columns']=[{'key':'period','label':'Period'},{'key':'value','label':series_metric_name,'numeric':True}];result['rows']=records(d)
+        p=p/1000;series_metric_name='Capacity (GW)';series_unit='GW'
+    p.index=p.index.astype(str);table=p.reset_index().rename(columns={'index':'period'})
+    result['cards']=[card('Regions selected',f'{len(geos)}'),card('Start period',selected_start),card('End period',selected_end),card('Metric',series_metric_name)]
+    result['chartType']='multi-line';result['series']=geos;result['chart']=[{'label':str(idx),'values':{g:row[g] for g in geos},'unit':series_unit} for idx,row in p.iterrows()]
+    result['columns']=[{'key':'period','label':'Period'}]+[{'key':g,'label':g,'numeric':True} for g in geos];result['rows']=records(table[['period']+geos])
 elif view in ['additions_retirements','planned_retirements']:
     years=([str(y) for y in range(2000,release_year+1)] if view=='additions_retirements' else [str(y) for y in range(release_year+(1 if summary['latest_period'].startswith('H2') else 0),2101)])
     start=q.get('start_year',years[0]);end=q.get('end_year',years[-1]);low,high=sorted([int(start),int(end)]);visible_years=[str(y) for y in range(low,high+1)]
