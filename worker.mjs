@@ -6,7 +6,7 @@ const textDecoder=new TextDecoder();
 
 async function fetchText(path){
   const separator=path.includes('?')?'&':'?';
-  const response=await fetch(`${path}${separator}v=20261201.17`,{cache:'no-store'});
+  const response=await fetch(`${path}${separator}v=20261201.18`,{cache:'no-store'});
   if(!response.ok)throw new Error(`Could not load ${path}`);
   return response.text();
 }
@@ -209,9 +209,9 @@ elif view=='status_rank':
     result['chartType']='none'
     result['columns']=[{'key':'p1_rank','label':f'{period} rank','numeric':True},{'key':'p1_country','label':'Country'},{'key':'p1_value','label':f'{period} total','numeric':True},{'key':'p1_share','label':'Global share'},{'key':'p1_cumulative_share','label':'Cumulative share'},{'key':'p2_rank','label':f'{p2} rank','numeric':True},{'key':'p2_country','label':'Country'},{'key':'p2_value','label':f'{p2} total','numeric':True},{'key':'p2_share','label':'Global share'},{'key':'p2_cumulative_share','label':'Cumulative share'}];result['rows']=records(comparison)
 elif view=='activity':
-    activity_label=str(q.get('activity_year',summary['annual_periods'][-1]));year=activity_label[-4:];categories=['Newly proposed','Revived proposed','Permitted','Started construction','Resumed construction','Newly operating','Retired','Cancelled']
-    d=agg[(agg.analysis=='annual_change')&(agg.period.astype(str)==str(year))&(agg.metric==metric)&(agg.plant_type==pt)&(agg.geography.isin(activity_entities))&(agg.category.isin(categories))][['geography','category','value']].copy()
-    permitted=agg[(agg.analysis=='permit')&(agg.period.astype(str)==str(year))&(agg.metric==metric)&(agg.plant_type==pt)&(agg.geography.isin(activity_entities))][['geography','category','value']].copy()
+    activity_label=str(q.get('activity_year',summary['annual_periods'][-1]));year=activity_label[-4:];categories=['Newly proposed','Revived proposed','Permitted','Started construction','Resumed construction','Newly operating','Retired','Cancelled'];scope=q.get('activity_scope','all_regions');entities=countries if scope=='countries' else activity_entities
+    d=agg[(agg.analysis=='annual_change')&(agg.period.astype(str)==str(year))&(agg.metric==metric)&(agg.plant_type==pt)&(agg.geography.isin(entities))&(agg.category.isin(categories))][['geography','category','value']].copy()
+    permitted=agg[(agg.analysis=='permit')&(agg.period.astype(str)==str(year))&(agg.metric==metric)&(agg.plant_type==pt)&(agg.geography.isin(entities))][['geography','category','value']].copy()
     d=pd.concat([d,permitted],ignore_index=True)
     d.loc[d.category.eq('Retired'),'value']=d.loc[d.category.eq('Retired'),'value'].abs()
     p=d.pivot_table(index='geography',columns='category',values='value',aggfunc='sum',fill_value=0).reindex(columns=categories,fill_value=0).reset_index().rename(columns={'geography':'country'})
@@ -221,9 +221,9 @@ elif view=='activity':
         for c in categories+['Total activity']:p[c]=p[c]/1000
         series_unit='GW'
     total=float(p['Total activity'].sum());top=p.country.iloc[0] if len(p) else '—'
-    result['cards']=[card('Period',activity_label),card(f'Total activity ({series_unit})',fmt(total)),card('Regions',f"{len(p):,}"),card('Top region',top)]
+    entity_label='Countries' if scope=='countries' else 'Regions';singular='country' if scope=='countries' else 'region';result['cards']=[card('Period',activity_label),card(f'Total activity ({series_unit})',fmt(total)),card(entity_label,f"{len(p):,}"),card(f'Top {singular}',top)]
     result['chartType']='stacked';result['series']=categories;result['chart']=[{'label':row['country'],'values':{c:row[c] for c in categories},'unit':series_unit} for _,row in p.iterrows()]
-    cols=['rank','country']+categories+['Total activity'];result['columns']=[{'key':c,'label':c,'numeric':c!='country'} for c in cols];result['rows']=records(p[cols])
+    cols=['rank','country']+categories+['Total activity'];result['columns']=[{'key':c,'label':('Country' if scope=='countries' else 'Region') if c=='country' else c,'numeric':c!='country'} for c in cols];result['rows']=records(p[cols])
 elif view=='age':
     status=q['status'];capacity_unit=q.get('capacity_unit','mw');u=units.copy()
     membership=u[region_column].fillna('').astype(str).str.split(' | ',regex=False).apply(lambda labels:geo in labels)
