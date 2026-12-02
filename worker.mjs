@@ -4,7 +4,12 @@ let pyodide;
 const postProgress=(title,message)=>self.postMessage({type:'progress',title,message});
 const textDecoder=new TextDecoder();
 
-async function fetchText(path){const response=await fetch(path);if(!response.ok)throw new Error(`Could not load ${path}`);return response.text();}
+async function fetchText(path){
+  const separator=path.includes('?')?'&':'?';
+  const response=await fetch(`${path}${separator}v=20261201.2`,{cache:'no-store'});
+  if(!response.ok)throw new Error(`Could not load ${path}`);
+  return response.text();
+}
 function safeName(name,fallback){const ext=(name.split('.').pop()||'').toLowerCase();return `${fallback}.${['csv','xlsx','xls'].includes(ext)?ext:'xlsx'}`;}
 
 async function build(message){
