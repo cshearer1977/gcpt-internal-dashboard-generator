@@ -7,6 +7,7 @@ const dashboard = $('#dashboard');
 let worker;
 let metadata;
 let activeView = 'overview';
+let timeRanges = {};
 let lastViewData = null;
 let requestId = 0;
 const pending = new Map();
@@ -42,7 +43,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261201.8',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261201.9',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -67,6 +68,7 @@ form.addEventListener('submit',async event=>{
 
 function initializeDashboard(){
   progress.hidden=true;setup.hidden=true;dashboard.hidden=false;
+  timeRanges={};
   $('#dashboard-title').textContent=`GCPT internal dashboard · ${metadata.latest_period}`;
   optionList($('#filter-geography'),metadata.geographies,'Global');
   optionList($('#filter-period'),metadata.periods,metadata.periods.at(-2) || metadata.latest_period);
@@ -80,8 +82,16 @@ function initializeDashboard(){
   setView('overview');
 }
 
-function setView(view){activeView=view;document.querySelectorAll('.nav-button').forEach(b=>b.classList.toggle('active',b.dataset.view===view));
+function setView(view){
+  if(metadata&&['half_totals','status_changes'].includes(activeView))timeRanges[activeView]={start:$('#filter-start-period').value,end:$('#filter-end-period').value};
+  activeView=view;document.querySelectorAll('.nav-button').forEach(b=>b.classList.toggle('active',b.dataset.view===view));
   const isTimeSeries=['half_totals','status_changes'].includes(view);
+  if(isTimeSeries){
+    const defaultStart=view==='status_changes'&&metadata.periods.includes('H1 2015')?'H1 2015':metadata.periods[0];
+    const range=timeRanges[view]||{start:defaultStart,end:metadata.latest_period};
+    $('#filter-start-period').value=metadata.periods.includes(range.start)?range.start:defaultStart;
+    $('#filter-end-period').value=metadata.periods.includes(range.end)?range.end:metadata.latest_period;
+  }
   $('#status-filter-wrap').hidden=!['half_totals','status_changes','country_compare','status_rank'].includes(view);
   $('#status-filter-label').textContent=view==='status_changes'?'Change':'Status';
   const selector=$('#filter-status'),mode=view==='status_changes'?'changes':'statuses',items=mode==='changes'?metadata.change_categories:metadata.statuses;
