@@ -1,0 +1,13 @@
+# Never commit source data or generated dashboards.
+*.xlsx
+*.xls
+*.csv
+!data/status changes key.csv
+*.zip
+*.json
+__pycache__/
+.DS_Store
+.env
+.env.*
+dist/
+

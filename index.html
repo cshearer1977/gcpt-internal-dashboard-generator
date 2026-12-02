@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Generate the internal GCPT dashboard privately in your browser.">
+  <title>GCPT internal dashboard generator</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">G</span><div><strong>GCPT</strong><span>Internal dashboard generator</span></div></div>
+    <div class="privacy-pill">Files stay in this browser</div>
+  </header>
+
+  <main>
+    <section id="setup" class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow">Half-year dashboard update</p>
+        <h1>Turn two source files into an interactive dashboard.</h1>
+        <p>Upload the latest status-history export and GCPT workbook. The site validates, processes, and displays the results without sending either file to a server.</p>
+      </div>
+      <form id="generator-form" class="upload-card">
+        <label class="file-field"><span>Status changes</span><small>CSV or Excel with H1/H2 status columns</small><input id="history-file" type="file" accept=".csv,.xlsx,.xls" required><b id="history-name">Choose file</b></label>
+        <label class="file-field"><span>Latest GCPT</span><small>Excel workbook containing Units data</small><input id="gcpt-file" type="file" accept=".xlsx,.xls" required><b id="gcpt-name">Choose file</b></label>
+        <label class="period-field"><span>New reporting period</span><input id="latest-period" type="text" inputmode="text" placeholder="H1 2027" pattern="H[12] [0-9]{4}" required><small>Format: H1 2027 or H2 2027</small></label>
+        <button id="build-button" class="primary-button" type="submit">Build dashboard</button>
+        <p class="runtime-note">The first run downloads the private browser calculation engine. Large files can take several minutes.</p>
+      </form>
+    </section>
+
+    <section id="progress-panel" class="progress-panel" hidden aria-live="polite">
+      <div class="spinner" aria-hidden="true"></div><div><strong id="progress-title">Preparing dashboard…</strong><p id="progress-message">Loading the calculation engine.</p></div>
+    </section>
+
+    <section id="error-panel" class="error-panel" hidden role="alert">
+      <strong>Dashboard could not be built</strong><p id="error-message"></p><button id="try-again" type="button">Return to inputs</button>
+    </section>
+
+    <section id="dashboard" class="dashboard" hidden>
+      <div class="dashboard-topline"><div><p class="eyebrow">Generated dashboard</p><h1 id="dashboard-title">GCPT internal dashboard</h1></div><div class="dashboard-actions"><button id="new-dashboard" class="secondary-button" type="button">New update</button><button id="clear-data" class="danger-button" type="button">Clear data</button></div></div>
+      <div class="dashboard-shell">
+        <nav id="dashboard-nav" class="dashboard-nav" aria-label="Dashboard pages"></nav>
+        <div class="dashboard-content">
+          <section class="filter-bar" aria-label="Dashboard filters">
+            <label>Region<select id="filter-geography"></select></label>
+            <label>Metric<select id="filter-metric"><option value="capacity_mw">Capacity (MW)</option><option value="units">Units</option><option value="power_stations">Power stations</option></select></label>
+            <label>Plant type<select id="filter-plant-type"><option>All</option><option>Grid</option><option>Captive</option></select></label>
+            <label id="period-filter-wrap">Period<select id="filter-period"></select></label>
+            <label id="status-filter-wrap" hidden>Status<select id="filter-status"></select></label>
+            <label id="period2-filter-wrap" hidden>Period 2<select id="filter-period2"></select></label>
+          </section>
+          <div id="view-intro" class="view-intro"></div>
+          <div id="summary-cards" class="summary-cards"></div>
+          <div class="visual-grid"><div id="chart-panel" class="panel chart-panel"></div><div id="table-panel" class="panel table-panel"></div></div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer>Internal analytical tool · Source files are processed locally and are not stored by this site.</footer>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
+

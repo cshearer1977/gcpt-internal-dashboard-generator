@@ -1,0 +1,104 @@
+const $ = (selector) => document.querySelector(selector);
+const form = $('#generator-form');
+const setup = $('#setup');
+const progress = $('#progress-panel');
+const errorPanel = $('#error-panel');
+const dashboard = $('#dashboard');
+let worker;
+let metadata;
+let activeView = 'overview';
+let requestId = 0;
+const pending = new Map();
+
+const views = [
+  ['overview','Overview'],['half_totals','Half-year totals'],['half_changes','Half-year changes'],
+  ['annual_changes','Annual changes'],['events','Additions, retirements & plans'],
+  ['country_compare','Country changes by period'],['status_rank','Status rank'],
+  ['activity','Activity by year'],['status_all','Status all'],['changes_all','Changes all']
+];
+const descriptions = {
+  overview:'QA results and a snapshot of the newly generated dashboard.',
+  half_totals:'Total capacity, units, or power stations by status for the selected half-year.',
+  half_changes:'Status changes recorded during the selected half-year.',
+  annual_changes:'Changes from H2 to H2; the current H1 period compares against the previous H2.',
+  events:'Added, retired, and planned retirement capacity based on the latest GCPT year fields.',
+  country_compare:'Compare a selected status across two reporting periods for every country.',
+  status_rank:'Country ranking for a selected status and reporting period.',
+  activity:'Countries with the most recorded annual status-change activity.',
+  status_all:'Status totals across every half-year reporting period.',
+  changes_all:'All change categories across reporting periods, including last year of activity.'
+};
+
+function setFileName(input, target){ $(target).textContent = input.files[0]?.name || 'Choose file'; }
+$('#history-file').addEventListener('change', e => setFileName(e.target,'#history-name'));
+$('#gcpt-file').addEventListener('change', e => setFileName(e.target,'#gcpt-name'));
+
+function showProgress(title, message){ setup.hidden=true;dashboard.hidden=true;errorPanel.hidden=true;progress.hidden=false;$('#progress-title').textContent=title;$('#progress-message').textContent=message; }
+function showError(message){ progress.hidden=true;dashboard.hidden=true;errorPanel.hidden=false;$('#error-message').textContent=message; }
+function optionList(select, items, preferred){ select.replaceChildren(...items.map(item=>new Option(item,item))); if(preferred&&items.includes(preferred))select.value=preferred; }
+function formatNumber(value){ const n=Number(value)||0; return new Intl.NumberFormat('en-US',{maximumFractionDigits:1}).format(n); }
+function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textContent || ''; }
+
+function ensureWorker(){
+  if(worker) worker.terminate();
+  worker = new Worker('worker.mjs',{type:'module'});
+  worker.onmessage = event => {
+    const msg=event.data;
+    if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
+    if(msg.type==='built'){metadata=msg.metadata; initializeDashboard();return;}
+    if(msg.type==='error'){showError(msg.message);return;}
+    if(msg.type==='queryError'&&pending.has(msg.id)){pending.get(msg.id)({error:msg.message,cards:[],chart:[],columns:[],rows:[]});pending.delete(msg.id);return;}
+    if(msg.type==='result'&&pending.has(msg.id)){pending.get(msg.id)(msg.data);pending.delete(msg.id);}
+  };
+  worker.onerror = event => showError(event.message || 'The browser calculation worker stopped unexpectedly.');
+}
+
+function query(params){ return new Promise(resolve=>{ const id=++requestId;pending.set(id,resolve);worker.postMessage({type:'query',id,params}); }); }
+
+form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const history=$('#history-file').files[0],gcpt=$('#gcpt-file').files[0],period=$('#latest-period').value.trim().toUpperCase();
+  if(!history||!gcpt||!/^H[12] \d{4}$/.test(period))return;
+  showProgress('Reading source files…','Both files remain on this device.');ensureWorker();
+  const [historyData,gcptData]=await Promise.all([history.arrayBuffer(),gcpt.arrayBuffer()]);
+  worker.postMessage({type:'build',history:{name:history.name,data:historyData},gcpt:{name:gcpt.name,data:gcptData},period},[historyData,gcptData]);
+});
+
+function initializeDashboard(){
+  progress.hidden=true;setup.hidden=true;dashboard.hidden=false;
+  $('#dashboard-title').textContent=`GCPT internal dashboard · ${metadata.latest_period}`;
+  optionList($('#filter-geography'),metadata.geographies,'Global');
+  optionList($('#filter-period'),metadata.periods,metadata.periods.at(-2) || metadata.latest_period);
+  optionList($('#filter-period2'),metadata.periods,metadata.latest_period);
+  optionList($('#filter-status'),metadata.statuses,'Operating + Mothballed');
+  const nav=$('#dashboard-nav');nav.replaceChildren(...views.map(([id,label])=>{const b=document.createElement('button');b.className='nav-button';b.textContent=label;b.dataset.view=id;b.onclick=()=>setView(id);return b;}));
+  setView('overview');
+}
+
+function setView(view){activeView=view;document.querySelectorAll('.nav-button').forEach(b=>b.classList.toggle('active',b.dataset.view===view));
+  $('#status-filter-wrap').hidden=!['country_compare','status_rank'].includes(view);
+  $('#period2-filter-wrap').hidden=view!=='country_compare';
+  $('#period-filter-wrap').hidden=view==='overview';
+  const [title]=views.filter(v=>v[0]===view).map(v=>v[1]);$('#view-intro').innerHTML=`<h2>${title}</h2><p>${descriptions[view]}</p>`;renderView();}
+
+['#filter-geography','#filter-metric','#filter-plant-type','#filter-period','#filter-period2','#filter-status'].forEach(id=>$(id).addEventListener('change',()=>renderView()));
+
+async function renderView(){
+  if(!metadata)return;const token=++requestId;const params={view:activeView,geography:$('#filter-geography').value,metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,status:$('#filter-status').value};
+  $('#chart-panel').innerHTML='<div class="empty-state">Calculating view…</div>';$('#table-panel').innerHTML='';
+  const data=await query(params);if(token>requestId)return;draw(data);
+}
+
+function draw(data){
+  if(data.error){$('#summary-cards').replaceChildren();$('#chart-panel').innerHTML=`<div class="empty-state">${data.error}</div>`;$('#table-panel').innerHTML='';return;}
+  const cards=$('#summary-cards');cards.replaceChildren();
+  (data.cards||[]).forEach(card=>{const d=document.createElement('div');d.className='summary-card';d.innerHTML=`<small>${card.label}</small><strong>${card.value}</strong>`;cards.append(d);});
+  drawBars(data.chart||[]);drawTable(data.columns||[],data.rows||[]);
+}
+function drawBars(rows){const panel=$('#chart-panel');if(!rows.length){panel.innerHTML='<div class="empty-state">No chart data for this selection.</div>';return;}const max=Math.max(...rows.map(r=>Math.abs(Number(r.value)||0)),1);panel.innerHTML='<h3>Selected view</h3><div class="bar-list">'+rows.slice(0,18).map(r=>`<div class="bar-row"><span>${r.label}</span><span class="bar-track"><span class="bar-fill" style="display:block;width:${Math.abs(r.value)/max*100}%"></span></span><span class="bar-value">${formatNumber(r.value)}</span></div>`).join('')+'</div>';}
+function drawTable(columns,rows){const panel=$('#table-panel');if(!rows.length){panel.innerHTML='<div class="empty-state">No rows match this selection.</div>';return;}panel.innerHTML='<h3>Data table</h3><table><thead><tr>'+columns.map(c=>`<th>${c.label}</th>`).join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+columns.map(c=>`<td>${c.numeric?formatNumber(row[c.key]):(row[c.key]??'')}</td>`).join('')+'</tr>').join('')+'</tbody></table>';}
+
+$('#try-again').onclick=()=>{errorPanel.hidden=true;setup.hidden=false;};
+$('#new-dashboard').onclick=()=>{dashboard.hidden=true;setup.hidden=false;};
+$('#clear-data').onclick=()=>{if(confirm('Clear the processed dashboard data from this browser session?')){worker?.terminate();worker=null;metadata=null;form.reset();$('#history-name').textContent='Choose file';$('#gcpt-name').textContent='Choose file';dashboard.hidden=true;setup.hidden=false;}};
+

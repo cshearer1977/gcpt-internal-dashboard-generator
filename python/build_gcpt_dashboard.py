@@ -1,0 +1,628 @@
+#!/usr/bin/env python3
+"""Build canonical GCPT dashboard data from history plus the latest GCPT release.
+
+The legacy InternalDashboard notebook is not read or modified. The two authoritative
+inputs are:
+  1. a historical status workbook with GEM unit IDs and H1/H2 status columns; and
+  2. the latest GCPT workbook, whose Units.Status becomes the new reporting period.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+
+PERIOD_PATTERN = re.compile(r"^(H1|H2)\s+(\d{4})$")
+
+# Membership definitions are intentionally visible and auditable. G20 follows the
+# dashboard's established convention of including EU27 countries for the EU seat.
+G7 = {"Canada", "France", "Germany", "Italy", "Japan", "United Kingdom", "United States"}
+EU27 = {
+    "Austria", "Belgium", "Bulgaria", "Croatia", "Cyprus", "Czech Republic",
+    "Denmark", "Estonia", "Finland", "France", "Germany", "Greece", "Hungary",
+    "Ireland", "Italy", "Latvia", "Lithuania", "Luxembourg", "Malta",
+    "Netherlands", "Poland", "Portugal", "Romania", "Slovakia", "Slovenia",
+    "Spain", "Sweden",
+}
+G20_DIRECT = {
+    "Argentina", "Australia", "Brazil", "Canada", "China", "France", "Germany",
+    "India", "Indonesia", "Italy", "Japan", "Mexico", "Russia", "Saudi Arabia",
+    "South Africa", "South Korea", "Türkiye", "United Kingdom", "United States",
+}
+G20 = G20_DIRECT | EU27
+OECD = {
+    "Australia", "Austria", "Belgium", "Canada", "Chile", "Colombia",
+    "Costa Rica", "Czech Republic", "Denmark", "Estonia", "Finland", "France",
+    "Germany", "Greece", "Hungary", "Iceland", "Ireland", "Israel", "Italy",
+    "Japan", "Latvia", "Lithuania", "Luxembourg", "Mexico", "Netherlands",
+    "New Zealand", "Norway", "Poland", "Portugal", "Slovakia", "Slovenia",
+    "South Korea", "Spain", "Sweden", "Switzerland", "Türkiye",
+    "United Kingdom", "United States",
+}
+# This preserves the dashboard's requested/legacy BRICS definition, excluding the
+# former "BRICS + 6" grouping.
+BRICS = {"Brazil", "China", "India", "Russia", "South Africa"}
+EU27_OECD = OECD | EU27
+
+GROUPS = {
+    "G7": G7,
+    "G20": G20,
+    "EU27": EU27,
+    "OECD": OECD,
+    "BRICS": BRICS,
+    "EU27 + OECD": EU27_OECD,
+}
+
+LATEST_COLUMNS = [
+    "GEM unit/phase ID", "GEM location ID", "Country/Area",
+    "Subnational unit (province, state)", "Plant name", "Unit name", "Wiki URL",
+    "Capacity (MW)", "Status", "Start year", "Retired year", "Planned retirement",
+    "Combustion technology", "Permit Parsed", "Captive", "Plant age (years)",
+]
+
+STATUS_DERIVED = {
+    "Operating + Mothballed": {"operating", "mothballed"},
+    "All proposed": {"announced", "pre-permit", "permitted"},
+    "All development": {"announced", "pre-permit", "permitted", "construction"},
+    "Shelved + Cancelled": {"shelved", "cancelled"},
+}
+CHANGE_DERIVED = {"New + Revived Proposed": {"Newly proposed", "Revived proposed"}}
+
+# Database exports sometimes include inferred-status annotations. For dashboard
+# calculations, these are the same canonical statuses as their unannotated forms.
+STATUS_ALIASES = {
+    "cancelled - inferred 4 y": "cancelled",
+    "shelved - inferred 2 y": "shelved",
+}
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--history", required=True, help="Workbook containing historical H1/H2 status columns.")
+    parser.add_argument("--gcpt", required=True, help="Latest GCPT .xlsx workbook containing a Units sheet.")
+    parser.add_argument("--latest-period", required=True, help='New period label, for example "H2 2026".')
+    parser.add_argument("--history-sheet", default=0, help="Historical input sheet name or zero-based index (default: first sheet).")
+    parser.add_argument("--status-key", default="data/status changes key.csv", help="Internal old/new-status mapping table.")
+    parser.add_argument("--output-dir", default=None, help="Output folder; defaults to outputs/gcpt_dashboard_<period>.")
+    parser.add_argument("--skip-workbook", action="store_true", help="Generate data outputs only, without the import-ready XLSX.")
+    return parser.parse_args()
+
+
+def read_history_input(path: Path, sheet: str | int) -> pd.DataFrame:
+    if path.suffix.lower() == ".csv":
+        return pd.read_csv(path)
+    return pd.read_excel(path, sheet_name=sheet)
+
+
+def read_latest_gcpt(path: Path) -> pd.DataFrame:
+    if path.suffix.lower() == ".csv":
+        return pd.read_csv(path)
+    workbook = pd.ExcelFile(path)
+    if "Units" in workbook.sheet_names:
+        sheet: str | int = "Units"
+    elif len(workbook.sheet_names) == 1:
+        sheet = workbook.sheet_names[0]
+    else:
+        raise ValueError(
+            "Latest GCPT workbook has no Units sheet and contains multiple sheets: "
+            f"{workbook.sheet_names}"
+        )
+    return pd.read_excel(workbook, sheet_name=sheet)
+
+
+def period_key(label: str) -> tuple[int, int]:
+    match = PERIOD_PATTERN.match(str(label))
+    if not match:
+        raise ValueError(f"Unsupported half-year label: {label}")
+    half, year = match.groups()
+    return int(year), 1 if half == "H1" else 2
+
+
+def require_unique_ids(frame: pd.DataFrame, label: str) -> None:
+    key = "GEM unit/phase ID"
+    if key not in frame.columns:
+        raise ValueError(f"{label} is missing {key}")
+    duplicates = frame.loc[frame[key].duplicated(keep=False), key].dropna().astype(str).unique()
+    if len(duplicates):
+        raise ValueError(f"{label} contains duplicate GEM unit IDs: {duplicates[:10].tolist()}")
+
+
+def normalize_historical_statuses(
+    frame: pd.DataFrame, columns: list[str]
+) -> tuple[pd.DataFrame, int, int]:
+    """Normalize missing values and database-export aliases in status history."""
+    normalized = frame.copy()
+    replacement_count = 0
+    alias_count = 0
+    missing_tokens = {"", "nan", "<na>", "none", "null"}
+    for column in columns:
+        values = normalized[column].astype("string").str.strip()
+        missing = values.isna() | values.str.casefold().isin(missing_tokens)
+        replacement_count += int(missing.sum())
+        values = values.mask(missing, "XXX")
+        aliases = values.str.casefold().map(STATUS_ALIASES)
+        alias_count += int(aliases.notna().sum())
+        normalized[column] = values.mask(aliases.notna(), aliases)
+    return normalized, replacement_count, alias_count
+
+
+def normalize_status_aliases(values: pd.Series) -> tuple[pd.Series, int]:
+    """Replace annotated database statuses with their dashboard categories."""
+    normalized = values.astype("string").str.strip()
+    aliases = normalized.str.casefold().map(STATUS_ALIASES)
+    alias_count = int(aliases.notna().sum())
+    return normalized.mask(aliases.notna(), aliases), alias_count
+
+
+def count_missing_statuses(frame: pd.DataFrame, columns: list[str]) -> int:
+    missing_tokens = {"", "nan", "<na>", "none", "null"}
+    return int(sum(
+        (
+            frame[column].astype("string").str.strip().isna()
+            | frame[column].astype("string").str.strip().str.casefold().isin(missing_tokens)
+        ).sum()
+        for column in columns
+    ))
+
+
+def geography_labels(country: str, subnational: object) -> list[str]:
+    labels = ["Global"]
+    if country != "China":
+        labels.append("Global minus China")
+    if country not in {"China", "India"}:
+        labels.append("Global minus China and India")
+    labels.extend(group for group, members in GROUPS.items() if country in members)
+    labels.append(country)
+    if (
+        country in {"China", "India", "United States"}
+        and pd.notna(subnational)
+        and str(subnational).strip()
+    ):
+        labels.append(f"{country} — {str(subnational).strip()}")
+    return labels
+
+
+def add_derived(frame: pd.DataFrame, category_col: str, derived: dict[str, set[str]]) -> pd.DataFrame:
+    frames = [frame]
+    for label, members in derived.items():
+        selected = frame[frame[category_col].isin(members)].copy()
+        selected[category_col] = label
+        frames.append(selected)
+    return pd.concat(frames, ignore_index=True)
+
+
+def aggregate(
+    base: pd.DataFrame,
+    memberships: pd.DataFrame,
+    category_col: str,
+    period_col: str,
+    analysis: str,
+    derived: dict[str, set[str]],
+) -> pd.DataFrame:
+    cols = [
+        "GEM unit/phase ID", "GEM location ID", "Capacity (MW)",
+        "Plant type", period_col, category_col,
+    ]
+    expanded = base[cols].merge(memberships, on="GEM unit/phase ID", how="inner")
+    expanded = expanded.dropna(subset=[category_col, "geography"])
+    all_plants = expanded.copy()
+    all_plants["Plant type"] = "All"
+    expanded = pd.concat([all_plants, expanded], ignore_index=True)
+    expanded = add_derived(expanded, category_col, derived)
+    grouped = (
+        expanded.groupby([period_col, "geography", category_col, "Plant type"], dropna=False)
+        .agg(
+            capacity_mw=("Capacity (MW)", "sum"),
+            units=("GEM unit/phase ID", "size"),
+            power_stations=("GEM location ID", "nunique"),
+        )
+        .reset_index()
+        .rename(columns={period_col: "period", category_col: "category"})
+    )
+    result = grouped.melt(
+        id_vars=["period", "geography", "category", "Plant type"],
+        value_vars=["capacity_mw", "units", "power_stations"],
+        var_name="metric",
+        value_name="value",
+    )
+    result.insert(0, "analysis", analysis)
+    result = result.rename(columns={"Plant type": "plant_type"})
+    result = result[[
+        "analysis", "period", "geography", "category", "metric", "value", "plant_type"
+    ]]
+    if analysis in {"change", "annual_change"}:
+        result.loc[result["category"].eq("Retired"), "value"] *= -1
+    return result
+
+
+def transition_frame(
+    units: pd.DataFrame,
+    old_period: str,
+    new_period: str,
+    period_label: str,
+    transition_order: int,
+    change_map: dict[str, str],
+) -> pd.DataFrame:
+    change = units[
+        LATEST_COLUMNS[:8] + ["Regions", "Plant type", old_period, new_period]
+    ].copy()
+    change = change.rename(columns={old_period: "from_status", new_period: "to_status"})
+    change["from_period"] = old_period
+    change["to_period"] = period_label
+    change["source_to_period"] = new_period
+    change["transition_order"] = transition_order
+    transition = change["from_status"].fillna("").astype(str) + change["to_status"].fillna("").astype(str)
+    change["change_category"] = transition.map(change_map)
+    change["mapping_status"] = np.where(change["change_category"].isna(), "unmapped", "mapped")
+    change["transition_key"] = transition
+    change["change_category"] = change["change_category"].fillna("[check]")
+    return change
+
+
+def main() -> None:
+    args = parse_args()
+    if not PERIOD_PATTERN.match(args.latest_period):
+        raise ValueError("--latest-period must look like H1 2026 or H2 2026")
+
+    history_path = Path(args.history).resolve()
+    gcpt_path = Path(args.gcpt).resolve()
+    output_dir = Path(
+        args.output_dir
+        or f"outputs/gcpt_dashboard_{args.latest_period.lower().replace(' ', '_')}"
+    ).resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    history_sheet: str | int = args.history_sheet
+    if isinstance(history_sheet, str) and history_sheet.isdigit():
+        history_sheet = int(history_sheet)
+    history = read_history_input(history_path, history_sheet)
+    latest = read_latest_gcpt(gcpt_path)
+    require_unique_ids(history, "Historical input")
+    require_unique_ids(latest, "Latest GCPT")
+
+    missing_latest_cols = [col for col in LATEST_COLUMNS if col not in latest.columns]
+    if missing_latest_cols:
+        raise ValueError(f"Latest GCPT is missing required columns: {missing_latest_cols}")
+
+    periods = sorted(
+        [str(col) for col in history.columns if PERIOD_PATTERN.match(str(col))],
+        key=period_key,
+    )
+    if not periods:
+        raise ValueError("Historical input has no H1/H2 status columns")
+    if period_key(args.latest_period) <= period_key(periods[-1]):
+        raise ValueError(
+            f"Latest period {args.latest_period} must be after historical period {periods[-1]}"
+        )
+
+    history, normalized_status_count, historical_alias_count = normalize_historical_statuses(
+        history, periods
+    )
+    latest["Status"], latest_alias_count = normalize_status_aliases(latest["Status"])
+    normalized_alias_count = historical_alias_count + latest_alias_count
+
+    hist_ids = set(history["GEM unit/phase ID"].dropna().astype(str))
+    latest_ids = set(latest["GEM unit/phase ID"].dropna().astype(str))
+    new_ids = sorted(latest_ids - hist_ids)
+    missing_ids = sorted(hist_ids - latest_ids)
+
+    units = latest[LATEST_COLUMNS].copy()
+    units = units.merge(
+        history[["GEM unit/phase ID"] + periods],
+        on="GEM unit/phase ID",
+        how="left",
+        validate="one_to_one",
+    )
+    units[periods] = units[periods].fillna("XXX")
+    units[args.latest_period] = units["Status"]
+    captive_populated = units["Captive"].notna() & units["Captive"].astype(str).str.strip().ne("")
+    units["Plant type"] = np.where(captive_populated, "Captive", "Grid")
+    all_periods = periods + [args.latest_period]
+
+    memberships = units[
+        ["GEM unit/phase ID", "Country/Area", "Subnational unit (province, state)"]
+    ].copy()
+    memberships["geography"] = memberships.apply(
+        lambda row: geography_labels(
+            str(row["Country/Area"]), row["Subnational unit (province, state)"]
+        ),
+        axis=1,
+    )
+    memberships = memberships[["GEM unit/phase ID", "geography"]].explode("geography")
+    memberships = memberships.drop_duplicates().sort_values(["geography", "GEM unit/phase ID"])
+    geography_list = sorted(memberships["geography"].dropna().unique())
+    units["Regions"] = units["GEM unit/phase ID"].map(
+        memberships.groupby("GEM unit/phase ID")["geography"].apply(lambda x: " | ".join(x))
+    )
+
+    status_key = pd.read_csv(Path(args.status_key).resolve())
+    change_map = dict(zip(status_key["Status"], status_key["Key"]))
+    change_frames = []
+    for transition_order, (old_period, new_period) in enumerate(
+        zip(all_periods[:-1], all_periods[1:]), start=1
+    ):
+        change_frames.append(transition_frame(
+            units, old_period, new_period, new_period, transition_order, change_map
+        ))
+    changes = pd.concat(change_frames, ignore_index=True)
+
+    available_periods = set(all_periods)
+    latest_half, latest_year = PERIOD_PATTERN.match(args.latest_period).groups()
+    annual_pairs = []
+    first_year = period_key(all_periods[0])[0] + 1
+    for year in range(first_year, int(latest_year) + 1):
+        source = f"H2 {year - 1}"
+        target = f"H2 {year}"
+        if target not in available_periods and year == int(latest_year) and latest_half == "H1":
+            target = f"H1 {year}"
+        if source in available_periods and target in available_periods:
+            annual_pairs.append((source, target, str(year)))
+    annual_changes = pd.concat([
+        transition_frame(units, source, target, label, order, change_map)
+        for order, (source, target, label) in enumerate(annual_pairs, start=1)
+    ], ignore_index=True)
+
+    history_long = units[
+        LATEST_COLUMNS[:8] + ["Regions", "Plant type"] + all_periods
+    ].melt(
+        id_vars=LATEST_COLUMNS[:8] + ["Regions", "Plant type"],
+        value_vars=all_periods,
+        var_name="period",
+        value_name="status",
+    )
+    history_long["period_order"] = history_long["period"].map(
+        {period: i + 1 for i, period in enumerate(all_periods)}
+    )
+
+    status_base = history_long.rename(columns={"status": "category"})
+    change_base = changes.rename(columns={"to_period": "period", "change_category": "category"})
+    annual_change_base = annual_changes.rename(columns={"to_period": "period", "change_category": "category"})
+    permit_base = units[[
+        "GEM unit/phase ID", "GEM location ID", "Capacity (MW)",
+        "Plant type", "Permit Parsed",
+    ]].copy()
+    permit_base["period"] = (
+        permit_base["Permit Parsed"].astype("string")
+        .str.extract(r"Year:\s*(\d{4})", expand=False)
+    )
+    permit_base = permit_base[permit_base["period"].isin([label for _, _, label in annual_pairs])]
+    permit_base["category"] = "Permitted"
+    year_event_frames = []
+    for source_column in ["Start year", "Retired year", "Planned retirement"]:
+        event = units[[
+            "GEM unit/phase ID", "GEM location ID", "Capacity (MW)",
+            "Plant type", source_column,
+        ]].copy()
+        event["period"] = pd.to_numeric(event[source_column], errors="coerce")
+        event = event[event["period"].between(2000, 2050, inclusive="both")]
+        if source_column == "Start year":
+            eligible_ids = units.loc[
+                units["Status"].astype("string").str.lower().isin(
+                    ["operating", "mothballed", "retired"]
+                ),
+                "GEM unit/phase ID",
+            ]
+            event = event[event["GEM unit/phase ID"].isin(eligible_ids)]
+        event["period"] = event["period"].astype(int).astype(str)
+        event["category"] = source_column
+        year_event_frames.append(event)
+    year_event_base = pd.concat(year_event_frames, ignore_index=True)
+    status_aggregates = aggregate(status_base, memberships, "category", "period", "status", STATUS_DERIVED)
+    permit_aggregates = aggregate(
+        permit_base, memberships, "category", "period", "permit", {}
+    )
+    year_event_aggregates = aggregate(
+        year_event_base, memberships, "category", "period", "year_event", {}
+    )
+    aggregates = pd.concat([
+        status_aggregates,
+        aggregate(change_base, memberships, "category", "period", "change", CHANGE_DERIVED),
+        aggregate(annual_change_base, memberships, "category", "period", "annual_change", CHANGE_DERIVED),
+        permit_aggregates,
+        year_event_aggregates,
+    ], ignore_index=True)
+
+    plant_type_check = aggregates.loc[
+        aggregates["metric"].isin(["capacity_mw", "units"])
+    ].pivot_table(
+        index=["analysis", "period", "geography", "category", "metric"],
+        columns="plant_type", values="value", aggfunc="sum", fill_value=0,
+    ).reindex(columns=["All", "Grid", "Captive"], fill_value=0)
+    plant_type_max_difference = float(
+        (plant_type_check["All"] - plant_type_check["Grid"] - plant_type_check["Captive"])
+        .abs()
+        .max()
+    )
+
+    countries = sorted(units["Country/Area"].dropna().astype(str).unique())
+    rank_labels = {
+        "retired": "Retired", "mothballed": "Mothballed", "operating": "Operating",
+        "Operating + Mothballed": "Operating + Mothballed",
+        "announced": "Announced", "pre-permit": "Pre-permit", "permitted": "Permitted",
+        "construction": "Construction", "shelved": "Shelved", "cancelled": "Cancelled",
+        "All proposed": "All proposed", "All development": "All development",
+        "Shelved + Cancelled": "Shelved + Cancelled",
+    }
+    rank_base = status_aggregates[
+        status_aggregates["geography"].isin(countries)
+        & status_aggregates["plant_type"].eq("All")
+        & status_aggregates["metric"].eq("capacity_mw")
+        & status_aggregates["category"].isin(rank_labels)
+    ].copy()
+    rank_base["status"] = rank_base["category"].map(rank_labels)
+    full_rank = pd.MultiIndex.from_product(
+        [rank_labels.values(), all_periods, countries], names=["status", "period", "country"]
+    ).to_frame(index=False)
+    full_rank = full_rank.merge(
+        rank_base[["status", "period", "geography", "value"]].rename(
+            columns={"geography": "country", "value": "capacity_mw"}
+        ), on=["status", "period", "country"], how="left"
+    )
+    full_rank["capacity_mw"] = full_rank["capacity_mw"].fillna(0)
+    full_rank = full_rank.sort_values(
+        ["status", "period", "capacity_mw", "country"], ascending=[True, True, False, True]
+    )
+    full_rank["rank"] = full_rank.groupby(["status", "period"]).cumcount() + 1
+    totals = full_rank.groupby(["status", "period"])["capacity_mw"].transform("sum")
+    full_rank["percent_global"] = np.where(totals.ne(0), full_rank["capacity_mw"] / totals, 0)
+    full_rank["cumulative_percent"] = full_rank.groupby(["status", "period"])["percent_global"].cumsum()
+    full_rank["lookup_key"] = full_rank["status"] + "|" + full_rank["period"] + "|" + full_rank["rank"].astype(str)
+    status_rank_data = full_rank[[
+        "lookup_key", "status", "period", "rank", "country", "capacity_mw",
+        "percent_global", "cumulative_percent",
+    ]]
+
+    activity_categories = [
+        "Newly proposed", "Revived proposed", "Started construction",
+        "Resumed construction", "Newly operating", "Retired", "Cancelled",
+    ]
+    activity_base = aggregates[
+        aggregates["analysis"].eq("annual_change")
+        & aggregates["plant_type"].eq("All")
+        & aggregates["geography"].isin(countries)
+        & aggregates["category"].isin(activity_categories)
+    ].copy()
+    activity_base.loc[activity_base["category"].eq("Retired"), "value"] = (
+        activity_base.loc[activity_base["category"].eq("Retired"), "value"].abs()
+    )
+    activity = (
+        activity_base.pivot_table(
+            index=["period", "metric", "geography"], columns="category",
+            values="value", aggfunc="sum", fill_value=0,
+        )
+        .reindex(columns=activity_categories, fill_value=0)
+        .reset_index()
+        .rename(columns={"period": "year", "geography": "country"})
+    )
+    full_activity = pd.MultiIndex.from_product(
+        [[label for _, _, label in annual_pairs], ["capacity_mw", "units", "power_stations"], countries],
+        names=["year", "metric", "country"],
+    ).to_frame(index=False)
+    activity = full_activity.merge(activity, on=["year", "metric", "country"], how="left")
+    activity[activity_categories] = activity[activity_categories].fillna(0)
+    activity["Total activity"] = activity[activity_categories].sum(axis=1)
+    activity = activity.sort_values(
+        ["year", "metric", "Total activity", "country"],
+        ascending=[True, True, False, True],
+    )
+    activity["rank"] = activity.groupby(["year", "metric"]).cumcount() + 1
+    activity["activity_count"] = activity.groupby(["year", "metric"])["Total activity"].transform(
+        lambda values: int(values.gt(0).sum())
+    )
+    activity["lookup_key"] = (
+        activity["year"].astype(str) + "|" + activity["metric"] + "|" + activity["rank"].astype(str)
+    )
+    activity_by_year_data = activity[[
+        "lookup_key", "year", "metric", "rank", "country", *activity_categories,
+        "Total activity", "activity_count",
+    ]]
+
+    all_change_checks = pd.concat([changes, annual_changes], ignore_index=True)
+    unmapped = (
+        all_change_checks.loc[all_change_checks["mapping_status"].eq("unmapped"), [
+            "transition_key", "from_status", "to_status"
+        ]]
+        .value_counts()
+        .rename("row_count")
+        .reset_index()
+    )
+
+    missing_status_count = count_missing_statuses(units, periods)
+    remaining_status_aliases = int(sum(
+        units[column].astype("string").str.strip().str.casefold().isin(STATUS_ALIASES).sum()
+        for column in all_periods
+    ))
+    qa = [
+        {"test": "Latest GCPT unique IDs", "actual": int(latest["GEM unit/phase ID"].nunique()), "expected": len(latest), "status": "PASS"},
+        {"test": "Historical unique IDs", "actual": int(history["GEM unit/phase ID"].nunique()), "expected": len(history), "status": "PASS"},
+        {"test": "New IDs in latest GCPT", "actual": len(new_ids), "expected": 0, "status": "INFO" if new_ids else "PASS"},
+        {"test": "Historical IDs missing from latest GCPT", "actual": len(missing_ids), "expected": 0, "status": "INFO" if missing_ids else "PASS"},
+        {
+            "test": "Historical status cells still missing",
+            "actual": missing_status_count,
+            "expected": 0,
+            "status": "PASS" if missing_status_count == 0 else "FAIL",
+        },
+        {
+            "test": "Inferred status aliases still present",
+            "actual": remaining_status_aliases,
+            "expected": 0,
+            "status": "PASS" if remaining_status_aliases == 0 else "FAIL",
+        },
+        {"test": "Unmapped status transitions", "actual": len(unmapped), "expected": 0, "status": "FAIL" if len(unmapped) else "PASS"},
+        {"test": "Generated geographies", "actual": len(geography_list), "expected": "> 0", "status": "PASS" if geography_list else "FAIL"},
+        {
+            "test": "All equals Grid plus Captive",
+            "actual": round(plant_type_max_difference, 8),
+            "expected": 0,
+            "status": "PASS" if plant_type_max_difference < 1e-6 else "FAIL",
+        },
+    ]
+    publish_ready = not any(row["status"] == "FAIL" for row in qa)
+
+    units.to_csv(output_dir / "units_dashboard.csv", index=False)
+    memberships.to_csv(output_dir / "geography_membership.csv", index=False)
+    pd.DataFrame({"geography": geography_list}).to_csv(output_dir / "geography_list.csv", index=False)
+    history_long.to_csv(output_dir / "status_history.csv", index=False)
+    changes.to_csv(output_dir / "status_changes.csv", index=False)
+    annual_changes.to_csv(output_dir / "annual_status_changes.csv", index=False)
+    aggregates.to_csv(output_dir / "dashboard_aggregates.csv", index=False)
+    aggregates.loc[aggregates["plant_type"].ne("All")].to_csv(
+        output_dir / "plant_type_aggregates.csv", index=False
+    )
+    permit_aggregates.to_csv(output_dir / "permit_aggregates.csv", index=False)
+    year_event_aggregates.to_csv(output_dir / "year_event_aggregates.csv", index=False)
+    status_rank_data.to_csv(output_dir / "status_rank_data.csv", index=False)
+    activity_by_year_data.to_csv(output_dir / "activity_by_year_data.csv", index=False)
+    unmapped.to_csv(output_dir / "unmapped_transitions.csv", index=False)
+
+    summary = {
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "history_source": str(history_path),
+        "gcpt_source": str(gcpt_path),
+        "latest_period": args.latest_period,
+        "historical_periods": periods,
+        "annual_periods": [label for _, _, label in annual_pairs],
+        "latest_rows": len(latest),
+        "new_ids": len(new_ids),
+        "missing_ids": len(missing_ids),
+        "historical_status_cells_normalized_to_xxx": normalized_status_count,
+        "inferred_status_aliases_normalized": normalized_alias_count,
+        "geography_count": len(geography_list),
+        "subnational_geography_count": int(sum(" — " in x for x in geography_list)),
+        "grid_unit_count": int(units["Plant type"].eq("Grid").sum()),
+        "captive_unit_count": int(units["Plant type"].eq("Captive").sum()),
+        "publish_ready": publish_ready,
+        "qa": qa,
+        "new_id_sample": new_ids[:25],
+        "missing_id_sample": missing_ids[:25],
+    }
+    with (output_dir / "run_summary.json").open("w", encoding="utf-8") as handle:
+        json.dump(summary, handle, indent=2, ensure_ascii=False)
+    if not publish_ready:
+        raise SystemExit("Dashboard build stopped by QA. Review run_summary.json and unmapped_transitions.csv.")
+
+    workbook_path = None
+    if not args.skip_workbook:
+        from render_gcpt_dashboard_workbook import render_dashboard
+
+        workbook_path = output_dir / f'GCPT_Dashboard_{args.latest_period.replace(" ", "_")}.xlsx'
+        render_dashboard(output_dir, workbook_path)
+
+    print(json.dumps({
+        "output_dir": str(output_dir),
+        "workbook": str(workbook_path) if workbook_path else None,
+        **summary,
+    }, indent=2, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
+

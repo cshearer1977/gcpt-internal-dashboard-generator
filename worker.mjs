@@ -1,0 +1,137 @@
+import { loadPyodide } from 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs';
+
+let pyodide;
+const postProgress=(title,message)=>self.postMessage({type:'progress',title,message});
+const textDecoder=new TextDecoder();
+
+async function fetchText(path){const response=await fetch(path);if(!response.ok)throw new Error(`Could not load ${path}`);return response.text();}
+function safeName(name,fallback){const ext=(name.split('.').pop()||'').toLowerCase();return `${fallback}.${['csv','xlsx','xls'].includes(ext)?ext:'xlsx'}`;}
+
+async function build(message){
+  try{
+    postProgress('Loading calculation engine…','Downloading Python and spreadsheet libraries. This only happens once per browser cache.');
+    pyodide=await loadPyodide();
+    await pyodide.loadPackage(['numpy','pandas','micropip']);
+    await pyodide.runPythonAsync("import micropip; await micropip.install('openpyxl')");
+    postProgress('Preparing inputs…','Loading the validated GCPT transformation rules.');
+    const [builder,statusKey]=await Promise.all([fetchText('python/build_gcpt_dashboard.py'),fetchText('data/status%20changes%20key.csv')]);
+    const FS=pyodide.FS;['/work','/work/python','/work/data','/work/output'].forEach(path=>{try{FS.mkdir(path)}catch{}});
+    const historyName=safeName(message.history.name,'history'),gcptName=safeName(message.gcpt.name,'gcpt');
+    FS.writeFile(`/work/${historyName}`,new Uint8Array(message.history.data));FS.writeFile(`/work/${gcptName}`,new Uint8Array(message.gcpt.data));
+    FS.writeFile('/work/python/build_gcpt_dashboard.py',builder);FS.writeFile('/work/data/status changes key.csv',statusKey);
+    pyodide.globals.set('history_path',`/work/${historyName}`);pyodide.globals.set('gcpt_path',`/work/${gcptName}`);pyodide.globals.set('latest_period',message.period);
+    postProgress('Building dashboard…','Validating IDs and statuses, creating regions, and calculating aggregates.');
+    await pyodide.runPythonAsync(`
+import os, runpy, sys
+os.chdir('/work')
+sys.path.insert(0, '/work/python')
+sys.argv=['build_gcpt_dashboard.py','--history',history_path,'--gcpt',gcpt_path,'--latest-period',latest_period,'--status-key','/work/data/status changes key.csv','--output-dir','/work/output','--skip-workbook']
+try:
+    runpy.run_path('/work/python/build_gcpt_dashboard.py', run_name='__main__')
+except SystemExit as exc:
+    raise RuntimeError(str(exc))
+`);
+    postProgress('Opening dashboard…','Preparing the interactive views.');
+    const metadataJson=await pyodide.runPythonAsync(`
+import json, pandas as pd
+from pathlib import Path
+out=Path('/work/output')
+summary=json.loads((out/'run_summary.json').read_text())
+agg=pd.read_csv(out/'dashboard_aggregates.csv', dtype={'period':str})
+rank=pd.read_csv(out/'status_rank_data.csv', dtype={'period':str})
+activity=pd.read_csv(out/'activity_by_year_data.csv', dtype={'year':str})
+countries=sorted(rank['country'].dropna().astype(str).unique().tolist())
+json.dumps({'latest_period':summary['latest_period'],'periods':summary['historical_periods']+[summary['latest_period']],
+'annual_periods':[str(x) for x in summary['annual_periods']],
+'geographies':sorted(agg['geography'].dropna().astype(str).unique().tolist()),
+'statuses':['Operating + Mothballed','operating','mothballed','retired','All development','All proposed','announced','pre-permit','permitted','construction','shelved','cancelled','Shelved + Cancelled'],
+'countries':countries,'qa':summary['qa'],'latest_rows':summary['latest_rows'],'geography_count':summary['geography_count'],
+'new_ids':summary['new_ids'],'missing_ids':summary['missing_ids'],'publish_ready':summary['publish_ready']})
+`);
+    self.postMessage({type:'built',metadata:JSON.parse(metadataJson)});
+  }catch(error){self.postMessage({type:'error',message:cleanError(error)});}
+}
+
+function cleanError(error){const text=String(error?.message||error);const last=text.split('\n').filter(Boolean).slice(-3).join(' ');return last.replace(/^.*RuntimeError:\s*/, '')||'Unknown processing error.';}
+
+async function query(message){
+  try{pyodide.globals.set('query_json',JSON.stringify(message.params));const result=await pyodide.runPythonAsync(`
+import json, pandas as pd
+q=json.loads(query_json)
+view=q['view']; metric=q['metric']; geo=q['geography']; pt=q['plant_type']; period=q['period']
+metric_name={'capacity_mw':'Capacity (MW)','units':'Units','power_stations':'Power stations'}[metric]
+def records(df):
+    return json.loads(df.where(pd.notna(df), None).to_json(orient='records'))
+def card(label, value):
+    return {'label':label,'value':value}
+def fmt(value):
+    return f'{float(value):,.1f}' if metric=='capacity_mw' else f'{int(round(float(value))):,}'
+def selected(analysis):
+    return agg[(agg.analysis==analysis)&(agg.geography==geo)&(agg.metric==metric)&(agg.plant_type==pt)]
+result={'cards':[],'chart':[],'columns':[],'rows':[]}
+if view=='overview':
+    latest=selected('status'); latest=latest[latest.period==summary['latest_period']]
+    focus=latest[latest.category.isin(['operating','construction','All development','retired'])]
+    result['cards']=[card('Units in latest GCPT',f"{summary['latest_rows']:,}"),card('Regions',f"{summary['geography_count']:,}"),card('QA', 'Passed' if summary['publish_ready'] else 'Review'),card('New unit IDs',f"{summary['new_ids']:,}")]
+    result['chart']=[{'label':str(r.category).title(),'value':r.value} for r in focus.itertuples()]
+    qa=pd.DataFrame(summary['qa'])
+    result['columns']=[{'key':'test','label':'QA check'},{'key':'actual','label':'Actual'},{'key':'expected','label':'Expected'},{'key':'status','label':'Status'}];result['rows']=records(qa)
+elif view in ['half_totals','half_changes','annual_changes']:
+    analysis={'half_totals':'status','half_changes':'change','annual_changes':'annual_change'}[view]
+    d=selected(analysis); chosen=period if view!='annual_changes' else (period[3:] if period.startswith('H2 ') else period[3:])
+    if view=='annual_changes' and chosen not in summary['annual_periods']: chosen=summary['annual_periods'][-1]
+    d=d[d.period.astype(str)==str(chosen)].sort_values('value',ascending=False)
+    d=d[~d.category.isin(['XXX','No change'])]
+    result['cards']=[card('Region',geo),card('Period',chosen),card('Metric',metric_name),card('Plant type',pt)]
+    result['chart']=[{'label':str(r.category).title(),'value':r.value} for r in d.itertuples()]
+    result['columns']=[{'key':'category','label':'Category'},{'key':'value','label':metric_name,'numeric':True}];result['rows']=records(d[['category','value']])
+elif view=='events':
+    d=selected('year_event'); d=d[d.category.isin(['Start year','Retired year','Planned retirement'])]
+    p=d.pivot_table(index='period',columns='category',values='value',aggfunc='sum',fill_value=0).reset_index().rename(columns={'period':'year','Start year':'Added','Retired year':'Retired'})
+    for c in ['Added','Retired','Planned retirement']:
+        if c not in p:p[c]=0
+    p['Retired']=-p['Retired'];p['Planned retirement']=-p['Planned retirement'];p['Net change']=p['Added']+p['Retired'];p=p.sort_values('year')
+    result['cards']=[card('Region',geo),card('Years','2000–2050'),card('Metric',metric_name),card('Plant type',pt)]
+    focus=p[p.year.astype(str)==str(period[-4:])];result['chart']=[{'label':c,'value':float(focus[c].iloc[0]) if len(focus) else 0} for c in ['Added','Retired','Net change','Planned retirement']]
+    result['columns']=[{'key':'year','label':'Year'}]+[{'key':c,'label':c,'numeric':True} for c in ['Added','Retired','Net change','Planned retirement']];result['rows']=records(p)
+elif view=='country_compare':
+    status=q['status'];p2=q['period2'];d=agg[(agg.analysis=='status')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==status)&(agg.geography.isin(countries))&(agg.period.isin([period,p2]))]
+    p=d.pivot_table(index='geography',columns='period',values='value',aggfunc='sum',fill_value=0).reset_index().rename(columns={'geography':'country'})
+    for c in [period,p2]:
+        if c not in p:p[c]=0
+    p['Net change']=p[p2]-p[period];p=p.sort_values('Net change',ascending=False)
+    result['cards']=[card('Status',status),card('Period 1',period),card('Period 2',p2),card('Metric',metric_name)]
+    result['chart']=[{'label':r.country,'value':getattr(r,'_3',r[-1])} for r in p.head(15).itertuples()]
+    result['columns']=[{'key':'country','label':'Country'},{'key':period,'label':period,'numeric':True},{'key':p2,'label':p2,'numeric':True},{'key':'Net change','label':'Net change','numeric':True}];result['rows']=records(p)
+elif view=='status_rank':
+    status=q['status'];d=agg[(agg.analysis=='status')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==status)&(agg.period==period)&(agg.geography.isin(countries))][['geography','value']].rename(columns={'geography':'country'})
+    d=d[d.value>0].sort_values('value',ascending=False).reset_index(drop=True);d['rank']=d.index+1
+    global_total=float(agg[(agg.analysis=='status')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==status)&(agg.period==period)&(agg.geography=='Global')].value.sum())
+    d['percent']=d.value/global_total if global_total else 0;d['share']=d['percent'].map(lambda x:f'{x:.1%}')
+    result['cards']=[card('Status',status),card('Period',period),card('Countries',f"{len(d):,}"),card('Global total',fmt(global_total))]
+    result['chart']=[{'label':r.country,'value':r.value} for r in d.head(15).itertuples()]
+    result['columns']=[{'key':'rank','label':'Rank'},{'key':'country','label':'Country'},{'key':'value','label':metric_name,'numeric':True},{'key':'share','label':'Share'}];result['rows']=records(d[['rank','country','value','share']])
+elif view=='activity':
+    year=period[-4:];d=activity[(activity.year.astype(str)==year)&(activity.metric==metric)].sort_values('rank')
+    result['cards']=[card('Year',year),card('Metric',metric_name),card('Countries',f"{len(d):,}"),card('Top country',d.country.iloc[0] if len(d) else '—')]
+    result['chart']=[{'label':row['country'],'value':row['Total activity']} for _,row in d.head(15).iterrows()]
+    cols=['rank','country','Newly proposed','Started construction','Newly operating','Retired','Cancelled','Total activity']
+    result['columns']=[{'key':c,'label':c,'numeric':c not in ['country']} for c in cols];result['rows']=records(d[cols])
+elif view in ['status_all','changes_all']:
+    analysis='status' if view=='status_all' else 'change';d=selected(analysis)
+    if view=='status_all':d=d[~d.category.eq('XXX')]
+    else:d=d[~d.category.eq('No change')]
+    p=d.pivot_table(index='category',columns='period',values='value',aggfunc='sum',fill_value=0).reset_index()
+    ordered=[x for x in summary['historical_periods']+[summary['latest_period']] if x in p.columns]
+    p['Latest']=p[ordered[-1]] if ordered else 0;p=p.sort_values('Latest',ascending=False).drop(columns='Latest')
+    result['cards']=[card('Region',geo),card('Periods',f"{len(ordered)}"),card('Metric',metric_name),card('Plant type',pt)]
+    result['chart']=[{'label':str(row['category']).title(),'value':row[ordered[-1]] if ordered else 0} for _,row in p.head(15).iterrows()]
+    result['columns']=[{'key':'category','label':'Category'}]+[{'key':c,'label':c,'numeric':True} for c in ordered];result['rows']=records(p)
+json.dumps(result)
+`);
+    self.postMessage({type:'result',id:message.id,data:JSON.parse(result)});
+  }catch(error){self.postMessage({type:'queryError',id:message.id,message:cleanError(error)});}
+}
+
+self.onmessage=event=>{if(event.data.type==='build')build(event.data);if(event.data.type==='query')query(event.data);};
+
