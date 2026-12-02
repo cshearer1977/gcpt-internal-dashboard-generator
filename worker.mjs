@@ -6,7 +6,7 @@ const textDecoder=new TextDecoder();
 
 async function fetchText(path){
   const separator=path.includes('?')?'&':'?';
-  const response=await fetch(`${path}${separator}v=20261201.12`,{cache:'no-store'});
+  const response=await fetch(`${path}${separator}v=20261201.13`,{cache:'no-store'});
   if(!response.ok)throw new Error(`Could not load ${path}`);
   return response.text();
 }
@@ -56,11 +56,14 @@ planned_start=release_year+(1 if release_half=='H2' else 0)
 planned_year_values=pd.to_numeric(event_rows.loc[event_rows.category.eq('Planned retirement'),'period'],errors='coerce').dropna().astype(int)
 commitment_year_values=pd.to_numeric(commitments['year'],errors='coerce').dropna().astype(int)
 planned_end=max([planned_start]+planned_year_values.tolist()+commitment_year_values.tolist())
+activity_periods=[str(x) for x in summary['annual_periods']]
+if release_half=='H1' and activity_periods and activity_periods[-1]==str(release_year):activity_periods[-1]=summary['latest_period']
 json.dumps({'latest_period':summary['latest_period'],'periods':summary['historical_periods']+[summary['latest_period']],
 'annual_periods':[str(x) for x in summary['annual_periods']],
+'activity_periods':activity_periods,
 'geographies':sorted(agg['geography'].dropna().astype(str).unique().tolist()),
 'statuses':['Operating + Mothballed','operating','mothballed','retired','All development','All proposed','announced','pre-permit','permitted','construction','shelved','cancelled','Shelved + Cancelled'],
-'change_categories':sorted(agg.loc[(agg.analysis=='change')&(~agg.category.isin(['XXX','No change'])),'category'].dropna().astype(str).unique().tolist()),
+'change_categories':sorted(agg.loc[(agg.analysis=='change')&(~agg.category.isin(['XXX','No change','[check]'])),'category'].dropna().astype(str).unique().tolist()),
 'addition_years':[str(y) for y in range(2000,actual_end+1)],
 'planned_years':[str(y) for y in range(planned_start,planned_end+1)],
 'countries':countries,'qa':summary['qa'],'latest_rows':summary['latest_rows'],'geography_count':summary['geography_count'],
@@ -201,7 +204,7 @@ elif view=='status_rank':
     result['chartType']='none'
     result['columns']=[{'key':'p1_rank','label':f'{period} rank','numeric':True},{'key':'p1_country','label':'Country'},{'key':'p1_value','label':f'{period} total','numeric':True},{'key':'p1_share','label':'Global share'},{'key':'p1_cumulative_share','label':'Cumulative share'},{'key':'p2_rank','label':f'{p2} rank','numeric':True},{'key':'p2_country','label':'Country'},{'key':'p2_value','label':f'{p2} total','numeric':True},{'key':'p2_share','label':'Global share'},{'key':'p2_cumulative_share','label':'Cumulative share'}];result['rows']=records(comparison)
 elif view=='activity':
-    year=q.get('activity_year',summary['annual_periods'][-1]);categories=['Newly proposed','Revived proposed','Started construction','Resumed construction','Newly operating','Retired','Cancelled']
+    activity_label=str(q.get('activity_year',summary['annual_periods'][-1]));year=activity_label[-4:];categories=['Newly proposed','Revived proposed','Started construction','Resumed construction','Newly operating','Retired','Cancelled']
     d=agg[(agg.analysis=='annual_change')&(agg.period.astype(str)==str(year))&(agg.metric==metric)&(agg.plant_type==pt)&(agg.geography.isin(countries))&(agg.category.isin(categories))][['geography','category','value']].copy()
     d.loc[d.category.eq('Retired'),'value']=d.loc[d.category.eq('Retired'),'value'].abs()
     p=d.pivot_table(index='geography',columns='category',values='value',aggfunc='sum',fill_value=0).reindex(columns=categories,fill_value=0).reset_index().rename(columns={'geography':'country'})
@@ -211,13 +214,28 @@ elif view=='activity':
         for c in categories+['Total activity']:p[c]=p[c]/1000
         series_unit='GW'
     total=float(p['Total activity'].sum());top=p.country.iloc[0] if len(p) else '—'
-    result['cards']=[card('Year',year),card(f'Total activity ({series_unit})',fmt(total)),card('Countries',f"{len(p):,}"),card('Top country',top)]
+    result['cards']=[card('Period',activity_label),card(f'Total activity ({series_unit})',fmt(total)),card('Countries',f"{len(p):,}"),card('Top country',top)]
     result['chartType']='stacked';result['series']=categories;result['chart']=[{'label':row['country'],'values':{c:row[c] for c in categories},'unit':series_unit} for _,row in p.head(15).iterrows()]
     cols=['rank','country']+categories+['Total activity'];result['columns']=[{'key':c,'label':c,'numeric':c!='country'} for c in cols];result['rows']=records(p[cols])
-elif view in ['status_all','changes_all']:
-    analysis='status' if view=='status_all' else 'change';d=selected(analysis)
-    if view=='status_all':d=d[~d.category.eq('XXX')]
-    else:d=d[~d.category.eq('No change')]
+elif view=='status_all':
+    status=q['status'];frequency=q.get('frequency','half_year');capacity_unit=q.get('capacity_unit','mw');ordered=summary['historical_periods']+[summary['latest_period']]
+    start=q.get('start_period',ordered[0]);end=q.get('end_period',ordered[-1]);start_i=ordered.index(start) if start in ordered else 0;end_i=ordered.index(end) if end in ordered else len(ordered)-1;low,high=sorted([start_i,end_i]);visible_periods=ordered[low:high+1]
+    if frequency=='annual':visible_periods=[p for p in visible_periods if p.startswith('H2 ')]
+    d=agg[(agg.analysis=='status')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==status)&(agg.geography.isin(countries))&(agg.period.isin(visible_periods))][['geography','period','value']]
+    p=d.pivot_table(index='geography',columns='period',values='value',aggfunc='sum',fill_value=0).reindex(index=countries,columns=visible_periods,fill_value=0).rename_axis('country').reset_index()
+    counts=[int((p[period_name]>0).sum()) for period_name in visible_periods];totals=[float(p[period_name].sum()) for period_name in visible_periods]
+    display_periods=[period_name[3:] if frequency=='annual' else period_name for period_name in visible_periods];p=p.rename(columns=dict(zip(visible_periods,display_periods)))
+    series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
+    if metric=='capacity_mw' and capacity_unit=='gw':
+        for period_name in display_periods:p[period_name]=p[period_name]/1000
+        totals=[value/1000 for value in totals];series_unit='GW'
+    first=counts[0] if counts else 0;latest=counts[-1] if counts else 0;percent=(latest-first)/first if first else 0
+    result['cards']=[card(f'{display_periods[0] if display_periods else start} countries',f'{first:,}'),card(f'{display_periods[-1] if display_periods else end} countries',f'{latest:,}'),card('Net change',f'{latest-first:+,}'),card('Percent change',f'{percent:.1%}')]
+    result['chartType']='line';result['chart']=[{'label':label,'value':value,'unit':'countries'} for label,value in zip(display_periods,counts)]
+    total_row={'country':'Total',**dict(zip(display_periods,totals))};count_row={'country':'Total number of countries',**dict(zip(display_periods,counts))};rows=records(p[['country']+display_periods])+[total_row,count_row]
+    result['columns']=[{'key':'country','label':'Country'}]+[{'key':c,'label':c,'numeric':True} for c in display_periods];result['rows']=rows
+elif view=='changes_all':
+    d=selected('change');d=d[~d.category.isin(['No change','[check]'])]
     p=d.pivot_table(index='category',columns='period',values='value',aggfunc='sum',fill_value=0).reset_index()
     ordered=[x for x in summary['historical_periods']+[summary['latest_period']] if x in p.columns]
     p['Latest']=p[ordered[-1]] if ordered else 0;p=p.sort_values('Latest',ascending=False).drop(columns='Latest')

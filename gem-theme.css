@@ -40,6 +40,8 @@ body, button, input, select { font-family: "Plus Jakarta Sans", sans-serif; }
 .visual-grid.status-rank-layout { grid-template-columns: 1fr; }
 .visual-grid.status-rank-layout .table-panel { grid-column: 1; }
 .status-rank-layout th:nth-child(6), .status-rank-layout td:nth-child(6) { border-left: 8px solid #fff; }
+.chart-tooltip { transform: translate(calc(-100% - 12px), -115%) !important; }
+.status-all-layout tbody tr:nth-last-child(-n+2) { background: #e6f6f4; font-weight: 700; }
 
 .visual-grid.activity-layout { grid-template-columns: minmax(580px, 1.25fr) minmax(420px, .75fr); }
 .visual-grid.activity-layout .table-panel { order: 1; }
