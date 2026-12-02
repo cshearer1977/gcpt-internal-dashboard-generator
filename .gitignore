@@ -5,6 +5,7 @@
 !data/status changes key.csv
 *.zip
 *.json
+!apps-script/appsscript.json
 __pycache__/
 .DS_Store
 .env
