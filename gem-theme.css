@@ -36,6 +36,10 @@ body, button, input, select { font-family: "Plus Jakarta Sans", sans-serif; }
 .filter-bar select { font-family: "Plus Jakarta Sans", sans-serif; }
 .summary-card small { color: var(--ink); }
 .summary-card strong { color: var(--navy); }
+
+.visual-grid.status-rank-layout { grid-template-columns: 1fr; }
+.visual-grid.status-rank-layout .table-panel { grid-column: 1; }
+.status-rank-layout th:nth-child(6), .status-rank-layout td:nth-child(6) { border-left: 8px solid #fff; }
 th { background: var(--wash); color: var(--ink); }
 .bar-fill { background: var(--teal); }
 footer { color: var(--ink); }

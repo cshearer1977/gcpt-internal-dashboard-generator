@@ -6,7 +6,7 @@ const textDecoder=new TextDecoder();
 
 async function fetchText(path){
   const separator=path.includes('?')?'&':'?';
-  const response=await fetch(`${path}${separator}v=20261201.10`,{cache:'no-store'});
+  const response=await fetch(`${path}${separator}v=20261201.11`,{cache:'no-store'});
   if(!response.ok)throw new Error(`Could not load ${path}`);
   return response.text();
 }
@@ -183,13 +183,22 @@ elif view=='country_compare':
     result['chartType']='country-summary';result['chart']=[{'label':'Increased','value':increased,'kind':'increased'},{'label':'Decreased','value':decreased,'kind':'decreased'},{'label':'No change','value':unchanged,'kind':'unchanged'}]
     result['columns']=[{'key':'country','label':'Country'},{'key':period,'label':period,'numeric':True},{'key':p2,'label':p2,'numeric':True},{'key':'Net change','label':'Net change','numeric':True}];result['rows']=records(p)
 elif view=='status_rank':
-    status=q['status'];d=agg[(agg.analysis=='status')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==status)&(agg.period==period)&(agg.geography.isin(countries))][['geography','value']].rename(columns={'geography':'country'})
-    d=d[d.value>0].sort_values('value',ascending=False).reset_index(drop=True);d['rank']=d.index+1
-    global_total=float(agg[(agg.analysis=='status')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==status)&(agg.period==period)&(agg.geography=='Global')].value.sum())
-    d['percent']=d.value/global_total if global_total else 0;d['share']=d['percent'].map(lambda x:f'{x:.1%}')
-    result['cards']=[card('Status',status),card('Period',period),card('Countries',f"{len(d):,}"),card('Global total',fmt(global_total))]
-    result['chart']=[{'label':r.country,'value':r.value} for r in d.head(15).itertuples()]
-    result['columns']=[{'key':'rank','label':'Rank'},{'key':'country','label':'Country'},{'key':'value','label':metric_name,'numeric':True},{'key':'share','label':'Share'}];result['rows']=records(d[['rank','country','value','share']])
+    status=q['status'];p2=q['period2'];capacity_unit=q.get('capacity_unit','mw')
+    def ranking(selected_period,prefix):
+        d=agg[(agg.analysis=='status')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==status)&(agg.period==selected_period)&(agg.geography.isin(countries))][['geography','value']].rename(columns={'geography':'country'})
+        d=d[d.value>0].sort_values('value',ascending=False).reset_index(drop=True);d['rank']=d.index+1
+        total=float(agg[(agg.analysis=='status')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==status)&(agg.period==selected_period)&(agg.geography=='Global')].value.sum())
+        d['percent']=d.value/total if total else 0;d['cumulative']=d['percent'].cumsum()
+        if metric=='capacity_mw' and capacity_unit=='gw':d['value']=d.value/1000
+        d['share']=d['percent'].map(lambda x:f'{x:.1%}');d['cumulative_share']=d['cumulative'].map(lambda x:f'{x:.1%}')
+        d=d.rename(columns={c:f'{prefix}_{c}' for c in ['rank','country','value','share','cumulative_share']})
+        return d[[f'{prefix}_rank',f'{prefix}_country',f'{prefix}_value',f'{prefix}_share',f'{prefix}_cumulative_share']],total
+    left,left_total=ranking(period,'p1');right,right_total=ranking(p2,'p2');row_count=max(len(left),len(right));left=left.reindex(range(row_count));right=right.reindex(range(row_count));comparison=pd.concat([left,right],axis=1)
+    if metric=='capacity_mw' and capacity_unit=='gw':left_total/=1000;right_total/=1000
+    series_unit={'capacity_mw':('GW' if capacity_unit=='gw' else 'MW'),'units':'units','power_stations':'power stations'}[metric]
+    result['cards']=[card(f'{period} total ({series_unit})',fmt(left_total)),card(f'{period} countries',f'{len(left.dropna(subset=["p1_country"])):,}'),card(f'{p2} total ({series_unit})',fmt(right_total)),card(f'{p2} countries',f'{len(right.dropna(subset=["p2_country"])):,}')]
+    result['chartType']='none'
+    result['columns']=[{'key':'p1_rank','label':f'{period} rank','numeric':True},{'key':'p1_country','label':'Country'},{'key':'p1_value','label':f'{period} total','numeric':True},{'key':'p1_share','label':'Global share'},{'key':'p1_cumulative_share','label':'Cumulative share'},{'key':'p2_rank','label':f'{p2} rank','numeric':True},{'key':'p2_country','label':'Country'},{'key':'p2_value','label':f'{p2} total','numeric':True},{'key':'p2_share','label':'Global share'},{'key':'p2_cumulative_share','label':'Cumulative share'}];result['rows']=records(comparison)
 elif view=='activity':
     year=period[-4:];d=activity[(activity.year.astype(str)==year)&(activity.metric==metric)].sort_values('rank')
     result['cards']=[card('Year',year),card('Metric',metric_name),card('Countries',f"{len(d):,}"),card('Top country',d.country.iloc[0] if len(d) else '—')]
