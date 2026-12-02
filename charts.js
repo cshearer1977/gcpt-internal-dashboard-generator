@@ -397,7 +397,7 @@ const toBase64 = (buffer) => {
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(binary);
 };
-async function loadAssets() {
+async function loadChartAssets() {
   assetCache ??= (async () => {
     const fonts = await Promise.all(FONT_FILES.map(async ([family, weight, url]) => {
       const res = await fetch(url);
@@ -422,7 +422,7 @@ function download(blob, filename) {
 }
 
 export async function exportChart(spec, width, format = 'png') {
-  const { fontCss, logo } = await loadAssets();
+  const { fontCss, logo } = await loadChartAssets();
   const fig = buildFigure(prepare(spec), width, { exportMode: true, logoHref: logo, fontCss });
   const name = spec.filename || 'gem-chart';
   if (format === 'svg') {
