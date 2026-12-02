@@ -6,7 +6,7 @@ const textDecoder=new TextDecoder();
 
 async function fetchText(path){
   const separator=path.includes('?')?'&':'?';
-  const response=await fetch(`${path}${separator}v=20261201.3`,{cache:'no-store'});
+  const response=await fetch(`${path}${separator}v=20261201.4`,{cache:'no-store'});
   if(!response.ok)throw new Error(`Could not load ${path}`);
   return response.text();
 }
@@ -82,11 +82,14 @@ if view=='overview':
     qa=pd.DataFrame(summary['qa'])
     result['columns']=[{'key':'test','label':'QA check'},{'key':'actual','label':'Actual'},{'key':'expected','label':'Expected'},{'key':'status','label':'Status'}];result['rows']=records(qa)
 elif view=='half_totals':
-    status=q['status'];ordered=summary['historical_periods']+[summary['latest_period']]
+    status=q['status'];frequency=q.get('frequency','half_year');ordered=summary['historical_periods']+[summary['latest_period']]
     d=selected('status');d=d[d.category==status][['period','value']]
     d['period']=pd.Categorical(d.period,categories=ordered,ordered=True);d=d.sort_values('period');d['period']=d.period.astype(str)
+    if frequency=='annual':
+        d=d[d.period.str.startswith('H2 ')].copy();d['period']=d.period.str[3:]
     first=float(d.value.iloc[0]) if len(d) else 0;latest=float(d.value.iloc[-1]) if len(d) else 0
-    result['cards']=[card('Status',status),card('First period',fmt(first)),card('Latest period',fmt(latest)),card('Net change',fmt(latest-first))]
+    percent=(latest-first)/first if first else 0
+    result['cards']=[card('First period',fmt(first)),card('Latest period',fmt(latest)),card('Net change',fmt(latest-first)),card('Percent change',f'{percent:.1%}')]
     result['chartType']='line';result['chart']=[{'label':r.period,'value':r.value} for r in d.itertuples()]
     result['columns']=[{'key':'period','label':'Period'},{'key':'value','label':metric_name,'numeric':True}];result['rows']=records(d)
 elif view in ['half_changes','annual_changes']:

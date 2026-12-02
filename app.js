@@ -42,7 +42,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261201.3',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261201.4',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -78,14 +78,16 @@ function initializeDashboard(){
 
 function setView(view){activeView=view;document.querySelectorAll('.nav-button').forEach(b=>b.classList.toggle('active',b.dataset.view===view));
   $('#status-filter-wrap').hidden=!['half_totals','country_compare','status_rank'].includes(view);
+  $('#frequency-filter-wrap').hidden=view!=='half_totals';
   $('#period2-filter-wrap').hidden=view!=='country_compare';
   $('#period-filter-wrap').hidden=['overview','half_totals'].includes(view);
+  document.querySelector('.visual-grid').classList.toggle('time-series-layout',view==='half_totals');
   const [title]=views.filter(v=>v[0]===view).map(v=>v[1]);$('#view-intro').innerHTML=`<h2>${title}</h2><p>${descriptions[view]}</p>`;renderView();}
 
-['#filter-geography','#filter-metric','#filter-plant-type','#filter-period','#filter-period2','#filter-status'].forEach(id=>$(id).addEventListener('change',()=>renderView()));
+['#filter-geography','#filter-metric','#filter-plant-type','#filter-period','#filter-period2','#filter-status','#filter-frequency'].forEach(id=>$(id).addEventListener('change',()=>renderView()));
 
 async function renderView(){
-  if(!metadata)return;const token=++requestId;const params={view:activeView,geography:$('#filter-geography').value,metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,status:$('#filter-status').value};
+  if(!metadata)return;const token=++requestId;const params={view:activeView,geography:$('#filter-geography').value,metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value};
   $('#chart-panel').innerHTML='<div class="empty-state">Calculating view…</div>';$('#table-panel').innerHTML='';
   const data=await query(params);if(token>requestId)return;draw(data);
 }
@@ -97,7 +99,7 @@ function draw(data){
   (data.cards||[]).forEach(card=>{const d=document.createElement('div');d.className='summary-card';d.innerHTML=`<small>${card.label}</small><strong>${card.value}</strong>`;cards.append(d);});
   drawBars(data.chart||[],data.chartType);drawTable(data.columns||[],data.rows||[]);
 }
-function drawBars(rows,type){const panel=$('#chart-panel');if(!rows.length){panel.innerHTML='<div class="empty-state">No chart data for this selection.</div>';return;}if(type==='line'){const width=760,height=300,pad={l:58,r:18,t:24,b:44};const values=rows.map(r=>Number(r.value)||0),min=Math.min(...values),max=Math.max(...values),spread=max-min||1;const x=i=>pad.l+i*(width-pad.l-pad.r)/Math.max(rows.length-1,1),y=v=>pad.t+(max-v)*(height-pad.t-pad.b)/spread;const points=rows.map((r,i)=>`${x(i)},${y(values[i])}`).join(' ');const step=Math.max(1,Math.ceil(rows.length/10));const labels=rows.map((r,i)=>i%step===0||i===rows.length-1?`<text x="${x(i)}" y="${height-16}" text-anchor="middle">${r.label}</text>`:'').join('');const dots=rows.map((r,i)=>`<circle class="point" cx="${x(i)}" cy="${y(values[i])}" r="3"><title>${r.label}: ${formatNumber(r.value)}</title></circle>`).join('');panel.innerHTML=`<h3>Change over time</h3><svg class="line-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Time series"><line class="grid" x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${height-pad.b}"/><line class="grid" x1="${pad.l}" y1="${height-pad.b}" x2="${width-pad.r}" y2="${height-pad.b}"/><text class="value-label" x="${pad.l-8}" y="${pad.t+4}" text-anchor="end">${formatNumber(max)}</text><text class="value-label" x="${pad.l-8}" y="${height-pad.b+4}" text-anchor="end">${formatNumber(min)}</text><polyline class="series" points="${points}"/>${dots}${labels}</svg>`;return;}const max=Math.max(...rows.map(r=>Math.abs(Number(r.value)||0)),1);panel.innerHTML='<h3>Selected view</h3><div class="bar-list">'+rows.slice(0,18).map(r=>`<div class="bar-row"><span>${r.label}</span><span class="bar-track"><span class="bar-fill" style="display:block;width:${Math.abs(r.value)/max*100}%"></span></span><span class="bar-value">${formatNumber(r.value)}</span></div>`).join('')+'</div>';}
+function drawBars(rows,type){const panel=$('#chart-panel');if(!rows.length){panel.innerHTML='<div class="empty-state">No chart data for this selection.</div>';return;}if(type==='line'){const width=1100,height=360,pad={l:72,r:24,t:30,b:52};const values=rows.map(r=>Number(r.value)||0),min=Math.min(...values),max=Math.max(...values),spread=max-min||1;const x=i=>pad.l+i*(width-pad.l-pad.r)/Math.max(rows.length-1,1),y=v=>pad.t+(max-v)*(height-pad.t-pad.b)/spread;const points=rows.map((r,i)=>`${x(i)},${y(values[i])}`).join(' ');const step=Math.max(1,Math.ceil(rows.length/12));const labels=rows.map((r,i)=>i%step===0||i===rows.length-1?`<text x="${x(i)}" y="${height-18}" text-anchor="middle">${r.label}</text>`:'').join('');const dots=rows.map((r,i)=>`<circle class="point" cx="${x(i)}" cy="${y(values[i])}" r="3"/><circle class="hit-point" cx="${x(i)}" cy="${y(values[i])}" r="12"><title>${r.label}: ${formatNumber(r.value)}</title></circle>`).join('');panel.innerHTML=`<h3>Change over time · Hover over a point to see its value</h3><svg class="line-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Time series"><line class="grid" x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${height-pad.b}"/><line class="grid" x1="${pad.l}" y1="${height-pad.b}" x2="${width-pad.r}" y2="${height-pad.b}"/><text class="value-label" x="${pad.l-10}" y="${pad.t+4}" text-anchor="end">${formatNumber(max)}</text><text class="value-label" x="${pad.l-10}" y="${height-pad.b+4}" text-anchor="end">${formatNumber(min)}</text><polyline class="series" points="${points}"/>${dots}${labels}</svg>`;return;}const max=Math.max(...rows.map(r=>Math.abs(Number(r.value)||0)),1);panel.innerHTML='<h3>Selected view</h3><div class="bar-list">'+rows.slice(0,18).map(r=>`<div class="bar-row"><span>${r.label}</span><span class="bar-track"><span class="bar-fill" style="display:block;width:${Math.abs(r.value)/max*100}%"></span></span><span class="bar-value">${formatNumber(r.value)}</span></div>`).join('')+'</div>';}
 function drawTable(columns,rows){const panel=$('#table-panel');if(!rows.length){panel.innerHTML='<div class="empty-state">No rows match this selection.</div>';return;}panel.innerHTML='<h3>Data table</h3><table><thead><tr>'+columns.map(c=>`<th>${c.label}</th>`).join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+columns.map(c=>`<td>${c.numeric?formatNumber(row[c.key]):(row[c.key]??'')}</td>`).join('')+'</tr>').join('')+'</tbody></table>';}
 
 $('#try-again').onclick=()=>{errorPanel.hidden=true;setup.hidden=false;};
