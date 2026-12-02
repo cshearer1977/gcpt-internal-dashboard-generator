@@ -6,7 +6,7 @@ const textDecoder=new TextDecoder();
 
 async function fetchText(path){
   const separator=path.includes('?')?'&':'?';
-  const response=await fetch(`${path}${separator}v=20261201.4`,{cache:'no-store'});
+  const response=await fetch(`${path}${separator}v=20261201.5`,{cache:'no-store'});
   if(!response.ok)throw new Error(`Could not load ${path}`);
   return response.text();
 }
@@ -82,16 +82,22 @@ if view=='overview':
     qa=pd.DataFrame(summary['qa'])
     result['columns']=[{'key':'test','label':'QA check'},{'key':'actual','label':'Actual'},{'key':'expected','label':'Expected'},{'key':'status','label':'Status'}];result['rows']=records(qa)
 elif view=='half_totals':
-    status=q['status'];frequency=q.get('frequency','half_year');ordered=summary['historical_periods']+[summary['latest_period']]
+    status=q['status'];frequency=q.get('frequency','half_year');capacity_unit=q.get('capacity_unit','mw');ordered=summary['historical_periods']+[summary['latest_period']]
+    start=q.get('start_period',ordered[0]);end=q.get('end_period',ordered[-1])
+    start_i=ordered.index(start) if start in ordered else 0;end_i=ordered.index(end) if end in ordered else len(ordered)-1
+    low,high=sorted([start_i,end_i]);visible_periods=ordered[low:high+1]
     d=selected('status');d=d[d.category==status][['period','value']]
-    d['period']=pd.Categorical(d.period,categories=ordered,ordered=True);d=d.sort_values('period');d['period']=d.period.astype(str)
+    d=d[d.period.isin(visible_periods)];d['period']=pd.Categorical(d.period,categories=visible_periods,ordered=True);d=d.sort_values('period');d['period']=d.period.astype(str)
     if frequency=='annual':
         d=d[d.period.str.startswith('H2 ')].copy();d['period']=d.period.str[3:]
+    series_metric_name=metric_name;series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
+    if metric=='capacity_mw' and capacity_unit=='gw':
+        d['value']=d.value/1000;series_metric_name='Capacity (GW)';series_unit='GW'
     first=float(d.value.iloc[0]) if len(d) else 0;latest=float(d.value.iloc[-1]) if len(d) else 0
     percent=(latest-first)/first if first else 0
-    result['cards']=[card('First period',fmt(first)),card('Latest period',fmt(latest)),card('Net change',fmt(latest-first)),card('Percent change',f'{percent:.1%}')]
-    result['chartType']='line';result['chart']=[{'label':r.period,'value':r.value} for r in d.itertuples()]
-    result['columns']=[{'key':'period','label':'Period'},{'key':'value','label':metric_name,'numeric':True}];result['rows']=records(d)
+    result['cards']=[card(f'First period ({series_unit})',fmt(first)),card(f'Latest period ({series_unit})',fmt(latest)),card(f'Net change ({series_unit})',fmt(latest-first)),card('Percent change',f'{percent:.1%}')]
+    result['chartType']='line';result['chart']=[{'label':r.period,'value':r.value,'unit':series_unit} for r in d.itertuples()]
+    result['columns']=[{'key':'period','label':'Period'},{'key':'value','label':series_metric_name,'numeric':True}];result['rows']=records(d)
 elif view in ['half_changes','annual_changes']:
     analysis={'half_changes':'change','annual_changes':'annual_change'}[view]
     d=selected(analysis); chosen=period if view!='annual_changes' else (period[3:] if period.startswith('H2 ') else period[3:])
