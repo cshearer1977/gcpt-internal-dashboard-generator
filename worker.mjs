@@ -6,7 +6,7 @@ const textDecoder=new TextDecoder();
 
 async function fetchText(path){
   const separator=path.includes('?')?'&':'?';
-  const response=await fetch(`${path}${separator}v=20261201.16`,{cache:'no-store'});
+  const response=await fetch(`${path}${separator}v=20261201.17`,{cache:'no-store'});
   if(!response.ok)throw new Error(`Could not load ${path}`);
   return response.text();
 }
@@ -113,7 +113,7 @@ elif view=='half_totals':
     if metric=='capacity_mw' and capacity_unit=='gw':
         p=p/1000;series_metric_name='Capacity (GW)';series_unit='GW'
     p.index=p.index.astype(str);first_label=p.index[0] if len(p) else start;latest_label=p.index[-1] if len(p) else end;table=p.reset_index().rename(columns={'index':'period'})
-    result['cards']=[card('Regions selected',f'{len(geos)}'),card('Start period',first_label),card('End period',latest_label),card('Metric',series_metric_name)]
+    result['cards']=[card(f'{g} percent change · {first_label}–{latest_label}',('—' if not float(p[g].iloc[0]) else f"{(float(p[g].iloc[-1])-float(p[g].iloc[0]))/float(p[g].iloc[0]):.1%}")) for g in geos]
     result['chartType']='multi-line';result['series']=geos;result['chart']=[{'label':str(idx),'values':{g:row[g] for g in geos},'unit':series_unit} for idx,row in p.iterrows()]
     result['columns']=[{'key':'period','label':'Period'}]+[{'key':g,'label':g,'numeric':True} for g in geos];result['rows']=records(table[['period']+geos])
 elif view=='status_changes':
@@ -134,7 +134,7 @@ elif view=='status_changes':
     if metric=='capacity_mw' and capacity_unit=='gw':
         p=p/1000;series_metric_name='Capacity (GW)';series_unit='GW'
     p.index=p.index.astype(str);table=p.reset_index().rename(columns={'index':'period'})
-    result['cards']=[card('Regions selected',f'{len(geos)}'),card('Start period',selected_start),card('End period',selected_end),card('Metric',series_metric_name)]
+    result['cards']=[card(f'{g} percent change · {selected_start}–{selected_end}',('—' if not float(p[g].iloc[0]) else f"{(float(p[g].iloc[-1])-float(p[g].iloc[0]))/abs(float(p[g].iloc[0])):.1%}")) for g in geos]
     result['chartType']='multi-line';result['series']=geos;result['chart']=[{'label':str(idx),'values':{g:row[g] for g in geos},'unit':series_unit} for idx,row in p.iterrows()]
     result['columns']=[{'key':'period','label':'Period'}]+[{'key':g,'label':g,'numeric':True} for g in geos];result['rows']=records(table[['period']+geos])
 elif view in ['additions_retirements','planned_retirements']:
@@ -168,7 +168,9 @@ elif view in ['additions_retirements','planned_retirements']:
         markers=[]
         if len(phaseout_years)==1 and low<=phaseout_years[0]<=high:markers.append({'year':str(phaseout_years[0]),'label':'Coal phaseout','kind':'phaseout'})
         if len(netzero_years)==1 and low<=netzero_years[0]<=high:markers.append({'year':str(netzero_years[0]),'label':'Net zero','kind':'netzero'})
-        result['cards']=[card(f'Planned retirement ({series_unit})',fmt(planned)),card(f'Currently operating + mothballed ({series_unit})',fmt(operating_capacity)),card('Coal phaseout',phaseout_label),card('Net zero',netzero_label),card('Years',f'{low}–{high}')]
+        remaining=max(0,operating_capacity+planned);active_years=p.loc[p['Planned retirement'].ne(0),'year'].astype(str).tolist()
+        result['cards']=[card(f'Planned retirement ({series_unit})',fmt(planned)),card(f'Currently operating + mothballed ({series_unit})',fmt(operating_capacity)),card(f'Capacity remaining ({series_unit})',fmt(remaining)),card('Coal phaseout',phaseout_label),card('Net zero',netzero_label)]
+        if active_years:result['cards'].append(card('Planned retirement years',f'{active_years[0]}–{active_years[-1]}'))
         result['markers']=markers
         result['chartType']='bar';result['chart']=[{'label':str(r['year']),'value':r['Planned retirement'],'unit':series_unit} for _,r in p.iterrows()]
         result['columns']=[{'key':'year','label':'Year'},{'key':'Planned retirement','label':series_metric_name,'numeric':True}];result['rows']=records(p[['year','Planned retirement']])
@@ -219,8 +221,8 @@ elif view=='activity':
         for c in categories+['Total activity']:p[c]=p[c]/1000
         series_unit='GW'
     total=float(p['Total activity'].sum());top=p.country.iloc[0] if len(p) else '—'
-    result['cards']=[card('Period',activity_label),card(f'Total activity ({series_unit})',fmt(total)),card('Countries',f"{len(p):,}"),card('Top country',top)]
-    result['chartType']='stacked';result['series']=categories;result['chart']=[{'label':row['country'],'values':{c:row[c] for c in categories},'unit':series_unit} for _,row in p.head(15).iterrows()]
+    result['cards']=[card('Period',activity_label),card(f'Total activity ({series_unit})',fmt(total)),card('Regions',f"{len(p):,}"),card('Top region',top)]
+    result['chartType']='stacked';result['series']=categories;result['chart']=[{'label':row['country'],'values':{c:row[c] for c in categories},'unit':series_unit} for _,row in p.iterrows()]
     cols=['rank','country']+categories+['Total activity'];result['columns']=[{'key':c,'label':c,'numeric':c!='country'} for c in cols];result['rows']=records(p[cols])
 elif view=='age':
     status=q['status'];capacity_unit=q.get('capacity_unit','mw');u=units.copy()

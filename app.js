@@ -48,7 +48,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261201.16',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261201.17',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -195,7 +195,7 @@ function drawBars(rows,type,markers=[],series=[]){
     const active=series.filter(item=>activityLegendSelection.has(item));
     const totals=rows.map(row=>active.reduce((sum,item)=>sum+(Number(row.values[item])||0),0)),max=Math.max(...totals,1);
     const legend=series.map((item,i)=>`<button type="button" class="stacked-legend-button${activityLegendSelection.has(item)?' active':''}" data-category="${item}" style="--series-color:${palette[i%palette.length]}"><i></i>${item}</button>`).join('');
-    const bars=rows.slice(0,activeView==='age'?rows.length:15).map((row,rowIndex)=>{const total=totals[rowIndex],segments=active.map(item=>{const value=Number(row.values[item])||0,index=series.indexOf(item);return value?`<span class="stacked-segment" title="${row.label} · ${item}: ${formatNumber(value)} ${row.unit}" style="width:${value/Math.max(total,1)*100}%;background:${palette[index%palette.length]}"></span>`:'';}).join('');return `<div class="stacked-row"><span class="stacked-label">${row.label}</span><span class="stacked-track"><span class="stacked-total" style="width:${total/max*100}%">${segments}</span></span><strong>${formatNumber(total)}</strong></div>`;}).join('');
+    const bars=rows.slice(0,['age','activity'].includes(activeView)?rows.length:15).map((row,rowIndex)=>{const total=totals[rowIndex],segments=active.map(item=>{const value=Number(row.values[item])||0,index=series.indexOf(item);return value?`<span class="stacked-segment" title="${row.label} · ${item}: ${formatNumber(value)} ${row.unit}" style="width:${value/Math.max(total,1)*100}%;background:${palette[index%palette.length]}"></span>`:'';}).join('');return `<div class="stacked-row"><span class="stacked-label">${row.label}</span><span class="stacked-track"><span class="stacked-total" style="width:${total/max*100}%">${segments}</span></span><strong>${formatNumber(total)}</strong></div>`;}).join('');
     const stackedTitle=activeView==='age'?'Age profile by combustion technology':'Annual activity by country or subnational area';
     panel.innerHTML=`<h3>${stackedTitle}</h3><div class="stacked-legend" aria-label="Filter chart categories">${legend}</div><div class="stacked-chart">${bars}</div>`;
     panel.querySelectorAll('.stacked-legend-button').forEach(button=>button.onclick=()=>{const category=button.dataset.category;if(activityLegendSelection.has(category)){if(activityLegendSelection.size===1)return;activityLegendSelection.delete(category);}else activityLegendSelection.add(category);drawBars(rows,type,markers,series);});
