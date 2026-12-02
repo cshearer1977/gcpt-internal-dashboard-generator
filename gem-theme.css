@@ -1,0 +1,46 @@
+:root {
+  --navy: #002430;
+  --navy-2: #004a63;
+  --teal: #016b83;
+  --teal-light: #a5e9e4;
+  --ink: #3a4a50;
+  --muted: #5d6c71;
+  --line: #cbcbcb;
+  --paper: #fff;
+  --wash: #f2f2eb;
+  --gold: #fe4f2d;
+  --danger: #7f142a;
+  --shadow: 0 14px 38px rgba(0, 36, 48, .1);
+  font-family: "Plus Jakarta Sans", sans-serif;
+  color: var(--ink);
+  background: var(--wash);
+}
+
+body, button, input, select { font-family: "Plus Jakarta Sans", sans-serif; }
+.site-header { background: var(--navy); }
+.brand { gap: 18px; }
+.brand > a { display: flex; align-items: center; }
+.gem-logo { display: block; width: 132px; height: 40px; object-fit: contain; object-position: left center; }
+.brand strong { color: #fff; }
+.brand span { color: #fff; opacity: .82; }
+.privacy-pill { border-radius: 0; border-color: #a5e9e4; color: #fff; }
+.hero-copy h1, .dashboard-topline h1, .view-intro h2, .panel h3 { color: var(--ink); font-family: "Plus Jakarta Sans", sans-serif; }
+.eyebrow { color: var(--teal); }
+.upload-card, .dashboard-shell, .panel, .summary-card, .progress-panel, .error-panel { border-radius: 0; }
+.file-field, .period-field, .primary-button, .secondary-button, .danger-button, .error-panel button, .nav-button, .filter-bar select { border-radius: 0; }
+.primary-button, .nav-button.active { background: var(--teal); }
+.dashboard-nav { background: var(--navy); }
+.nav-button { color: #fff; }
+.filter-bar label, .chart-legend, table, .line-chart text { font-family: "Barlow Semi Condensed", sans-serif; }
+.filter-bar label { font-size: .95rem; }
+.filter-bar select { font-family: "Plus Jakarta Sans", sans-serif; }
+.summary-card small { color: var(--ink); }
+.summary-card strong { color: var(--navy); }
+th { background: var(--wash); color: var(--ink); }
+.bar-fill { background: var(--teal); }
+footer { color: var(--ink); }
+
+@media (max-width: 620px) {
+  .gem-logo { width: 104px; }
+  .brand div { display: none; }
+}

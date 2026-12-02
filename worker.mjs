@@ -6,7 +6,7 @@ const textDecoder=new TextDecoder();
 
 async function fetchText(path){
   const separator=path.includes('?')?'&':'?';
-  const response=await fetch(`${path}${separator}v=20261201.7`,{cache:'no-store'});
+  const response=await fetch(`${path}${separator}v=20261201.8`,{cache:'no-store'});
   if(!response.ok)throw new Error(`Could not load ${path}`);
   return response.text();
 }
@@ -45,13 +45,24 @@ summary=json.loads((out/'run_summary.json').read_text())
 agg=pd.read_csv(out/'dashboard_aggregates.csv', dtype={'period':str})
 rank=pd.read_csv(out/'status_rank_data.csv', dtype={'period':str})
 activity=pd.read_csv(out/'activity_by_year_data.csv', dtype={'year':str})
+commitments=pd.read_csv(out/'commitments.csv')
 countries=sorted(rank['country'].dropna().astype(str).unique().tolist())
+release_year=int(summary['latest_period'][-4:])
+release_half=summary['latest_period'][:2]
+event_rows=agg[agg.analysis.eq('year_event')].copy()
+actual_years=pd.to_numeric(event_rows.loc[event_rows.category.isin(['Start year','Retired year']),'period'],errors='coerce').dropna().astype(int)
+actual_end=min(release_year,int(actual_years.max())) if len(actual_years) else release_year
+planned_start=release_year+(1 if release_half=='H2' else 0)
+planned_year_values=pd.to_numeric(event_rows.loc[event_rows.category.eq('Planned retirement'),'period'],errors='coerce').dropna().astype(int)
+commitment_year_values=pd.to_numeric(commitments['year'],errors='coerce').dropna().astype(int)
+planned_end=max([planned_start]+planned_year_values.tolist()+commitment_year_values.tolist())
 json.dumps({'latest_period':summary['latest_period'],'periods':summary['historical_periods']+[summary['latest_period']],
 'annual_periods':[str(x) for x in summary['annual_periods']],
 'geographies':sorted(agg['geography'].dropna().astype(str).unique().tolist()),
 'statuses':['Operating + Mothballed','operating','mothballed','retired','All development','All proposed','announced','pre-permit','permitted','construction','shelved','cancelled','Shelved + Cancelled'],
 'change_categories':sorted(agg.loc[(agg.analysis=='change')&(~agg.category.isin(['XXX','No change'])),'category'].dropna().astype(str).unique().tolist()),
-'event_years':sorted(agg.loc[agg.analysis=='year_event','period'].dropna().astype(int).astype(str).unique().tolist(),key=int),
+'addition_years':[str(y) for y in range(2000,actual_end+1)],
+'planned_years':[str(y) for y in range(planned_start,planned_end+1)],
 'countries':countries,'qa':summary['qa'],'latest_rows':summary['latest_rows'],'geography_count':summary['geography_count'],
 'new_ids':summary['new_ids'],'missing_ids':summary['missing_ids'],'publish_ready':summary['publish_ready']})
 `);
@@ -124,7 +135,7 @@ elif view=='status_changes':
     result['chartType']='line';result['chart']=[{'label':r.period,'value':r.value,'unit':series_unit} for r in d.itertuples()]
     result['columns']=[{'key':'period','label':'Period'},{'key':'value','label':series_metric_name,'numeric':True}];result['rows']=records(d)
 elif view in ['additions_retirements','planned_retirements']:
-    years=summary.get('event_years',[]) or sorted(agg.loc[agg.analysis.eq('year_event'),'period'].dropna().astype(int).astype(str).unique().tolist(),key=int)
+    years=([str(y) for y in range(2000,release_year+1)] if view=='additions_retirements' else [str(y) for y in range(release_year+(1 if summary['latest_period'].startswith('H2') else 0),2101)])
     start=q.get('start_year',years[0]);end=q.get('end_year',years[-1]);low,high=sorted([int(start),int(end)]);visible_years=[str(y) for y in range(low,high+1)]
     d=selected('year_event').copy();d['period']=d.period.astype(int).astype(str)
     p=d.pivot_table(index='period',columns='category',values='value',aggfunc='sum',fill_value=0).reindex(visible_years,fill_value=0).rename_axis('year').reset_index()
@@ -142,7 +153,17 @@ elif view in ['additions_retirements','planned_retirements']:
         result['columns']=[{'key':'year','label':'Year'},{'key':'Added','label':'Added','numeric':True},{'key':'Retired','label':'Retired','numeric':True},{'key':'Net change','label':'Net change','numeric':True}];result['rows']=records(p[['year','Added','Retired','Net change']])
     else:
         planned=float(p['Planned retirement'].sum())
-        result['cards']=[card(f'Planned retirement ({series_unit})',fmt(planned)),card('Start year',str(low)),card('End year',str(high)),card('Plant type',pt)]
+        c=commitments[commitments.geography.eq(geo)]
+        def commitment_value(name):
+            values=sorted(c.loc[c.commitment.eq(name),'year'].dropna().astype(int).unique().tolist())
+            return ('—' if not values else str(values[0]) if len(values)==1 else 'Varies by country'),values
+        phaseout_label,phaseout_years=commitment_value('Coal phaseout commitment')
+        netzero_label,netzero_years=commitment_value('Net-zero commitment')
+        markers=[]
+        if len(phaseout_years)==1 and low<=phaseout_years[0]<=high:markers.append({'year':str(phaseout_years[0]),'label':'Coal phaseout','kind':'phaseout'})
+        if len(netzero_years)==1 and low<=netzero_years[0]<=high:markers.append({'year':str(netzero_years[0]),'label':'Net zero','kind':'netzero'})
+        result['cards']=[card(f'Planned retirement ({series_unit})',fmt(planned)),card('Coal phaseout',phaseout_label),card('Net zero',netzero_label),card('Years',f'{low}–{high}')]
+        result['markers']=markers
         result['chartType']='line';result['chart']=[{'label':str(r['year']),'value':r['Planned retirement'],'unit':series_unit} for _,r in p.iterrows()]
         result['columns']=[{'key':'year','label':'Year'},{'key':'Planned retirement','label':series_metric_name,'numeric':True}];result['rows']=records(p[['year','Planned retirement']])
 elif view=='country_compare':

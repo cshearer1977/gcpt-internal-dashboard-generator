@@ -65,7 +65,9 @@ LATEST_COLUMNS = [
     "Subnational unit (province, state)", "Plant name", "Unit name", "Wiki URL",
     "Capacity (MW)", "Status", "Start year", "Retired year", "Planned retirement",
     "Combustion technology", "Permit Parsed", "Captive", "Plant age (years)",
+    "Coal phaseout commitment", "Net-zero commitment",
 ]
+OPTIONAL_LATEST_COLUMNS = {"Coal phaseout commitment", "Net-zero commitment"}
 
 STATUS_DERIVED = {
     "Operating + Mothballed": {"operating", "mothballed"},
@@ -287,9 +289,15 @@ def main() -> None:
     require_unique_ids(history, "Historical input")
     require_unique_ids(latest, "Latest GCPT")
 
-    missing_latest_cols = [col for col in LATEST_COLUMNS if col not in latest.columns]
+    missing_latest_cols = [
+        col for col in LATEST_COLUMNS
+        if col not in latest.columns and col not in OPTIONAL_LATEST_COLUMNS
+    ]
     if missing_latest_cols:
         raise ValueError(f"Latest GCPT is missing required columns: {missing_latest_cols}")
+    for col in OPTIONAL_LATEST_COLUMNS:
+        if col not in latest.columns:
+            latest[col] = pd.NA
 
     periods = sorted(
         [str(col) for col in history.columns if PERIOD_PATTERN.match(str(col))],
@@ -345,6 +353,24 @@ def main() -> None:
     geography_list = sorted(memberships["geography"].dropna().unique())
     units["Regions"] = units["GEM unit/phase ID"].map(
         memberships.groupby("GEM unit/phase ID")["geography"].apply(lambda x: " | ".join(x))
+    )
+    commitments = (
+        units[[
+            "GEM unit/phase ID", "Country/Area",
+            "Coal phaseout commitment", "Net-zero commitment",
+        ]]
+        .merge(memberships, on="GEM unit/phase ID", how="inner")
+        .melt(
+            id_vars=["geography", "Country/Area"],
+            value_vars=["Coal phaseout commitment", "Net-zero commitment"],
+            var_name="commitment", value_name="year",
+        )
+    )
+    commitments["year"] = pd.to_numeric(commitments["year"], errors="coerce")
+    commitments = commitments.dropna(subset=["year"])
+    commitments["year"] = commitments["year"].astype(int)
+    commitments = commitments.drop_duplicates().sort_values(
+        ["geography", "commitment", "year", "Country/Area"]
     )
 
     status_key = pd.read_csv(Path(args.status_key).resolve())
@@ -406,7 +432,8 @@ def main() -> None:
             "Plant type", source_column,
         ]].copy()
         event["period"] = pd.to_numeric(event[source_column], errors="coerce")
-        event = event[event["period"].between(2000, 2050, inclusive="both")]
+        upper_year = 2100 if source_column == "Planned retirement" else int(latest_year)
+        event = event[event["period"].between(2000, upper_year, inclusive="both")]
         if source_column == "Start year":
             eligible_ids = units.loc[
                 units["Status"].astype("string").str.lower().isin(
@@ -584,6 +611,7 @@ def main() -> None:
     )
     permit_aggregates.to_csv(output_dir / "permit_aggregates.csv", index=False)
     year_event_aggregates.to_csv(output_dir / "year_event_aggregates.csv", index=False)
+    commitments.to_csv(output_dir / "commitments.csv", index=False)
     status_rank_data.to_csv(output_dir / "status_rank_data.csv", index=False)
     activity_by_year_data.to_csv(output_dir / "activity_by_year_data.csv", index=False)
     unmapped.to_csv(output_dir / "unmapped_transitions.csv", index=False)

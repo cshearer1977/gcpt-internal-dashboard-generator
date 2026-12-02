@@ -42,7 +42,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261201.7',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261201.8',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -73,8 +73,8 @@ function initializeDashboard(){
   optionList($('#filter-period2'),metadata.periods,metadata.latest_period);
   optionList($('#filter-start-period'),metadata.periods,metadata.periods[0]);
   optionList($('#filter-end-period'),metadata.periods,metadata.latest_period);
-  optionList($('#filter-start-year'),metadata.event_years,metadata.event_years[0]);
-  optionList($('#filter-end-year'),metadata.event_years,metadata.event_years.at(-1));
+  optionList($('#filter-start-year'),metadata.addition_years,metadata.addition_years[0]);
+  optionList($('#filter-end-year'),metadata.addition_years,metadata.addition_years.at(-1));
   optionList($('#filter-status'),metadata.statuses,'Operating + Mothballed');
   const nav=$('#dashboard-nav');nav.replaceChildren(...views.map(([id,label])=>{const b=document.createElement('button');b.className='nav-button';b.textContent=label;b.dataset.view=id;b.onclick=()=>setView(id);return b;}));
   setView('overview');
@@ -92,6 +92,10 @@ function setView(view){activeView=view;document.querySelectorAll('.nav-button').
   const isYearView=['additions_retirements','planned_retirements'].includes(view);
   $('#start-year-filter-wrap').hidden=!isYearView;
   $('#end-year-filter-wrap').hidden=!isYearView;
+  if(isYearView){
+    const yearMode=view==='planned_retirements'?'planned':'actual',years=yearMode==='planned'?metadata.planned_years:metadata.addition_years;
+    if($('#filter-start-year').dataset.mode!==yearMode){optionList($('#filter-start-year'),years,years[0]);optionList($('#filter-end-year'),years,years.at(-1));$('#filter-start-year').dataset.mode=yearMode;}
+  }
   $('#period2-filter-wrap').hidden=view!=='country_compare';
   $('#period-filter-wrap').hidden=['overview','half_totals','status_changes','additions_retirements','planned_retirements'].includes(view);
   document.querySelector('.visual-grid').classList.toggle('time-series-layout',isTimeSeries||view==='additions_retirements');
@@ -114,9 +118,9 @@ function draw(data){
   if(data.error){$('#summary-cards').replaceChildren();$('#chart-panel').innerHTML=`<div class="empty-state">${data.error}</div>`;$('#table-panel').innerHTML='';return;}
   const cards=$('#summary-cards');cards.replaceChildren();
   (data.cards||[]).forEach(card=>{const d=document.createElement('div');d.className='summary-card';d.innerHTML=`<small>${card.label}</small><strong>${card.value}</strong>`;cards.append(d);});
-  drawBars(data.chart||[],data.chartType);drawTable(data.columns||[],data.rows||[]);
+  drawBars(data.chart||[],data.chartType,data.markers||[]);drawTable(data.columns||[],data.rows||[]);
 }
-function drawBars(rows,type){
+function drawBars(rows,type,markers=[]){
   const panel=$('#chart-panel');
   if(!rows.length){panel.innerHTML='<div class="empty-state">No chart data for this selection.</div>';return;}
   if(type==='mixed'){
@@ -124,11 +128,11 @@ function drawBars(rows,type){
     const values=rows.flatMap(r=>[Number(r.added)||0,Number(r.retired)||0,Number(r.net)||0]),min=Math.min(0,...values),max=Math.max(0,...values),spread=max-min||1;
     const x=i=>pad.l+(i+.5)*(width-pad.l-pad.r)/rows.length,y=v=>pad.t+(max-v)*(height-pad.t-pad.b)/spread,zero=y(0);
     const slot=(width-pad.l-pad.r)/rows.length,barWidth=Math.max(2,Math.min(10,slot*.28)),step=Math.max(1,Math.ceil(rows.length/12));
-    const bars=rows.map((r,i)=>{const added=Number(r.added)||0,retired=Number(r.retired)||0,xa=x(i)-barWidth-1,xr=x(i)+1;return `<rect class="bar-added" x="${xa}" y="${Math.min(y(added),zero)}" width="${barWidth}" height="${Math.abs(zero-y(added))}"/><rect class="bar-retired" x="${xr}" y="${Math.min(y(retired),zero)}" width="${barWidth}" height="${Math.abs(zero-y(retired))}"/>`;}).join('');
+    const bars=rows.map((r,i)=>{const added=Number(r.added)||0,retired=Number(r.retired)||0,barX=x(i)-barWidth/2;return `<rect class="bar-added" x="${barX}" y="${Math.min(y(added),zero)}" width="${barWidth}" height="${Math.abs(zero-y(added))}"/><rect class="bar-retired" x="${barX}" y="${Math.min(y(retired),zero)}" width="${barWidth}" height="${Math.abs(zero-y(retired))}"/>`;}).join('');
     const points=rows.map((r,i)=>`${x(i)},${y(Number(r.net)||0)}`).join(' '),dots=rows.map((r,i)=>`<circle class="net-point" cx="${x(i)}" cy="${y(Number(r.net)||0)}" r="3"/>`).join('');
     const labels=rows.map((r,i)=>i%step===0||i===rows.length-1?`<text x="${x(i)}" y="${height-18}" text-anchor="middle">${r.label}</text>`:'').join('');
     const hits=rows.map((r,i)=>`<rect class="hit-point" data-tooltip="${r.label}: Added ${formatNumber(r.added)} ${r.unit}; Retired ${formatNumber(r.retired)} ${r.unit}; Net ${formatNumber(r.net)} ${r.unit}" x="${x(i)-slot/2}" y="${pad.t}" width="${slot}" height="${height-pad.t-pad.b}"/>`).join('');
-    panel.innerHTML=`<h3>Additions, retirements, and net change</h3><div class="chart-legend"><span><i class="legend-swatch" style="background:#16877a"></i>Added</span><span><i class="legend-swatch" style="background:#d16b70"></i>Retired</span><span><i class="legend-line"></i>Net change</span></div><div class="chart-tooltip" hidden></div><svg class="line-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Additions, retirements, and net change by year"><line class="grid" x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${height-pad.b}"/><line class="zero-line" x1="${pad.l}" y1="${zero}" x2="${width-pad.r}" y2="${zero}"/><text class="value-label" x="${pad.l-10}" y="${pad.t+4}" text-anchor="end">${formatNumber(max)}</text><text class="value-label" x="${pad.l-10}" y="${height-pad.b+4}" text-anchor="end">${formatNumber(min)}</text>${bars}<polyline class="net-series" points="${points}"/>${dots}${hits}${labels}</svg>`;
+    panel.innerHTML=`<h3>Additions, retirements, and net change</h3><div class="chart-legend"><span><i class="legend-swatch added-swatch"></i>Added</span><span><i class="legend-swatch retired-swatch"></i>Retired</span><span><i class="legend-line"></i>Net change</span></div><div class="chart-tooltip" hidden></div><svg class="line-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Additions, retirements, and net change by year"><line class="grid" x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${height-pad.b}"/><line class="zero-line" x1="${pad.l}" y1="${zero}" x2="${width-pad.r}" y2="${zero}"/><text class="value-label" x="${pad.l-10}" y="${pad.t+4}" text-anchor="end">${formatNumber(max)}</text><text class="value-label" x="${pad.l-10}" y="${height-pad.b+4}" text-anchor="end">${formatNumber(min)}</text>${bars}<polyline class="net-series" points="${points}"/>${dots}${hits}${labels}</svg>`;
     const tooltip=panel.querySelector('.chart-tooltip');
     panel.querySelectorAll('.hit-point').forEach(hit=>{hit.addEventListener('pointerenter',()=>{tooltip.hidden=false;tooltip.textContent=hit.dataset.tooltip;});hit.addEventListener('pointermove',event=>{const box=panel.getBoundingClientRect();tooltip.style.left=`${event.clientX-box.left}px`;tooltip.style.top=`${event.clientY-box.top}px`;});hit.addEventListener('pointerleave',()=>{tooltip.hidden=true;});});
     return;
@@ -140,7 +144,8 @@ function drawBars(rows,type){
     const points=rows.map((r,i)=>`${x(i)},${y(values[i])}`).join(' '),step=Math.max(1,Math.ceil(rows.length/12));
     const labels=rows.map((r,i)=>i%step===0||i===rows.length-1?`<text x="${x(i)}" y="${height-18}" text-anchor="middle">${r.label}</text>`:'').join('');
     const dots=rows.map((r,i)=>`<circle class="point" cx="${x(i)}" cy="${y(values[i])}" r="3"/><circle class="hit-point" data-label="${r.label}" data-value="${r.value}" data-unit="${r.unit||''}" cx="${x(i)}" cy="${y(values[i])}" r="14"/>`).join('');
-    panel.innerHTML=`<h3>Change over time · Hover over a point to see its value</h3><div class="chart-tooltip" hidden></div><svg class="line-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Time series"><line class="grid" x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${height-pad.b}"/><line class="grid" x1="${pad.l}" y1="${height-pad.b}" x2="${width-pad.r}" y2="${height-pad.b}"/><text class="value-label" x="${pad.l-10}" y="${pad.t+4}" text-anchor="end">${formatNumber(max)}</text><text class="value-label" x="${pad.l-10}" y="${height-pad.b+4}" text-anchor="end">${formatNumber(min)}</text><polyline class="series" points="${points}"/>${dots}${labels}</svg>`;
+    const milestoneLines=markers.map(m=>{const i=rows.findIndex(r=>String(r.label)===String(m.year));if(i<0)return '';return `<line class="milestone ${m.kind}" x1="${x(i)}" y1="${pad.t}" x2="${x(i)}" y2="${height-pad.b}"/><text class="milestone-label ${m.kind}" x="${x(i)+5}" y="${pad.t+14}">${m.label} ${m.year}</text>`;}).join('');
+    panel.innerHTML=`<h3>Change over time · Hover over a point to see its value</h3><div class="chart-tooltip" hidden></div><svg class="line-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Time series"><line class="grid" x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${height-pad.b}"/><line class="grid" x1="${pad.l}" y1="${height-pad.b}" x2="${width-pad.r}" y2="${height-pad.b}"/><text class="value-label" x="${pad.l-10}" y="${pad.t+4}" text-anchor="end">${formatNumber(max)}</text><text class="value-label" x="${pad.l-10}" y="${height-pad.b+4}" text-anchor="end">${formatNumber(min)}</text>${milestoneLines}<polyline class="series" points="${points}"/>${dots}${labels}</svg>`;
     const tooltip=panel.querySelector('.chart-tooltip');
     panel.querySelectorAll('.hit-point').forEach(point=>{
       point.addEventListener('pointerenter',()=>{tooltip.hidden=false;tooltip.textContent=`${point.dataset.label}: ${formatNumber(point.dataset.value)} ${point.dataset.unit}`.trim();});
