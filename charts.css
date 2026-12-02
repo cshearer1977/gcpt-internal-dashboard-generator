@@ -1,0 +1,30 @@
+/* GEM chart figures: chart above, data table below, at full width in every view. */
+.visual-grid,
+.visual-grid.time-series-layout,
+.visual-grid.country-compare-layout,
+.visual-grid.activity-layout,
+.visual-grid.status-rank-layout { grid-template-columns: minmax(0, 1fr); }
+.visual-grid .chart-panel { order: 0; grid-column: 1; }
+.visual-grid .table-panel { order: 1; grid-column: 1; max-height: 640px; }
+.visual-grid .chart-panel[hidden] { display: none; }
+
+.chart-panel { position: relative; padding: 14px 18px 18px; overflow: visible; }
+.chart-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.chart-hint { margin-right: auto; color: #5d6c71; font: 400 .95rem "Barlow Semi Condensed", sans-serif; }
+.chart-export { border: 1px solid #016b83; border-radius: 0; padding: 7px 12px; background: #fff; color: #016b83; font: 700 .85rem "Plus Jakarta Sans", sans-serif; cursor: pointer; }
+.chart-export:hover { background: #a5e9e4; }
+.chart-export:disabled { opacity: .5; cursor: wait; }
+.chart-figure { max-width: 1200px; }
+.chart-figure svg.gem-chart { display: block; width: 100%; height: auto; }
+
+.gem-tooltip { position: absolute; z-index: 10; min-width: 160px; max-width: 320px; pointer-events: none; padding: 10px 12px; background: #002430; color: #fff; font: 400 .95rem "Barlow Semi Condensed", sans-serif; box-shadow: 0 6px 18px rgba(0, 36, 48, .28); }
+.gem-tooltip strong { display: block; margin-bottom: 6px; font: 700 .95rem "Plus Jakarta Sans", sans-serif; }
+.gem-tooltip .tip-row { display: grid; grid-template-columns: 10px 1fr auto; align-items: center; gap: 8px; line-height: 1.5; }
+.gem-tooltip .tip-row i { width: 10px; height: 10px; outline: 1px solid rgba(255, 255, 255, .5); }
+.gem-tooltip .tip-row b, .gem-tooltip .tip-total b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.gem-tooltip .tip-total { display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, .25); }
+
+@media (max-width: 620px) {
+  .chart-toolbar { flex-wrap: wrap; }
+  .chart-hint { width: 100%; }
+}

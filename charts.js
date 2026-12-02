@@ -1,0 +1,451 @@
+// GEM-styled chart rendering for the GCPT internal dashboard.
+// Every chart is drawn as one self-contained SVG figure (title, subtitle, legend,
+// plot, source line and GEM logo), so what you see on screen is what downloads.
+// Style rules follow the GEM data visualization style guide.
+
+const HEAD = 'Plus Jakarta Sans';
+const BODY = 'Barlow Semi Condensed';
+const INK = '#3A4A50';
+const GRID = '#CBCBCB';
+const LOGO_URL = 'assets/gem-logo.svg';
+const LOGO_RATIO = 1045.99 / 455.63;
+const FONT_FILES = [
+  [BODY, '400', 'assets/fonts/barlow-semi-condensed-400.woff2'],
+  [BODY, '600', 'assets/fonts/barlow-semi-condensed-600.woff2'],
+  [HEAD, '400', 'assets/fonts/plus-jakarta-sans-400.woff2'],
+  [HEAD, '700', 'assets/fonts/plus-jakarta-sans-700.woff2'],
+];
+
+// GEM categorical palette (colour-blind friendly): core five, then extended.
+export const PALETTE = ['#016B83', '#FE4F2D', '#4A57A8', '#7F142A', '#65BD8B', '#099ED8', '#CA4A50', '#004F61', '#061F5F', '#8A9599'];
+// Fixed colours for categories that recur across views, so a category keeps its colour everywhere.
+const SEMANTIC = {
+  'Newly proposed': '#099ED8', 'Revived proposed': '#4A57A8', 'Permitted': '#65BD8B',
+  'Started construction': '#016B83', 'Resumed construction': '#004F61', 'Newly operating': '#061F5F',
+  'Retired': '#FE4F2D', 'Cancelled': '#7F142A',
+  'subcritical': '#FE4F2D', 'supercritical': '#4A57A8', 'ultra-supercritical': '#016B83', 'IGCC': '#65BD8B', 'unknown': '#BFC5C7',
+  'Added': '#016B83', 'Net change': '#002430',
+  'increased': '#016B83', 'decreased': '#FE4F2D', 'unchanged': '#8A9599',
+};
+const MARKER_COLORS = { phaseout: '#7F142A', netzero: '#4A57A8' };
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const r1 = (n) => Math.round(n * 10) / 10;
+
+let measureCtx;
+function textWidth(text, size, weight = 400, family = BODY) {
+  measureCtx ??= document.createElement('canvas').getContext('2d');
+  measureCtx.font = `${weight} ${size}px "${family}"`;
+  return measureCtx.measureText(String(text)).width;
+}
+function wrapText(text, size, weight, family, maxWidth) {
+  const words = String(text ?? '').split(/\s+/).filter(Boolean), lines = [];
+  let line = '';
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word;
+    if (line && textWidth(test, size, weight, family) > maxWidth) { lines.push(line); line = word; } else line = test;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+function truncate(text, size, weight, family, maxWidth) {
+  let t = String(text);
+  if (textWidth(t, size, weight, family) <= maxWidth) return t;
+  while (t.length > 1 && textWidth(`${t}…`, size, weight, family) > maxWidth) t = t.slice(0, -1);
+  return `${t}…`;
+}
+
+export function seriesColors(series) {
+  const taken = new Set(series.map((s) => SEMANTIC[s]).filter(Boolean));
+  const free = PALETTE.filter((c) => !taken.has(c));
+  let k = 0;
+  return Object.fromEntries(series.map((s) => [s, SEMANTIC[s] || free[k++ % free.length]]));
+}
+
+function niceTicks(min, max, count = 5, integer = false) {
+  if (!(max > min)) max = min + (integer ? 5 : 1);
+  const raw = (max - min) / count, mag = 10 ** Math.floor(Math.log10(raw)), n = raw / mag;
+  let step = (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * mag;
+  if (integer) step = Math.max(1, Math.round(step));
+  const lo = Math.floor(min / step + 1e-9) * step, hi = Math.ceil(max / step - 1e-9) * step, ticks = [];
+  for (let i = 0, v = lo; v <= hi + step * 1e-6; i++, v = lo + i * step) ticks.push(Number(v.toFixed(10)));
+  return { ticks, step, lo, hi };
+}
+const decimalsFor = (step) => (step >= 1 ? 0 : step >= 0.1 ? 1 : 2);
+export function formatValue(v, decimals) {
+  const n = Number(v) || 0;
+  const d = decimals ?? (Math.abs(n) >= 100 ? 0 : 1);
+  return new Intl.NumberFormat('en-US', { maximumFractionDigits: d, minimumFractionDigits: 0 }).format(n);
+}
+
+// Choose which category labels to show along an axis so they never overlap.
+function labelIndices(labels, slot, size = 16) {
+  const n = labels.length;
+  if (!n) return [];
+  const widest = Math.max(...labels.map((l) => textWidth(l, size)));
+  const step = Math.max(1, Math.ceil((widest + 14) / Math.max(slot, 1)));
+  const keep = [];
+  for (let i = 0; i < n; i += step) keep.push(i);
+  if (keep.at(-1) !== n - 1) {
+    if (n - 1 - keep.at(-1) < step) keep.pop();
+    keep.push(n - 1);
+  }
+  return keep;
+}
+
+function yAxis(x0, plotLeft, plotRight, y, ticks, decimals) {
+  return ticks.map((t) => {
+    const yy = r1(y(t));
+    const cls = t === 0 ? 'axis-zero' : 'grid';
+    return `<line class="${cls}" x1="${plotLeft}" x2="${plotRight}" y1="${yy}" y2="${yy}"/><text class="t-axis" x="${plotLeft - 8}" y="${yy + 5}" text-anchor="end">${esc(formatValue(t, decimals))}</text>`;
+  }).join('');
+}
+
+// ---------- plot types ----------
+// Each plot returns { height, svg, hover } where hover describes the interaction regions.
+
+function linePlot(spec, x0, y0, w) {
+  const { rows, series, colors, unit } = spec;
+  const n = rows.length, h = spec.plotHeight || 340;
+  const vals = rows.flatMap((r) => series.map((s) => Number(r.values[s]) || 0));
+  const { ticks, step, lo, hi } = niceTicks(Math.min(0, ...vals), Math.max(0, ...vals), 5, spec.integer);
+  const decimals = spec.integer ? 0 : decimalsFor(step);
+  const axisW = Math.max(...ticks.map((t) => textWidth(formatValue(t, decimals), 16))) + 12;
+  const last = (s) => Number(rows.at(-1)?.values[s]) || 0;
+  const direct = series.length > 1 && series.length <= 6;
+  const endW = direct
+    ? Math.max(...series.map((s) => textWidth(s, 16, 600))) + 30
+    : series.length === 1 ? textWidth(`${formatValue(last(series[0]))} ${unit}`, 16, 600) + 16 : 12;
+  const top = y0 + 30, left = x0 + axisW, pw = Math.max(80, w - axisW - endW);
+  const x = (i) => r1(n === 1 ? left + pw / 2 : left + (i * pw) / (n - 1));
+  const y = (v) => top + ((hi - v) / (hi - lo)) * h;
+  const slot = n > 1 ? pw / (n - 1) : pw;
+  let svg = `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
+  svg += yAxis(x0, left, left + pw, y, ticks, decimals);
+  if (lo !== 0 && hi !== 0 && !ticks.includes(0)) svg += `<line class="axis-zero" x1="${left}" x2="${left + pw}" y1="${r1(y(0))}" y2="${r1(y(0))}"/>`;
+  const labels = rows.map((r) => String(r.label));
+  svg += labelIndices(labels, slot).map((i) => `<text class="t-axis" x="${x(i)}" y="${top + h + 26}" text-anchor="middle">${esc(labels[i])}</text>`).join('');
+  series.forEach((s) => {
+    const pts = rows.map((r, i) => `${x(i)},${r1(y(Number(r.values[s]) || 0))}`).join(' ');
+    svg += `<polyline fill="none" stroke="${colors[s]}" stroke-width="${series.length === 1 ? 3 : 2.5}" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/>`;
+  });
+  if (n === 1) series.forEach((s) => { svg += `<circle cx="${x(0)}" cy="${r1(y(last(s)))}" r="4" fill="${colors[s]}"/>`; });
+  if (series.length === 1 && n) {
+    const s = series[0], yy = r1(y(last(s)));
+    svg += `<circle cx="${x(n - 1)}" cy="${yy}" r="4.5" fill="${colors[s]}" stroke="#fff" stroke-width="1.5"/><text class="t-label" x="${x(n - 1) + 10}" y="${yy + 5}">${esc(`${formatValue(last(s))} ${unit}`)}</text>`;
+  } else if (direct && n) {
+    // Direct labels at line ends, nudged apart so they never collide.
+    const items = series.map((s) => ({ s, y: y(last(s)) })).sort((a, b) => a.y - b.y);
+    for (let i = 1; i < items.length; i++) items[i].y = Math.max(items[i].y, items[i - 1].y + 19);
+    const overflow = items.at(-1).y - (top + h);
+    if (overflow > 0) items.forEach((it) => { it.y -= overflow; });
+    for (let i = items.length - 2; i >= 0; i--) items[i].y = Math.min(items[i].y, items[i + 1].y - 19);
+    items.forEach(({ s, y: ly }) => {
+      const ex = x(n - 1), ey = r1(y(last(s)));
+      svg += `<circle cx="${ex}" cy="${ey}" r="4" fill="${colors[s]}"/><path d="M${ex + 6},${ey} L${ex + 12},${r1(ly)} L${ex + 18},${r1(ly)}" fill="none" stroke="${colors[s]}" stroke-width="1.5"/><text class="t-label" x="${ex + 22}" y="${r1(ly) + 5}" fill="${INK}">${esc(s)}</text>`;
+    });
+  }
+  const hover = {
+    regions: rows.map((_, i) => ({ x: x(i) - slot / 2, y: top, w: slot, h })),
+    guide: (i) => ({ x: x(i), y1: top, y2: top + h }),
+    dots: (i) => series.map((s) => ({ x: x(i), y: y(Number(rows[i].values[s]) || 0), color: colors[s] })),
+  };
+  return { height: 30 + h + 36, svg, hover };
+}
+
+function columnPlot(spec, x0, y0, w) {
+  const { rows, unit, colors, kind } = spec;
+  const n = rows.length, h = spec.plotHeight || 340;
+  const stackSeries = spec.activeSeries || spec.series || [];
+  let vals;
+  if (kind === 'mixed') vals = rows.flatMap((r) => [Number(r.added) || 0, Number(r.retired) || 0, Number(r.net) || 0]);
+  else if (kind === 'stacked-v') vals = rows.map((r) => stackSeries.reduce((t, s) => t + (Number(r.values[s]) || 0), 0));
+  else vals = rows.map((r) => Math.abs(Number(r.value) || 0));
+  const { ticks, step, lo, hi } = niceTicks(Math.min(0, ...vals), Math.max(0, ...vals), 5, spec.integer);
+  const decimals = spec.integer ? 0 : decimalsFor(step);
+  const axisW = Math.max(...ticks.map((t) => textWidth(formatValue(t, decimals), 16))) + 12;
+  const top = y0 + 30, left = x0 + axisW, pw = Math.max(80, w - axisW - 8);
+  const band = pw / Math.max(n, 1), bw = Math.min(56, Math.max(2, band * (band > 14 ? 0.7 : 0.82)));
+  const cx = (i) => left + band * (i + 0.5);
+  const y = (v) => top + ((hi - v) / (hi - lo)) * h;
+  const rect = (i, v0, v1, color) => {
+    const a = y(v0), b = y(v1), yy = Math.min(a, b), hh = Math.abs(a - b);
+    return hh > 0 ? `<rect x="${r1(cx(i) - bw / 2)}" y="${r1(yy)}" width="${r1(bw)}" height="${r1(Math.max(hh, 0.5))}" fill="${color}"/>` : '';
+  };
+  let svg = `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
+  svg += yAxis(x0, left, left + pw, y, ticks, decimals);
+  (spec.markers || []).forEach((m) => {
+    const i = rows.findIndex((r) => String(r.label) === String(m.year));
+    if (i < 0) return;
+    const c = MARKER_COLORS[m.kind] || INK, mx = r1(cx(i));
+    const label = `${m.label} ${m.year}`, lw = textWidth(label, 16, 600);
+    const flip = mx + 6 + lw > left + pw;
+    svg += `<line x1="${mx}" x2="${mx}" y1="${top}" y2="${top + h}" stroke="${c}" stroke-width="1.5" stroke-dasharray="5 4"/><text class="t-label" x="${flip ? mx - 6 : mx + 6}" y="${top + 16 + (m.kind === 'netzero' ? 20 : 0)}" text-anchor="${flip ? 'end' : 'start'}" fill="${c}" style="fill:${c}">${esc(label)}</text>`;
+  });
+  rows.forEach((r, i) => {
+    if (kind === 'mixed') svg += rect(i, 0, Number(r.added) || 0, colors.Added) + rect(i, 0, Number(r.retired) || 0, colors.Retired);
+    else if (kind === 'stacked-v') {
+      let base = 0;
+      stackSeries.forEach((s) => { const v = Number(r.values[s]) || 0; svg += rect(i, base, base + v, colors[s]); base += v; });
+    } else svg += rect(i, 0, Math.abs(Number(r.value) || 0), spec.barColor || colors.value || PALETTE[0]);
+  });
+  if (kind === 'mixed') {
+    const pts = rows.map((r, i) => `${r1(cx(i))},${r1(y(Number(r.net) || 0))}`).join(' ');
+    svg += `<polyline fill="none" stroke="${colors['Net change']}" stroke-width="2.5" stroke-linejoin="round" points="${pts}"/>`;
+    if (n <= 40) svg += rows.map((r, i) => `<circle cx="${r1(cx(i))}" cy="${r1(y(Number(r.net) || 0))}" r="3" fill="${colors['Net change']}"/>`).join('');
+  }
+  // Redraw the zero line on top of the bars so the baseline stays crisp.
+  if (lo <= 0 && hi >= 0) svg += `<line class="axis-zero" x1="${left}" x2="${left + pw}" y1="${r1(y(0))}" y2="${r1(y(0))}"/>`;
+  const labels = rows.map((r) => String(r.label));
+  svg += labelIndices(labels, band).map((i) => `<text class="t-axis" x="${r1(cx(i))}" y="${top + h + 26}" text-anchor="middle">${esc(labels[i])}</text>`).join('');
+  const hover = { regions: rows.map((_, i) => ({ x: left + band * i, y: top, w: band, h })), band: (i) => ({ x: left + band * i, y: top, w: band, h }) };
+  return { height: 30 + h + 36, svg, hover };
+}
+
+function hbarPlot(spec, x0, y0, w) {
+  const { rows, colors, unit } = spec;
+  const stackSeries = spec.activeSeries || spec.series || [];
+  const stacked = spec.kind === 'stacked-h';
+  const totals = rows.map((r) => (stacked ? stackSeries.reduce((t, s) => t + (Number(r.values[s]) || 0), 0) : Math.abs(Number(r.value) || 0)));
+  const max = Math.max(...totals, 0) || 1;
+  const valueText = (v) => (spec.integer ? formatValue(v, 0) : formatValue(v));
+  const labelW = Math.min(230, Math.max(...rows.map((r) => textWidth(r.label, 16))) + 14);
+  const valueW = Math.max(...totals.map((t) => textWidth(valueText(t), 16, 600))) + 12;
+  const left = x0 + labelW, pw = Math.max(80, w - labelW - valueW);
+  const rowH = spec.rowHeight || 30, barH = Math.min(20, rowH - 10), top = y0 + 4;
+  let svg = '';
+  rows.forEach((r, i) => {
+    const cy = top + i * rowH + rowH / 2;
+    svg += `<text class="t-axis" x="${left - 10}" y="${r1(cy + 5)}" text-anchor="end">${esc(truncate(r.label, 16, 400, BODY, labelW - 14))}</text>`;
+    let xx = left;
+    if (stacked) {
+      stackSeries.forEach((s) => {
+        const v = Number(r.values[s]) || 0, ww = (v / max) * pw;
+        if (ww > 0) svg += `<rect x="${r1(xx)}" y="${r1(cy - barH / 2)}" width="${r1(ww)}" height="${barH}" fill="${colors[s]}"/>`;
+        xx += ww;
+      });
+    } else {
+      const ww = (totals[i] / max) * pw;
+      svg += `<rect x="${left}" y="${r1(cy - barH / 2)}" width="${r1(Math.max(ww, totals[i] ? 1 : 0))}" height="${barH}" fill="${r.color || colors.value || PALETTE[0]}"/>`;
+      xx += ww;
+    }
+    svg += `<text class="t-label" x="${r1(xx + 6)}" y="${r1(cy + 5)}">${esc(valueText(totals[i]))}</text>`;
+  });
+  svg += `<line class="axis-zero" x1="${left}" x2="${left}" y1="${top}" y2="${top + rows.length * rowH}"/>`;
+  const hover = { regions: rows.map((_, i) => ({ x: x0, y: top + i * rowH, w, h: rowH })), band: (i) => ({ x: x0, y: top + i * rowH, w, h: rowH }) };
+  return { height: rows.length * rowH + 10, svg, hover, unit };
+}
+
+const PLOTS = { lines: linePlot, bar: columnPlot, mixed: columnPlot, 'stacked-v': columnPlot, hbar: hbarPlot, 'stacked-h': hbarPlot };
+
+// ---------- figure frame ----------
+
+function svgStyle(fontCss = '') {
+  return `<style>${fontCss}
+.t-title{font-family:'${HEAD}',sans-serif;font-size:28px;font-weight:700;fill:${INK}}
+.t-sub{font-family:'${HEAD}',sans-serif;font-size:18px;font-weight:400;fill:${INK}}
+.t-source{font-family:'${HEAD}',sans-serif;font-size:14px;font-weight:400;fill:${INK}}
+.t-axis{font-family:'${BODY}',sans-serif;font-size:16px;font-weight:400;fill:${INK}}
+.t-axis-title{font-family:'${BODY}',sans-serif;font-size:16px;font-weight:600;fill:${INK}}
+.t-label{font-family:'${BODY}',sans-serif;font-size:16px;font-weight:600;fill:${INK}}
+.t-legend{font-family:'${BODY}',sans-serif;font-size:16px;font-weight:400;fill:${INK}}
+.grid{stroke:${GRID};stroke-width:.5}
+.axis-zero{stroke:${INK};stroke-width:1}
+.legend-item.inactive{opacity:.3}
+.legend-item.toggle{cursor:pointer}
+</style>`;
+}
+
+export function buildFigure(spec, width, { exportMode = false, logoHref = LOGO_URL, fontCss = '' } = {}) {
+  const P = 28, inner = width - 2 * P;
+  let y = P;
+  let body = '';
+  const titleLines = wrapText(spec.title, 28, 700, HEAD, inner);
+  titleLines.forEach((line, i) => { body += `<text class="t-title" x="${P}" y="${y + 27 + i * 34}">${esc(line)}</text>`; });
+  y += titleLines.length * 34;
+  if (spec.subtitle) {
+    y += 8;
+    const lines = wrapText(spec.subtitle, 18, 400, HEAD, inner);
+    lines.forEach((line, i) => { body += `<text class="t-sub" x="${P}" y="${y + 19 + i * 26}">${esc(line)}</text>`; });
+    y += lines.length * 26;
+  }
+  const legend = (spec.legend || []).filter((item) => !(exportMode && item.inactive));
+  if (legend.length) {
+    y += 22;
+    let lx = P, ly = y;
+    legend.forEach((item) => {
+      const text = item.label ?? item.name, tw = textWidth(text, 16), iw = (item.shape === 'line' ? 22 : 17.6) + 4 + tw;
+      if (lx > P && lx + iw > P + inner) { lx = P; ly += 28; }
+      const swatch = item.shape === 'line'
+        ? `<line x1="${lx}" x2="${lx + 22}" y1="${ly + 9}" y2="${ly + 9}" stroke="${item.color}" stroke-width="3"/>`
+        : `<rect x="${lx}" y="${ly}" width="17.6" height="17.6" fill="${item.color}"/>`;
+      const sx = item.shape === 'line' ? 26 : 21.6;
+      body += `<g class="legend-item${item.inactive ? ' inactive' : ''}${spec.toggle && !exportMode ? ' toggle' : ''}" data-series="${esc(item.name)}">${swatch}<text class="t-legend" x="${lx + sx}" y="${ly + 14}">${esc(text)}</text>${spec.toggle && !exportMode ? `<rect x="${lx - 2}" y="${ly - 4}" width="${iw + 4}" height="26" fill="transparent"/>` : ''}</g>`;
+      lx += iw + 16;
+    });
+    y = ly + 18;
+  }
+  y += 24;
+  const plot = PLOTS[spec.kind](spec, P, y, inner);
+  body += plot.svg;
+  y += plot.height;
+  // Footer: source and notes on the left, GEM logo bottom right.
+  y += 28;
+  const logoH = 40, logoW = logoH * LOGO_RATIO;
+  const sourceLines = wrapText(spec.source, 14, 400, HEAD, inner - logoW - 28);
+  sourceLines.forEach((line, i) => { body += `<text class="t-source" x="${P}" y="${y + 14 + i * 20}">${esc(line)}</text>`; });
+  const footerH = Math.max(sourceLines.length * 20, logoH);
+  body += `<image href="${logoHref}" x="${r1(P + inner - logoW)}" y="${y + footerH - logoH}" width="${r1(logoW)}" height="${logoH}"/>`;
+  y += footerH + P;
+  const height = Math.ceil(y);
+  const hoverLayer = exportMode ? '' : `<g class="hover-layer" pointer-events="none"></g><g class="hit-layer">${plot.hover.regions.map((r, i) => `<rect class="hit" data-i="${i}" x="${r1(r.x)}" y="${r1(r.y)}" width="${r1(Math.max(r.w, 1))}" height="${r1(r.h)}" fill="transparent"/>`).join('')}</g>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="gem-chart" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc(spec.title)}">${svgStyle(fontCss)}<rect width="${width}" height="${height}" fill="#FFFFFF"/>${body}${hoverLayer}</svg>`;
+  return { svg, width, height, hover: plot.hover };
+}
+
+// ---------- on-screen rendering ----------
+
+const hiddenSeries = new Map(); // toggleKey -> Set of hidden series names
+const observed = new WeakMap();
+
+function prepare(spec) {
+  const s = { ...spec };
+  if (s.series?.length) {
+    s.colors = { ...seriesColors(s.series), ...(s.colors || {}) };
+    if (s.toggle) {
+      const hidden = hiddenSeries.get(s.toggleKey) || new Set();
+      if (s.series.every((x) => hidden.has(x))) hidden.clear();
+      s.activeSeries = s.series.filter((x) => !hidden.has(x));
+      s.legend = s.series.map((name) => ({ name, label: name.charAt(0).toUpperCase() + name.slice(1), color: s.colors[name], inactive: hidden.has(name) }));
+    }
+  } else s.colors = { ...(s.colors || {}) };
+  return s;
+}
+
+function chartWidth(panel) {
+  const style = getComputedStyle(panel);
+  const avail = panel.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  return Math.round(Math.max(600, Math.min(1200, avail || 1000)));
+}
+
+export function renderChart(panel, spec) {
+  panel.hidden = false;
+  const prepared = prepare(spec);
+  const width = chartWidth(panel);
+  const fig = buildFigure(prepared, width);
+  panel.innerHTML = `<div class="chart-toolbar"><span class="chart-hint">${esc(spec.hint || 'Hover over the chart to see values')}</span><button type="button" class="chart-export" data-format="png">Download PNG</button><button type="button" class="chart-export" data-format="svg">Download SVG</button></div><div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
+  panel._chart = { spec, width };
+  const svg = panel.querySelector('svg'), layer = svg.querySelector('.hover-layer'), tooltip = panel.querySelector('.gem-tooltip');
+  svg.querySelectorAll('.hit').forEach((hit) => {
+    const i = Number(hit.dataset.i);
+    hit.addEventListener('pointerenter', () => {
+      let g = '';
+      if (fig.hover.guide) {
+        const gd = fig.hover.guide(i);
+        g += `<line x1="${gd.x}" x2="${gd.x}" y1="${gd.y1}" y2="${gd.y2}" stroke="${INK}" stroke-width="1" stroke-dasharray="3 3"/>`;
+        g += fig.hover.dots(i).map((d) => `<circle cx="${d.x}" cy="${r1(d.y)}" r="5" fill="${d.color}" stroke="#fff" stroke-width="2"/>`).join('');
+      } else if (fig.hover.band) {
+        const b = fig.hover.band(i);
+        g += `<rect x="${r1(b.x)}" y="${r1(b.y)}" width="${r1(b.w)}" height="${r1(b.h)}" fill="#002430" fill-opacity=".07"/>`;
+      }
+      layer.innerHTML = g;
+      tooltip.innerHTML = spec.tooltip ? spec.tooltip(i, prepared) : '';
+      tooltip.hidden = !tooltip.innerHTML;
+    });
+    hit.addEventListener('pointermove', (event) => {
+      const box = panel.getBoundingClientRect();
+      const px = event.clientX - box.left + panel.scrollLeft, py = event.clientY - box.top + panel.scrollTop;
+      const tw = tooltip.offsetWidth, th = tooltip.offsetHeight;
+      const left = px + 16 + tw > panel.clientWidth ? px - 16 - tw : px + 16;
+      tooltip.style.left = `${Math.max(4, left)}px`;
+      tooltip.style.top = `${Math.max(4, py - th - 12)}px`;
+    });
+    hit.addEventListener('pointerleave', () => { layer.innerHTML = ''; tooltip.hidden = true; });
+  });
+  if (spec.toggle) {
+    svg.querySelectorAll('.legend-item.toggle').forEach((item) => item.addEventListener('click', () => {
+      const name = item.dataset.series, hidden = hiddenSeries.get(spec.toggleKey) || new Set();
+      if (hidden.has(name)) hidden.delete(name);
+      else if (spec.series.filter((x) => !hidden.has(x)).length > 1) hidden.add(name);
+      hiddenSeries.set(spec.toggleKey, hidden);
+      renderChart(panel, spec);
+    }));
+  }
+  panel.querySelectorAll('.chart-export').forEach((button) => button.addEventListener('click', async () => {
+    button.disabled = true;
+    try { await exportChart(spec, width, button.dataset.format); } finally { button.disabled = false; }
+  }));
+  if (!observed.has(panel)) {
+    let timer;
+    const ro = new ResizeObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (panel._chart && !panel.hidden && Math.abs(chartWidth(panel) - panel._chart.width) > 24) renderChart(panel, panel._chart.spec);
+      }, 150);
+    });
+    ro.observe(panel);
+    observed.set(panel, ro);
+  }
+}
+
+// ---------- export ----------
+
+let assetCache;
+const toBase64 = (buffer) => {
+  let binary = '';
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+};
+async function loadAssets() {
+  assetCache ??= (async () => {
+    const fonts = await Promise.all(FONT_FILES.map(async ([family, weight, url]) => {
+      const res = await fetch(url);
+      if (!res.ok) return '';
+      return `@font-face{font-family:'${family}';font-weight:${weight};src:url(data:font/woff2;base64,${toBase64(await res.arrayBuffer())}) format('woff2');}`;
+    }));
+    const logoRes = await fetch(LOGO_URL);
+    const logo = logoRes.ok ? `data:image/svg+xml;base64,${toBase64(await logoRes.arrayBuffer())}` : LOGO_URL;
+    return { fontCss: fonts.join(''), logo };
+  })();
+  return assetCache;
+}
+
+function download(blob, filename) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+}
+
+export async function exportChart(spec, width, format = 'png') {
+  const { fontCss, logo } = await loadAssets();
+  const fig = buildFigure(prepare(spec), width, { exportMode: true, logoHref: logo, fontCss });
+  const name = spec.filename || 'gem-chart';
+  if (format === 'svg') {
+    download(new Blob([`<?xml version="1.0" encoding="UTF-8"?>\n${fig.svg}`], { type: 'image/svg+xml' }), `${name}.svg`);
+    return;
+  }
+  const scale = 2;
+  const url = URL.createObjectURL(new Blob([fig.svg], { type: 'image/svg+xml' }));
+  try {
+    const img = new Image();
+    img.decoding = 'sync';
+    await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = () => reject(new Error('Chart image could not be rendered.')); img.src = url; });
+    await new Promise((resolve) => setTimeout(resolve, 60)); // let embedded fonts settle
+    const canvas = document.createElement('canvas');
+    canvas.width = fig.width * scale;
+    canvas.height = fig.height * scale;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    download(blob, `${name}.png`);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}

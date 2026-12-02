@@ -1,3 +1,4 @@
+import {renderChart,formatValue} from './charts.js?v=20261202.1';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -10,7 +11,6 @@ let activeView = 'overview';
 let viewFilterState = {};
 let lastViewData = null;
 let requestId = 0;
-let activityLegendSelection = null;
 let viewGeographyState = {};
 const pending = new Map();
 
@@ -48,7 +48,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261201.18',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261202.1',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -151,88 +151,66 @@ function draw(data){
   if(data.error){$('#summary-cards').replaceChildren();$('#chart-panel').innerHTML=`<div class="empty-state">${data.error}</div>`;$('#table-panel').innerHTML='';return;}
   const cards=$('#summary-cards');cards.replaceChildren();
   (data.cards||[]).forEach(card=>{const d=document.createElement('div');d.className='summary-card';d.innerHTML=`<small>${card.label}</small><strong>${card.value}</strong>`;cards.append(d);});
-  drawBars(data.chart||[],data.chartType,data.markers||[],data.series||[]);drawTable(data.columns||[],data.rows||[]);
+  drawBars(data);drawTable(data.columns||[],data.rows||[]);
 }
-function drawBars(rows,type,markers=[],series=[]){
-  const panel=$('#chart-panel');
-  panel.hidden=type==='none';
-  if(type==='none')return;
-  if(!rows.length){panel.innerHTML='<div class="empty-state">No chart data for this selection.</div>';return;}
-  if(type==='mixed'){
-    const width=1100,height=390,pad={l:76,r:24,t:28,b:52};
-    const values=rows.flatMap(r=>[Number(r.added)||0,Number(r.retired)||0,Number(r.net)||0]),min=Math.min(0,...values),max=Math.max(0,...values),spread=max-min||1;
-    const x=i=>pad.l+(i+.5)*(width-pad.l-pad.r)/rows.length,y=v=>pad.t+(max-v)*(height-pad.t-pad.b)/spread,zero=y(0);
-    const slot=(width-pad.l-pad.r)/rows.length,barWidth=Math.max(4,Math.min(22,slot*.6)),step=Math.max(1,Math.ceil(rows.length/12));
-    const bars=rows.map((r,i)=>{const added=Number(r.added)||0,retired=Number(r.retired)||0,barX=x(i)-barWidth/2;return `<rect class="bar-added" x="${barX}" y="${Math.min(y(added),zero)}" width="${barWidth}" height="${Math.abs(zero-y(added))}"/><rect class="bar-retired" x="${barX}" y="${Math.min(y(retired),zero)}" width="${barWidth}" height="${Math.abs(zero-y(retired))}"/>`;}).join('');
-    const points=rows.map((r,i)=>`${x(i)},${y(Number(r.net)||0)}`).join(' '),dots=rows.map((r,i)=>`<circle class="net-point" cx="${x(i)}" cy="${y(Number(r.net)||0)}" r="3"/>`).join('');
-    const labels=rows.map((r,i)=>i%step===0||i===rows.length-1?`<text x="${x(i)}" y="${height-18}" text-anchor="middle">${r.label}</text>`:'').join('');
-    const hits=rows.map((r,i)=>`<rect class="hit-point" data-tooltip="${r.label}: Added ${formatNumber(r.added)} ${r.unit}; Retired ${formatNumber(r.retired)} ${r.unit}; Net ${formatNumber(r.net)} ${r.unit}" x="${x(i)-slot/2}" y="${pad.t}" width="${slot}" height="${height-pad.t-pad.b}"/>`).join('');
-    panel.innerHTML=`<h3>Additions, retirements, and net change</h3><div class="chart-legend"><span><i class="legend-swatch added-swatch"></i>Added</span><span><i class="legend-swatch retired-swatch"></i>Retired</span><span><i class="legend-line"></i>Net change</span></div><div class="chart-tooltip" hidden></div><svg class="line-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Additions, retirements, and net change by year"><line class="grid" x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${height-pad.b}"/><line class="zero-line" x1="${pad.l}" y1="${zero}" x2="${width-pad.r}" y2="${zero}"/><text class="value-label" x="${pad.l-10}" y="${pad.t+4}" text-anchor="end">${formatNumber(max)}</text><text class="value-label" x="${pad.l-10}" y="${height-pad.b+4}" text-anchor="end">${formatNumber(min)}</text>${bars}<polyline class="net-series" points="${points}"/>${dots}${hits}${labels}</svg>`;
-    const tooltip=panel.querySelector('.chart-tooltip');
-    panel.querySelectorAll('.hit-point').forEach(hit=>{hit.addEventListener('pointerenter',()=>{tooltip.hidden=false;tooltip.textContent=hit.dataset.tooltip;});hit.addEventListener('pointermove',event=>{const box=panel.getBoundingClientRect();tooltip.style.left=`${event.clientX-box.left}px`;tooltip.style.top=`${event.clientY-box.top}px`;});hit.addEventListener('pointerleave',()=>{tooltip.hidden=true;});});
-    return;
-  }
-  if(type==='bar'){
-    const width=1100,height=360,pad={l:72,r:24,t:30,b:52};
-    const values=rows.map(r=>Number(r.value)||0),min=Math.min(0,...values),max=Math.max(0,...values),spread=max-min||1;
-    const slot=(width-pad.l-pad.r)/rows.length,x=i=>pad.l+(i+.5)*slot,y=v=>pad.t+(max-v)*(height-pad.t-pad.b)/spread,zero=y(0);
-    const barWidth=Math.max(4,Math.min(26,slot*.66)),step=Math.max(1,Math.ceil(rows.length/12));
-    const bars=rows.map((r,i)=>`<rect class="bar-retired" x="${x(i)-barWidth/2}" y="${Math.min(y(values[i]),zero)}" width="${barWidth}" height="${Math.max(1,Math.abs(zero-y(values[i])))}"/>`).join('');
-    const labels=rows.map((r,i)=>i%step===0||i===rows.length-1?`<text x="${x(i)}" y="${height-18}" text-anchor="middle">${r.label}</text>`:'').join('');
-    const hits=rows.map((r,i)=>`<rect class="hit-point" data-tooltip="${r.label}: ${formatNumber(r.value)} ${r.unit||''}" x="${x(i)-slot/2}" y="${pad.t}" width="${slot}" height="${height-pad.t-pad.b}"/>`).join('');
-    const milestoneLines=markers.map(m=>{const i=rows.findIndex(r=>String(r.label)===String(m.year));if(i<0)return '';return `<line class="milestone ${m.kind}" x1="${x(i)}" y1="${pad.t}" x2="${x(i)}" y2="${height-pad.b}"/><text class="milestone-label ${m.kind}" x="${x(i)+5}" y="${pad.t+14}">${m.label} ${m.year}</text>`;}).join('');
-    panel.innerHTML=`<h3>Planned retirements by year</h3><div class="chart-tooltip" hidden></div><svg class="line-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Planned retirements by year"><line class="grid" x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${height-pad.b}"/><line class="zero-line" x1="${pad.l}" y1="${zero}" x2="${width-pad.r}" y2="${zero}"/><text class="value-label" x="${pad.l-10}" y="${pad.t+4}" text-anchor="end">${formatNumber(max)}</text><text class="value-label" x="${pad.l-10}" y="${height-pad.b+4}" text-anchor="end">${formatNumber(min)}</text>${milestoneLines}${bars}${hits}${labels}</svg>`;
-    const tooltip=panel.querySelector('.chart-tooltip');
-    panel.querySelectorAll('.hit-point').forEach(hit=>{hit.addEventListener('pointerenter',()=>{tooltip.hidden=false;tooltip.textContent=hit.dataset.tooltip;});hit.addEventListener('pointermove',event=>{const box=panel.getBoundingClientRect();tooltip.style.left=`${event.clientX-box.left}px`;tooltip.style.top=`${event.clientY-box.top}px`;});hit.addEventListener('pointerleave',()=>{tooltip.hidden=true;});});
-    return;
-  }
-  if(type==='country-summary'){
-    panel.innerHTML='<h3>Countries by direction of change</h3><div class="direction-cards">'+rows.map(r=>`<div class="direction-card ${r.kind}"><strong>${formatNumber(r.value)}</strong><span>${r.label}</span></div>`).join('')+'</div>';
-    return;
-  }
-  if(type==='stacked'){
-    const palette=['#016b83','#fe4f2d','#002430','#4a57a8','#f2c94c','#6f7f84','#a5e9e4'];
-    if(!activityLegendSelection||![...activityLegendSelection].every(item=>series.includes(item)))activityLegendSelection=new Set(series);
-    const active=series.filter(item=>activityLegendSelection.has(item));
-    const totals=rows.map(row=>active.reduce((sum,item)=>sum+(Number(row.values[item])||0),0)),max=Math.max(...totals,1);
-    const legend=series.map((item,i)=>`<button type="button" class="stacked-legend-button${activityLegendSelection.has(item)?' active':''}" data-category="${item}" style="--series-color:${palette[i%palette.length]}"><i></i>${item}</button>`).join('');
-    const bars=rows.slice(0,['age','activity'].includes(activeView)?rows.length:15).map((row,rowIndex)=>{const total=totals[rowIndex],segments=active.map(item=>{const value=Number(row.values[item])||0,index=series.indexOf(item);return value?`<span class="stacked-segment" title="${row.label} · ${item}: ${formatNumber(value)} ${row.unit}" style="width:${value/Math.max(total,1)*100}%;background:${palette[index%palette.length]}"></span>`:'';}).join('');return `<div class="stacked-row"><span class="stacked-label">${row.label}</span><span class="stacked-track"><span class="stacked-total" style="width:${total/max*100}%">${segments}</span></span><strong>${formatNumber(total)}</strong></div>`;}).join('');
-    const stackedTitle=activeView==='age'?'Age profile by combustion technology':'Annual activity by country or subnational area';
-    panel.innerHTML=`<h3>${stackedTitle}</h3><div class="stacked-legend" aria-label="Filter chart categories">${legend}</div><div class="stacked-chart">${bars}</div>`;
-    panel.querySelectorAll('.stacked-legend-button').forEach(button=>button.onclick=()=>{const category=button.dataset.category;if(activityLegendSelection.has(category)){if(activityLegendSelection.size===1)return;activityLegendSelection.delete(category);}else activityLegendSelection.add(category);drawBars(rows,type,markers,series);});
-    return;
-  }
+function sentence(value){const s=String(value??'').trim();return s?s.charAt(0).toUpperCase()+s.slice(1).toLowerCase():'';}
+function spanLabel(rows){if(!rows.length)return '';const a=String(rows[0].label),b=String(rows.at(-1).label);return a===b?a:`${a}–${b}`;}
+function tooltipTable(title,items,unit){return `<strong>${title}</strong>`+items.map(item=>`<div class="tip-row"><i style="background:${item.color}"></i><span>${item.name}</span><b>${formatValue(item.value)}${unit?` ${unit}`:''}</b></div>`).join('');}
+function chartSpec(data){
+  const type=data.chartType,rows=data.chart||[],series=data.series||[],view=activeView;
+  const metric=$('#filter-metric').value,noun={capacity_mw:'capacity',units:'units',power_stations:'power stations'}[metric];
+  const unit=rows[0]?.unit||(metric==='capacity_mw'?'MW':noun);
+  const statusText=sentence($('#filter-status').value),plantType=$('#filter-plant-type').value,plantText=plantType==='All'?'All plant types':`${plantType} plants only`;
+  const geo=$('#filter-geography').value,geos=selectedGeographies(),annual=$('#filter-frequency').value==='annual',span=spanLabel(rows);
+  const p1=$('#filter-period').value,p2=$('#filter-period2').value;
+  const base={rows,series,unit,markers:data.markers||[],filename:`gcpt-${view.replaceAll('_','-')}-${metadata.latest_period.replace(' ','-').toLowerCase()}`};
+  let spec,note='';
   if(type==='multi-line'){
-    const palette=['#016b83','#fe4f2d','#002430','#4a57a8','#b07d00','#6f7f84','#7b2d8e','#2f7d32','#bd4e88','#7b5b3a'];
-    const width=1100,height=390,pad={l:72,r:24,t:30,b:52},values=rows.flatMap(row=>series.map(item=>Number(row.values[item])||0));
-    const min=Math.min(0,...values),max=Math.max(0,...values),spread=max-min||1,x=i=>pad.l+i*(width-pad.l-pad.r)/Math.max(rows.length-1,1),y=value=>pad.t+(max-value)*(height-pad.t-pad.b)/spread;
-    const step=Math.max(1,Math.ceil(rows.length/12)),labels=rows.map((row,i)=>i%step===0||i===rows.length-1?`<text x="${x(i)}" y="${height-18}" text-anchor="middle">${row.label}</text>`:'').join('');
-    const lines=series.map((item,seriesIndex)=>{const color=palette[seriesIndex%palette.length],points=rows.map((row,i)=>`${x(i)},${y(Number(row.values[item])||0)}`).join(' '),dots=rows.map((row,i)=>`<circle cx="${x(i)}" cy="${y(Number(row.values[item])||0)}" r="3" fill="${color}"/><circle class="hit-point" data-label="${row.label}" data-series="${item}" data-value="${row.values[item]||0}" data-unit="${row.unit||''}" cx="${x(i)}" cy="${y(Number(row.values[item])||0)}" r="11"/>`).join('');return `<polyline fill="none" stroke="${color}" stroke-width="2.5" points="${points}"/>${dots}`;}).join('');
-    const legend=series.map((item,i)=>`<span style="--series-color:${palette[i%palette.length]}"><i></i>${item}</span>`).join('');
-    panel.innerHTML=`<h3>Regional comparison · Hover over a point to see its value</h3><div class="multi-line-legend">${legend}</div><div class="chart-tooltip" hidden></div><svg class="line-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Regional time-series comparison"><line class="grid" x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${height-pad.b}"/><line class="zero-line" x1="${pad.l}" y1="${y(0)}" x2="${width-pad.r}" y2="${y(0)}"/><text class="value-label" x="${pad.l-10}" y="${pad.t+4}" text-anchor="end">${formatNumber(max)}</text><text class="value-label" x="${pad.l-10}" y="${height-pad.b+4}" text-anchor="end">${formatNumber(min)}</text>${lines}${labels}</svg>`;
-    const tooltip=panel.querySelector('.chart-tooltip');panel.querySelectorAll('.hit-point').forEach(point=>{point.addEventListener('pointerenter',()=>{tooltip.hidden=false;tooltip.textContent=`${point.dataset.series} · ${point.dataset.label}: ${formatNumber(point.dataset.value)} ${point.dataset.unit}`.trim();});point.addEventListener('pointermove',event=>{const box=panel.getBoundingClientRect();tooltip.style.left=`${event.clientX-box.left}px`;tooltip.style.top=`${event.clientY-box.top}px`;});point.addEventListener('pointerleave',()=>tooltip.hidden=true);});
-    return;
+    const isChange=view==='status_changes';
+    spec={...base,kind:'lines',title:isChange?`${statusText} coal ${noun}, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun}`,subtitle:[geos.length===1?geos[0]:`${geos.length} regions`,plantText,span,annual&&!isChange?'Annual (H2) values':''],
+      tooltip:(i,p)=>tooltipTable(rows[i].label,series.map(s=>({name:s,value:rows[i].values[s],color:p.colors[s]})).sort((a,b)=>(Number(b.value)||0)-(Number(a.value)||0)),unit)};
+    if(isChange)note=annual?'Annual values compare H2 status to the previous H2.':'Half-yearly values compare each period with the one before.';
+  }else if(type==='line-zero'){
+    const lineRows=rows.map(r=>({label:r.label,values:{Countries:r.value}}));
+    spec={...base,kind:'lines',rows:lineRows,series:['Countries'],colors:{Countries:'#016B83'},unit:'countries',yTitle:'Countries',integer:true,
+      title:view==='status_all'?`Countries with ${statusText.toLowerCase()} coal plants`:`Countries recording a change to “${statusText.toLowerCase()}”`,
+      subtitle:[plantText,span,annual?'Annual':'Half-yearly'],tooltip:i=>tooltipTable(rows[i].label,[{name:'Countries',value:rows[i].value,color:'#016B83'}],'')};
+  }else if(type==='mixed'){
+    const legend=[{name:'Added',color:'#016B83'},{name:'Retired',color:'#FE4F2D'},{name:'Net change',color:'#002430',shape:'line'}];
+    spec={...base,kind:'mixed',legend,colors:{Added:'#016B83',Retired:'#FE4F2D','Net change':'#002430'},title:`Coal ${noun} added and retired, ${span}`,subtitle:[geo,plantText],
+      tooltip:i=>tooltipTable(rows[i].label,[{name:'Added',value:rows[i].added,color:'#016B83'},{name:'Retired',value:rows[i].retired,color:'#FE4F2D'},{name:'Net change',value:rows[i].net,color:'#002430'}],unit)};
+    note='Retirements are shown as negative values. Years are taken from the latest GCPT start and retirement year fields.';
+  }else if(type==='bar'){
+    const barRows=rows.map(r=>({...r,value:Math.abs(Number(r.value)||0)}));
+    spec={...base,kind:'bar',rows:barRows,barColor:'#FE4F2D',title:`Planned coal retirements, ${span}`,subtitle:[geo,plantText],
+      tooltip:i=>tooltipTable(rows[i].label,[{name:'Planned retirement',value:barRows[i].value,color:'#FE4F2D'}],unit)};
+    if(base.markers.length)spec.legend=base.markers.map(m=>({name:m.label==='Net zero'?'Net-zero target':'Coal phaseout commitment',color:m.kind==='netzero'?'#4A57A8':'#7F142A',shape:'line'}));
+    note='Based on the planned retirement year field in the latest GCPT.';
+  }else if(type==='stacked'){
+    const isAge=view==='age',limit=20,shown=isAge?rows:rows.slice(0,limit);
+    spec={...base,kind:isAge?'stacked-v':'stacked-h',rows:shown,toggle:true,toggleKey:view,hint:'Click legend items to show or hide categories',
+      tooltip:(i,p)=>{const r=shown[i],items=p.activeSeries.filter(s=>Number(r.values[s])).map(s=>({name:s,value:r.values[s],color:p.colors[s]}));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);return tooltipTable(`${r.label}${isAge?' years':''}`,items,unit)+`<div class="tip-total">Total <b>${formatValue(total)} ${unit}</b></div>`;}};
+    if(isAge){spec.title=`Age profile of ${statusText.toLowerCase()} coal ${noun}`;spec.subtitle=[geo,plantText,'By plant age (years) and combustion technology'];spec.yTitle=unit;}
+    else{const scope=$('#filter-activity-scope').value==='countries'?'countries':'regions';spec.title=`Coal status-change activity by ${scope==='countries'?'country':'region'}, ${$('#filter-activity-year').value}`;spec.subtitle=[plantText,unit];if(rows.length>limit)note=`Showing the top ${limit} of ${rows.length} ${scope} by total activity; the table lists all.`;}
+  }else if(type==='country-summary'){
+    const colored=rows.map(r=>({...r,color:{increased:'#016B83',decreased:'#FE4F2D',unchanged:'#8A9599'}[r.kind]}));
+    spec={...base,kind:'hbar',rows:colored,integer:true,unit:'countries',rowHeight:40,title:`Countries by change in ${statusText.toLowerCase()} coal ${noun}`,subtitle:[`${p1} to ${p2}`,plantText],
+      tooltip:i=>tooltipTable(colored[i].label,[{name:'Countries',value:colored[i].value,color:colored[i].color}],'')};
+  }else{
+    spec={...base,kind:'hbar',colors:{value:'#016B83'},title:`Coal ${noun} by status, ${metadata.latest_period}`,subtitle:[geo,plantText,unit],
+      tooltip:i=>tooltipTable(rows[i].label,[{name:sentence(noun),value:rows[i].value,color:'#016B83'}],unit)};
   }
-  if(type==='line'||type==='line-zero'){
-    const width=1100,height=360,pad={l:72,r:24,t:30,b:52};
-    const values=rows.map(r=>Number(r.value)||0),min=Math.min(0,...values),max=Math.max(0,...values),spread=max-min||1;
-    const x=i=>pad.l+i*(width-pad.l-pad.r)/Math.max(rows.length-1,1),y=v=>pad.t+(max-v)*(height-pad.t-pad.b)/spread;
-    const points=rows.map((r,i)=>`${x(i)},${y(values[i])}`).join(' '),step=Math.max(1,Math.ceil(rows.length/12));
-    const labels=rows.map((r,i)=>{const last=String(rows.at(-1)?.label||''),hidePenultimate=i===rows.length-2&&String(r.label).startsWith('H1 ')&&last===`H2 ${String(r.label).slice(-4)}`;return !hidePenultimate&&(i%step===0||i===rows.length-1)?`<text x="${x(i)}" y="${height-18}" text-anchor="middle">${r.label}</text>`:'';}).join('');
-    const dots=rows.map((r,i)=>`<circle class="point" cx="${x(i)}" cy="${y(values[i])}" r="3"/><circle class="hit-point" data-label="${r.label}" data-value="${r.value}" data-unit="${r.unit||''}" cx="${x(i)}" cy="${y(values[i])}" r="14"/>`).join('');
-    const milestoneLines=markers.map(m=>{const i=rows.findIndex(r=>String(r.label)===String(m.year));if(i<0)return '';return `<line class="milestone ${m.kind}" x1="${x(i)}" y1="${pad.t}" x2="${x(i)}" y2="${height-pad.b}"/><text class="milestone-label ${m.kind}" x="${x(i)+5}" y="${pad.t+14}">${m.label} ${m.year}</text>`;}).join('');
-    const chartTitle=['status_all','changes_all'].includes(activeView)?'Countries over time · Hover over a point to see its value':'Change over time · Hover over a point to see its value';
-    panel.innerHTML=`<h3>${chartTitle}</h3><div class="chart-tooltip" hidden></div><svg class="line-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Time series"><line class="grid" x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${height-pad.b}"/><line class="grid" x1="${pad.l}" y1="${height-pad.b}" x2="${width-pad.r}" y2="${height-pad.b}"/><text class="value-label" x="${pad.l-10}" y="${pad.t+4}" text-anchor="end">${formatNumber(max)}</text><text class="value-label" x="${pad.l-10}" y="${height-pad.b+4}" text-anchor="end">${formatNumber(min)}</text>${milestoneLines}<polyline class="series" points="${points}"/>${dots}${labels}</svg>`;
-    const tooltip=panel.querySelector('.chart-tooltip');
-    panel.querySelectorAll('.hit-point').forEach(point=>{
-      point.addEventListener('pointerenter',()=>{tooltip.hidden=false;tooltip.textContent=`${point.dataset.label}: ${formatNumber(point.dataset.value)} ${point.dataset.unit}`.trim();});
-      point.addEventListener('pointermove',event=>{const box=panel.getBoundingClientRect();tooltip.style.left=`${event.clientX-box.left}px`;tooltip.style.top=`${event.clientY-box.top}px`;});
-      point.addEventListener('pointerleave',()=>{tooltip.hidden=true;});
-    });
-    return;
-  }
-  const max=Math.max(...rows.map(r=>Math.abs(Number(r.value)||0)),1);
-  panel.innerHTML='<h3>Selected view</h3><div class="bar-list">'+rows.slice(0,18).map(r=>`<div class="bar-row"><span>${r.label}</span><span class="bar-track"><span class="bar-fill" style="display:block;width:${Math.abs(r.value)/max*100}%"></span></span><span class="bar-value">${formatNumber(r.value)}</span></div>`).join('')+'</div>';
+  if(!['line-zero','country-summary'].includes(type)&&Array.isArray(spec.subtitle)&&!spec.subtitle.includes(unit)&&spec.kind!=='hbar')spec.subtitle.push(unit);
+  spec.subtitle=(spec.subtitle||[]).filter(Boolean).join(' · ');
+  spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${metadata.latest_period}.${note?` ${note}`:''}`;
+  return spec;
+}
+function drawBars(data){
+  const panel=$('#chart-panel'),type=data.chartType;
+  if(type==='none'){panel.hidden=true;panel.innerHTML='';return;}
+  panel.hidden=false;
+  if(!(data.chart||[]).length){panel.innerHTML='<div class="empty-state">No chart data for this selection.</div>';return;}
+  renderChart(panel,chartSpec(data));
 }
 function drawTable(columns,rows){const panel=$('#table-panel');if(!rows.length){panel.innerHTML='<div class="empty-state">No rows match this selection.</div>';return;}const heading=activeView==='status_rank'?'Country rankings':'Data table';panel.innerHTML=`<h3>${heading}</h3><table><thead><tr>`+columns.map(c=>`<th>${c.label}</th>`).join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+columns.map(c=>{const value=row[c.key],display=activeView==='status_all'&&c.key==='category'?statusLabel(value):(value??'');return `<td>${c.numeric?(value==null||value===''?'':formatNumber(value)):display}</td>`;}).join('')+'</tr>').join('')+'</tbody></table>';}
 
