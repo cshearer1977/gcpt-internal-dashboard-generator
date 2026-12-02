@@ -13,7 +13,7 @@ const pending = new Map();
 
 const views = [
   ['overview','Overview'],['half_totals','Status trends'],['status_changes','Status changes'],
-  ['events','Additions, retirements & plans'],
+  ['additions_retirements','Additions & retirements'],['planned_retirements','Planned retirements'],
   ['country_compare','Country changes by period'],['status_rank','Status rank'],
   ['activity','Activity by year'],['status_all','Status all'],['changes_all','Changes all']
 ];
@@ -21,7 +21,8 @@ const descriptions = {
   overview:'QA results and a snapshot of the newly generated dashboard.',
   half_totals:'Capacity, units, or power stations over time for the selected status.',
   status_changes:'Status changes over time, shown half-yearly or as H2-to-H2 annual changes.',
-  events:'Added, retired, and planned retirement capacity based on the latest GCPT year fields.',
+  additions_retirements:'Additions, retirements, and net change based on the latest GCPT year fields.',
+  planned_retirements:'Planned retirements by year based on the latest GCPT planned retirement field.',
   country_compare:'Compare a selected status across two reporting periods for every country.',
   status_rank:'Country ranking for a selected status and reporting period.',
   activity:'Countries with the most recorded annual status-change activity.',
@@ -41,7 +42,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261201.6',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261201.7',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -72,6 +73,8 @@ function initializeDashboard(){
   optionList($('#filter-period2'),metadata.periods,metadata.latest_period);
   optionList($('#filter-start-period'),metadata.periods,metadata.periods[0]);
   optionList($('#filter-end-period'),metadata.periods,metadata.latest_period);
+  optionList($('#filter-start-year'),metadata.event_years,metadata.event_years[0]);
+  optionList($('#filter-end-year'),metadata.event_years,metadata.event_years.at(-1));
   optionList($('#filter-status'),metadata.statuses,'Operating + Mothballed');
   const nav=$('#dashboard-nav');nav.replaceChildren(...views.map(([id,label])=>{const b=document.createElement('button');b.className='nav-button';b.textContent=label;b.dataset.view=id;b.onclick=()=>setView(id);return b;}));
   setView('overview');
@@ -86,19 +89,22 @@ function setView(view){activeView=view;document.querySelectorAll('.nav-button').
   $('#frequency-filter-wrap').hidden=!isTimeSeries;
   $('#start-filter-wrap').hidden=!isTimeSeries;
   $('#end-filter-wrap').hidden=!isTimeSeries;
+  const isYearView=['additions_retirements','planned_retirements'].includes(view);
+  $('#start-year-filter-wrap').hidden=!isYearView;
+  $('#end-year-filter-wrap').hidden=!isYearView;
   $('#period2-filter-wrap').hidden=view!=='country_compare';
-  $('#period-filter-wrap').hidden=['overview','half_totals','status_changes'].includes(view);
-  document.querySelector('.visual-grid').classList.toggle('time-series-layout',isTimeSeries);
+  $('#period-filter-wrap').hidden=['overview','half_totals','status_changes','additions_retirements','planned_retirements'].includes(view);
+  document.querySelector('.visual-grid').classList.toggle('time-series-layout',isTimeSeries||view==='additions_retirements');
   updateTimeSeriesControls();
   const [title]=views.filter(v=>v[0]===view).map(v=>v[1]);$('#view-intro').innerHTML=`<h2>${title}</h2><p>${descriptions[view]}</p>`;renderView();}
 
 function updateTimeSeriesControls(){
-  $('#unit-filter-wrap').hidden=!['half_totals','status_changes'].includes(activeView)||$('#filter-metric').value!=='capacity_mw';
+  $('#unit-filter-wrap').hidden=!['half_totals','status_changes','additions_retirements','planned_retirements'].includes(activeView)||$('#filter-metric').value!=='capacity_mw';
 }
-['#filter-geography','#filter-metric','#filter-plant-type','#filter-period','#filter-period2','#filter-status','#filter-frequency','#filter-capacity-unit','#filter-start-period','#filter-end-period'].forEach(id=>$(id).addEventListener('change',()=>{updateTimeSeriesControls();renderView();}));
+['#filter-geography','#filter-metric','#filter-plant-type','#filter-period','#filter-period2','#filter-status','#filter-frequency','#filter-capacity-unit','#filter-start-period','#filter-end-period','#filter-start-year','#filter-end-year'].forEach(id=>$(id).addEventListener('change',()=>{updateTimeSeriesControls();renderView();}));
 
 async function renderView(){
-  if(!metadata)return;const token=++requestId;const params={view:activeView,geography:$('#filter-geography').value,metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value};
+  if(!metadata)return;const token=++requestId;const params={view:activeView,geography:$('#filter-geography').value,metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
   $('#chart-panel').innerHTML='<div class="empty-state">Calculating view…</div>';$('#table-panel').innerHTML='';
   const data=await query(params);if(token>requestId)return;draw(data);
 }
@@ -113,6 +119,20 @@ function draw(data){
 function drawBars(rows,type){
   const panel=$('#chart-panel');
   if(!rows.length){panel.innerHTML='<div class="empty-state">No chart data for this selection.</div>';return;}
+  if(type==='mixed'){
+    const width=1100,height=390,pad={l:76,r:24,t:28,b:52};
+    const values=rows.flatMap(r=>[Number(r.added)||0,Number(r.retired)||0,Number(r.net)||0]),min=Math.min(0,...values),max=Math.max(0,...values),spread=max-min||1;
+    const x=i=>pad.l+(i+.5)*(width-pad.l-pad.r)/rows.length,y=v=>pad.t+(max-v)*(height-pad.t-pad.b)/spread,zero=y(0);
+    const slot=(width-pad.l-pad.r)/rows.length,barWidth=Math.max(2,Math.min(10,slot*.28)),step=Math.max(1,Math.ceil(rows.length/12));
+    const bars=rows.map((r,i)=>{const added=Number(r.added)||0,retired=Number(r.retired)||0,xa=x(i)-barWidth-1,xr=x(i)+1;return `<rect class="bar-added" x="${xa}" y="${Math.min(y(added),zero)}" width="${barWidth}" height="${Math.abs(zero-y(added))}"/><rect class="bar-retired" x="${xr}" y="${Math.min(y(retired),zero)}" width="${barWidth}" height="${Math.abs(zero-y(retired))}"/>`;}).join('');
+    const points=rows.map((r,i)=>`${x(i)},${y(Number(r.net)||0)}`).join(' '),dots=rows.map((r,i)=>`<circle class="net-point" cx="${x(i)}" cy="${y(Number(r.net)||0)}" r="3"/>`).join('');
+    const labels=rows.map((r,i)=>i%step===0||i===rows.length-1?`<text x="${x(i)}" y="${height-18}" text-anchor="middle">${r.label}</text>`:'').join('');
+    const hits=rows.map((r,i)=>`<rect class="hit-point" data-tooltip="${r.label}: Added ${formatNumber(r.added)} ${r.unit}; Retired ${formatNumber(r.retired)} ${r.unit}; Net ${formatNumber(r.net)} ${r.unit}" x="${x(i)-slot/2}" y="${pad.t}" width="${slot}" height="${height-pad.t-pad.b}"/>`).join('');
+    panel.innerHTML=`<h3>Additions, retirements, and net change</h3><div class="chart-legend"><span><i class="legend-swatch" style="background:#16877a"></i>Added</span><span><i class="legend-swatch" style="background:#d16b70"></i>Retired</span><span><i class="legend-line"></i>Net change</span></div><div class="chart-tooltip" hidden></div><svg class="line-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Additions, retirements, and net change by year"><line class="grid" x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${height-pad.b}"/><line class="zero-line" x1="${pad.l}" y1="${zero}" x2="${width-pad.r}" y2="${zero}"/><text class="value-label" x="${pad.l-10}" y="${pad.t+4}" text-anchor="end">${formatNumber(max)}</text><text class="value-label" x="${pad.l-10}" y="${height-pad.b+4}" text-anchor="end">${formatNumber(min)}</text>${bars}<polyline class="net-series" points="${points}"/>${dots}${hits}${labels}</svg>`;
+    const tooltip=panel.querySelector('.chart-tooltip');
+    panel.querySelectorAll('.hit-point').forEach(hit=>{hit.addEventListener('pointerenter',()=>{tooltip.hidden=false;tooltip.textContent=hit.dataset.tooltip;});hit.addEventListener('pointermove',event=>{const box=panel.getBoundingClientRect();tooltip.style.left=`${event.clientX-box.left}px`;tooltip.style.top=`${event.clientY-box.top}px`;});hit.addEventListener('pointerleave',()=>{tooltip.hidden=true;});});
+    return;
+  }
   if(type==='line'){
     const width=1100,height=360,pad={l:72,r:24,t:30,b:52};
     const values=rows.map(r=>Number(r.value)||0),min=Math.min(...values),max=Math.max(...values),spread=max-min||1;

@@ -6,7 +6,7 @@ const textDecoder=new TextDecoder();
 
 async function fetchText(path){
   const separator=path.includes('?')?'&':'?';
-  const response=await fetch(`${path}${separator}v=20261201.6`,{cache:'no-store'});
+  const response=await fetch(`${path}${separator}v=20261201.7`,{cache:'no-store'});
   if(!response.ok)throw new Error(`Could not load ${path}`);
   return response.text();
 }
@@ -51,6 +51,7 @@ json.dumps({'latest_period':summary['latest_period'],'periods':summary['historic
 'geographies':sorted(agg['geography'].dropna().astype(str).unique().tolist()),
 'statuses':['Operating + Mothballed','operating','mothballed','retired','All development','All proposed','announced','pre-permit','permitted','construction','shelved','cancelled','Shelved + Cancelled'],
 'change_categories':sorted(agg.loc[(agg.analysis=='change')&(~agg.category.isin(['XXX','No change'])),'category'].dropna().astype(str).unique().tolist()),
+'event_years':sorted(agg.loc[agg.analysis=='year_event','period'].dropna().astype(int).astype(str).unique().tolist(),key=int),
 'countries':countries,'qa':summary['qa'],'latest_rows':summary['latest_rows'],'geography_count':summary['geography_count'],
 'new_ids':summary['new_ids'],'missing_ids':summary['missing_ids'],'publish_ready':summary['publish_ready']})
 `);
@@ -122,15 +123,28 @@ elif view=='status_changes':
     result['cards']=[card(f'{selected_start} ({series_unit})',fmt(first)),card(f'{selected_end} ({series_unit})',fmt(latest)),card(f'Net change ({series_unit})',fmt(latest-first)),card('Percent change',f'{percent:.1%}')]
     result['chartType']='line';result['chart']=[{'label':r.period,'value':r.value,'unit':series_unit} for r in d.itertuples()]
     result['columns']=[{'key':'period','label':'Period'},{'key':'value','label':series_metric_name,'numeric':True}];result['rows']=records(d)
-elif view=='events':
-    d=selected('year_event'); d=d[d.category.isin(['Start year','Retired year','Planned retirement'])]
-    p=d.pivot_table(index='period',columns='category',values='value',aggfunc='sum',fill_value=0).reset_index().rename(columns={'period':'year','Start year':'Added','Retired year':'Retired'})
-    for c in ['Added','Retired','Planned retirement']:
+elif view in ['additions_retirements','planned_retirements']:
+    years=summary.get('event_years',[]) or sorted(agg.loc[agg.analysis.eq('year_event'),'period'].dropna().astype(int).astype(str).unique().tolist(),key=int)
+    start=q.get('start_year',years[0]);end=q.get('end_year',years[-1]);low,high=sorted([int(start),int(end)]);visible_years=[str(y) for y in range(low,high+1)]
+    d=selected('year_event').copy();d['period']=d.period.astype(int).astype(str)
+    p=d.pivot_table(index='period',columns='category',values='value',aggfunc='sum',fill_value=0).reindex(visible_years,fill_value=0).rename_axis('year').reset_index()
+    for c in ['Start year','Retired year','Planned retirement']:
         if c not in p:p[c]=0
-    p['Retired']=-p['Retired'];p['Planned retirement']=-p['Planned retirement'];p['Net change']=p['Added']+p['Retired'];p=p.sort_values('year')
-    result['cards']=[card('Region',geo),card('Years','2000–2050'),card('Metric',metric_name),card('Plant type',pt)]
-    focus=p[p.year.astype(str)==str(period[-4:])];result['chart']=[{'label':c,'value':float(focus[c].iloc[0]) if len(focus) else 0} for c in ['Added','Retired','Net change','Planned retirement']]
-    result['columns']=[{'key':'year','label':'Year'}]+[{'key':c,'label':c,'numeric':True} for c in ['Added','Retired','Net change','Planned retirement']];result['rows']=records(p)
+    p=p.rename(columns={'Start year':'Added','Retired year':'Retired'});p['Retired']=-p['Retired'];p['Planned retirement']=-p['Planned retirement'];p['Net change']=p['Added']+p['Retired']
+    series_metric_name=metric_name;series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
+    if metric=='capacity_mw' and q.get('capacity_unit','mw')=='gw':
+        for c in ['Added','Retired','Planned retirement','Net change']:p[c]=p[c]/1000
+        series_metric_name='Capacity (GW)';series_unit='GW'
+    if view=='additions_retirements':
+        added=float(p['Added'].sum());retired=float(p['Retired'].sum());net=float(p['Net change'].sum())
+        result['cards']=[card(f'Added ({series_unit})',fmt(added)),card(f'Retired ({series_unit})',fmt(retired)),card(f'Net change ({series_unit})',fmt(net)),card('Years',f'{low}–{high}')]
+        result['chartType']='mixed';result['chart']=[{'label':str(r['year']),'added':r['Added'],'retired':r['Retired'],'net':r['Net change'],'unit':series_unit} for _,r in p.iterrows()]
+        result['columns']=[{'key':'year','label':'Year'},{'key':'Added','label':'Added','numeric':True},{'key':'Retired','label':'Retired','numeric':True},{'key':'Net change','label':'Net change','numeric':True}];result['rows']=records(p[['year','Added','Retired','Net change']])
+    else:
+        planned=float(p['Planned retirement'].sum())
+        result['cards']=[card(f'Planned retirement ({series_unit})',fmt(planned)),card('Start year',str(low)),card('End year',str(high)),card('Plant type',pt)]
+        result['chartType']='line';result['chart']=[{'label':str(r['year']),'value':r['Planned retirement'],'unit':series_unit} for _,r in p.iterrows()]
+        result['columns']=[{'key':'year','label':'Year'},{'key':'Planned retirement','label':series_metric_name,'numeric':True}];result['rows']=records(p[['year','Planned retirement']])
 elif view=='country_compare':
     status=q['status'];p2=q['period2'];d=agg[(agg.analysis=='status')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==status)&(agg.geography.isin(countries))&(agg.period.isin([period,p2]))]
     p=d.pivot_table(index='geography',columns='period',values='value',aggfunc='sum',fill_value=0).reset_index().rename(columns={'geography':'country'})
