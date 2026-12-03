@@ -14,6 +14,9 @@
 .chart-export { border: 1px solid #016b83; border-radius: 0; padding: 7px 12px; background: #fff; color: #016b83; font: 700 .85rem "Plus Jakarta Sans", sans-serif; cursor: pointer; }
 .chart-export:hover { background: #a5e9e4; }
 .chart-export:disabled { opacity: .5; cursor: wait; }
+.table-sort { width: 100%; border: 0; padding: 0; background: transparent; color: inherit; font: inherit; font-weight: 700; text-align: inherit; cursor: pointer; }
+.table-sort:hover { text-decoration: underline; }
+.table-sort:focus-visible { outline: 2px solid #016b83; outline-offset: 2px; }
 .chart-figure { max-width: 1200px; }
 .chart-figure svg.gem-chart { display: block; width: 100%; height: auto; }
 
