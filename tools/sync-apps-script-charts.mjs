@@ -28,7 +28,7 @@ const section = (source, start, end, label) => {
 const filterMarkup = section(rootHtml, '<section class="filter-bar"', '</section>', 'filter markup') + '</section>';
 const regionStyle = rootHtml.match(/<style>\.multi-region-picker[\s\S]*?<\/style>/)?.[0];
 if (!regionStyle) throw new Error('Could not find the region-picker styles.');
-const uploadStyle = rootHtml.match(/<style>\.file-field input\{position:static[\s\S]*?<\/style>/)?.[0];
+const uploadStyle = rootHtml.match(/<style>\.file-field\{position:relative[\s\S]*?<\/style>/)?.[0];
 if (!uploadStyle) throw new Error('Could not find the upload-control styles.');
 const initializeTail = section(app, '  progress.hidden=true;setup.hidden=true;dashboard.hidden=false;', '\n}\n\nconst filterIds=', 'dashboard initialization') + '\n}';
 const filterCode = section(app, 'const filterIds=', 'function draw(data){', 'filter behavior');
@@ -43,7 +43,7 @@ html = html
   .replace(/\n?\s*(?:let activityLegendSelection = null;|activityLegendSelection = null;)\n?/g, '\n');
 
 html = html.replace(/<style>\.multi-region-picker[\s\S]*?<\/style>/, regionStyle);
-html = html.replace(/\n?\s*<style>\.file-field(?: input)?\{position:(?:relative|static)[\s\S]*?<\/style>/, '');
+html = html.replace(/\n?\s*<style>\.file-field\{position:relative[\s\S]*?<\/style>/, '');
 html = html.replace('</head>', `  ${uploadStyle}\n</head>`);
 html = html.replace(/<section class="filter-bar"[\s\S]*?<\/section>/, filterMarkup);
 if (!html.includes('let tableSortState = {};')) {
@@ -83,7 +83,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.(?:1\.18|2\.[123])/g, 'Release 2026.12.2.4');
+html = html.replace(/Release 2026\.12\.(?:1\.18|2\.[12])/g, 'Release 2026.12.2.3');
 
 fs.writeFileSync(outputPath, html);
 console.log(`Updated ${path.relative(root, outputPath)}`);
