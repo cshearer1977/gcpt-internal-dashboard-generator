@@ -47,3 +47,4 @@
 .chart-seg button.active { background: #016b83; border-color: #016b83; color: #fff; }
 .chart-seg button:disabled { opacity: .4; cursor: not-allowed; }
 .chart-display-note { margin: 0 0 8px; color: #5d6c71; font: 400 .9rem "Barlow Semi Condensed", sans-serif; }
+.gem-tooltip .tip-note { margin-top: 4px; color: #c8d5d9; font-size: .88rem; }

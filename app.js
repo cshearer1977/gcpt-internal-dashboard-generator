@@ -1,4 +1,4 @@
-import {renderChart,formatValue} from './charts.js?v=20261204.2';
+import {renderChart,formatValue} from './charts.js?v=20261204.3';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -48,7 +48,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.2',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.3',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -158,20 +158,33 @@ function spanLabel(rows){if(!rows.length)return '';const a=String(rows[0].label)
 function tooltipTable(title,items,unit){return `<strong>${title}</strong>`+items.map(item=>`<div class="tip-row"><i style="background:${item.color}"></i><span>${item.name}</span><b>${formatValue(item.value)}${unit?` ${unit}`:''}</b></div>`).join('');}
 // GCPT releases are named by month: H1 data is the July release, H2 data the following January release.
 function releaseLabel(period){const m=/^H([12]) (\d{4})$/.exec(String(period));return m?(m[1]==='1'?`July ${m[2]}`:`January ${Number(m[2])+1}`):period;}
-// Regions overlap when they share any country or province (e.g. Global includes China), in which
-// case stacking or summing them would double count. Returns a reason, or '' when they are disjoint.
-function regionOverlap(geos){
-  if(geos.length<2)return '';
+// Stacking or summing regions is only valid when the pieces don't overlap. Selected regions that
+// are completely separate stack as they are. When one region sits inside another (China inside
+// BRICS inside Global), the larger one is shown as a remainder, e.g. "Global excluding BRICS",
+// calculated by subtraction, so the stack still adds up to the outermost total without double
+// counting. Partial overlaps (Asia and BRICS) cannot be split this way and stay blocked.
+function listJoin(items){return items.length<2?items.join(''):`${items.slice(0,-1).join(', ')} and ${items.at(-1)}`;}
+function regionStructure(geos,rows){
+  if(geos.length<2)return {blocked:'',stack:null};
   const members=metadata.geography_members;
-  if(!members)return 'Stacked and combined bars are unavailable because region coverage could not be checked for this data.';
-  const sets=geos.map(g=>new Set(members[g]||[]));
+  if(!members)return {blocked:'Stacked and combined bars are unavailable because region coverage could not be checked for this data.',stack:null};
+  const sets=geos.map(g=>new Set(members[g]||[])),parent=geos.map(()=>-1);
   for(let a=0;a<geos.length;a++)for(let b=a+1;b<geos.length;b++){
     let shared=0;for(const x of sets[b])if(sets[a].has(x))shared++;
     if(!shared)continue;
-    const detail=shared===sets[b].size?`${geos[a]} includes ${geos[b]}`:shared===sets[a].size?`${geos[b]} includes ${geos[a]}`:`${geos[a]} and ${geos[b]} share countries`;
-    return `Stacked and combined bars are unavailable because the selected regions overlap (${detail}), so totals would double count.`;
+    const aInB=shared===sets[a].size,bInA=shared===sets[b].size;
+    if(aInB&&bInA)return {blocked:`Stacked and combined bars are unavailable because ${geos[a]} and ${geos[b]} cover the same countries.`,stack:null};
+    if(!aInB&&!bInA)return {blocked:`Stacked and combined bars are unavailable because ${geos[a]} and ${geos[b]} partly overlap, so they can't be split without double counting.`,stack:null};
   }
-  return '';
+  // Each region's parent is the smallest selected region that contains it.
+  geos.forEach((_,a)=>{geos.forEach((_,b)=>{if(a===b||sets[a].size>=sets[b].size)return;for(const x of sets[a])if(!sets[b].has(x))return;if(parent[a]<0||sets[b].size<sets[parent[a]].size)parent[a]=b;});});
+  if(parent.every(p=>p<0))return {blocked:'',stack:null};
+  const children=geos.map((_,b)=>geos.filter((_,a)=>parent[a]===b));
+  const names=geos.map((g,b)=>children[b].length?`${g} excluding ${listJoin(children[b])}`:g);
+  const order=geos.map((_,i)=>i).sort((x,y)=>sets[x].size-sets[y].size);
+  const derived=rows.map(r=>({...r,values:Object.fromEntries(order.map(b=>[names[b],(Number(r.values[geos[b]])||0)-children[b].reduce((t,c)=>t+(Number(r.values[c])||0),0)]))}));
+  const parents=order.filter(b=>children[b].length).map(b=>geos[b]);
+  return {blocked:'',stack:{series:order.map(b=>names[b]),base:order.map(b=>geos[b]),rows:derived,parents,note:`${listJoin(parents.map(g=>`“${names[geos.indexOf(g)]}”`))} ${parents.length>1?'are':'is'} calculated by subtracting the selected regions within ${parents.length>1?'them':'it'}.`}};
 }
 function chartSpec(data){
   const type=data.chartType,rows=data.chart||[],series=data.series||[],view=activeView;
@@ -183,9 +196,11 @@ function chartSpec(data){
   const base={rows,series,unit,markers:data.markers||[],filename:`gcpt-${view.replaceAll('_','-')}-${metadata.latest_period.replace(' ','-').toLowerCase()}`};
   let spec,note='';
   if(type==='multi-line'){
-    const isChange=view==='status_changes';
-    spec={...base,kind:'lines',displayModes:true,stackBlocked:regionOverlap(series),title:isChange?`${statusText} coal ${noun}, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun}`,subtitle:[geos.length<=4?geos.join(', '):`${geos.length} regions`,plantText,span,annual&&!isChange?'Annual (H2) values':''],
-      tooltip:(i,p)=>{const items=series.map(s=>({name:s,value:rows[i].values[s],color:p.colors[s]})).sort((a,b)=>(Number(b.value)||0)-(Number(a.value)||0));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);return tooltipTable(rows[i].label,items,unit)+(['stacked','combined'].includes(p.displayMode)&&items.length>1?`<div class="tip-total">Total <b>${formatValue(total)} ${unit}</b></div>`:'');}};
+    const isChange=view==='status_changes',structure=regionStructure(series,rows);
+    spec={...base,kind:'lines',displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,title:isChange?`${statusText} coal ${noun}, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun}`,subtitle:[geos.length<=4?geos.join(', '):`${geos.length} regions`,plantText,span,annual&&!isChange?'Annual (H2) values':''],
+      tooltip:(i,p)=>{const summed=['stacked','combined'].includes(p.displayMode),st=summed&&p.stackInfo,src=st?st.rows[i].values:rows[i].values,names=st?st.series:series;
+        const items=names.map((s,j)=>({name:s,value:src[s],color:p.colors[s]||(st&&p.baseColors?.[st.base[j]])||'#016B83'})).sort((a,b)=>(Number(b.value)||0)-(Number(a.value)||0));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);
+        return tooltipTable(rows[i].label,items,unit)+(summed&&items.length>1?`<div class="tip-total">Total <b>${formatValue(total)} ${unit}</b></div>`:'')+(st?st.parents.map(g=>`<div class="tip-note">${g} in full: ${formatValue(rows[i].values[g])} ${unit}</div>`).join(''):'');}};
     if(isChange)note=annual?'Annual values compare H2 status to the previous H2.':'Half-yearly values compare each period with the one before.';
   }else if(type==='line-zero'){
     const lineRows=rows.map(r=>({label:r.label,values:{Countries:r.value}}));

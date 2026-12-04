@@ -350,11 +350,20 @@ function applyDisplayMode(spec) {
   if (!spec.displayModes) return spec;
   const mode = displayMode(spec), several = spec.series.length > 1;
   if (mode === 'line') return { ...spec, displayMode: mode };
-  const base = { ...spec, displayMode: mode, legendFromSeries: several };
+  let base = { ...spec, displayMode: mode, legendFromSeries: several };
+  if ((mode === 'stacked' || mode === 'combined') && spec.stack) {
+    // Nested regions: stack the remainders ("Global excluding BRICS") so nothing is counted twice,
+    // keeping each piece in its own region's colour.
+    const st = spec.stack, baseColors = seriesColors(spec.series);
+    const colors = Object.fromEntries(st.series.map((name, j) => [name, baseColors[st.base[j]]]));
+    const source = spec.source ? `${spec.source}${/[.]$/.test(spec.source) ? '' : '.'} ${st.note}` : st.note;
+    base = { ...base, series: st.series, rows: st.rows, colors, baseColors, stackInfo: st, ...(mode === 'stacked' ? { source } : {}) };
+    spec = base;
+  }
   if (mode === 'separate') return { ...base, kind: 'grouped' };
   if (mode === 'stacked') return { ...base, kind: 'stacked-v' };
   const rows = spec.rows.map((r) => ({ ...r, value: spec.series.reduce((t, s) => t + (Number(r.values[s]) || 0), 0) }));
-  return { ...base, kind: 'bar', signed: true, barColor: PALETTE[0], rows, legendFromSeries: false, subtitle: spec.subtitle ? `${spec.subtitle} · Combined total` : 'Combined total' };
+  if (mode === 'combined') return { ...base, kind: 'bar', signed: true, barColor: PALETTE[0], rows, legendFromSeries: false, subtitle: spec.subtitle ? `${spec.subtitle} · Combined total` : 'Combined total' };
 }
 // Display mode first, then any text the user typed, so edited titles always win.
 function resolveSpec(spec) { return withOverrides(applyDisplayMode(spec)); }
