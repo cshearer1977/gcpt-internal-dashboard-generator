@@ -94,3 +94,10 @@
 .multi-status-picker .region-picker-head { justify-content: flex-end; }
 .status-list label { display: flex !important; align-items: center; gap: 8px; padding: 5px 12px; color: #3a4a50; font-size: .9rem; }
 .chart-text-editor.source { font-weight: 400; }
+
+/* In-figure legend editing: click a name to rename, its colour box to hide or show (screen only). */
+.gem-chart .legend-rename { fill: transparent; cursor: text; }
+.gem-chart .legend-rename:hover { fill: rgba(1, 107, 131, .06); stroke: #016b83; stroke-width: 1; stroke-dasharray: 4 3; }
+.gem-chart .legend-toggle { fill: transparent; cursor: pointer; }
+.gem-chart .legend-toggle:hover { stroke: #016b83; stroke-width: 1; }
+.chart-text-editor.legend { font-family: "Barlow Semi Condensed", sans-serif; font-weight: 400; }

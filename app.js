@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.15';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.15';
+import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.16';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.16';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.15',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.16',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -213,7 +213,7 @@ function chartSpec(data){
     spec={...base,kind:'lines',displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:byStatus?(isChange?'Changes':'Statuses'):'Regions',defaultMode:byStatus?'stacked':'line',editKey:`${view}:${byStatus?'statuses':'regions'}`,
       title:byStatus?(isChange?`Coal ${noun} by status change, by ${annual?'year':'half-year'}`:`Coal ${noun} by status`):(isChange?`${statusText} coal ${noun}, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun}`),
       subtitle:[byStatus?data.compare.geography:(geos.length<=4?geos.join(', '):`${geos.length} regions`),plantText,span,annual&&!isChange?'Annual (H2) values':''],
-      tooltip:(i,p)=>{const summed=['stacked','combined'].includes(p.displayMode),st=summed&&p.stackInfo,src=st?st.rows[i].values:rows[i].values,names=st?st.series:series;
+      tooltip:(i,p)=>{const summed=['stacked','combined'].includes(p.displayMode),st=summed&&p.stackInfo,src=st?st.rows[i].values:rows[i].values,names=(st?st.series:series).filter(s=>!p.activeSeries||p.activeSeries.includes(s));
         const items=names.map((s,j)=>({name:s,value:src[s],color:p.colors[s]||(st&&p.baseColors?.[st.base[j]])||'#016B83'})).sort((a,b)=>(Number(b.value)||0)-(Number(a.value)||0));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);
         return tooltipTable(rows[i].label,items,unit)+(summed&&items.length>1?`<div class="tip-total">Total <b>${formatValue(total)} ${unit}</b></div>`:'')+(st?st.parents.map(g=>`<div class="tip-note">${g} in full: ${formatValue(rows[i].values[g])} ${unit}</div>`).join(''):'');}};
     if(isChange)note=annual?'Annual values compare H2 status to the previous H2.':'Half-yearly values compare each period with the one before.';
@@ -235,7 +235,7 @@ function chartSpec(data){
     note='Based on the planned retirement year field in the latest GCPT.';
   }else if(type==='stacked'){
     const isAge=view==='age';
-    spec={...base,kind:isAge?'stacked-v':'stacked-h',rows,toggle:true,toggleKey:view,hint:'Click legend items to show or hide categories',
+    spec={...base,kind:isAge?'stacked-v':'stacked-h',rows,toggle:true,toggleKey:view,
       tooltip:(i,p)=>{const r=p.rows[i],items=p.activeSeries.filter(s=>Number(r.values[s])).map(s=>({name:s,value:r.values[s],color:p.colors[s]}));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);return tooltipTable(`${r.label}${isAge?' years':''}`,items,unit)+`<div class="tip-total">Total <b>${formatValue(total)} ${unit}</b></div>`;}};
     if(isAge){spec.title=`Age profile of ${statusText.toLowerCase()} coal ${noun}`;spec.subtitle=[geo,plantText,'By plant age (years) and combustion technology'];spec.yTitle=unit;}
     else{const scope=$('#filter-activity-scope').value==='countries'?'countries':'regions';spec.title=`Coal status-change activity by ${scope==='countries'?'country':'region'}, ${$('#filter-activity-year').value}`;spec.subtitle=[plantText,unit];spec.limit=20;spec.limitNoun=scope;spec.sortByActive=true;spec.exclude={names:['China','India'],label:'Hide China and India'};}

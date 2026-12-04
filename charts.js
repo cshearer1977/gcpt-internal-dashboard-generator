@@ -108,7 +108,8 @@ function yAxis(x0, plotLeft, plotRight, y, ticks, decimals) {
 // Each plot returns { height, svg, hover } where hover describes the interaction regions.
 
 function linePlot(spec, x0, y0, w) {
-  const { rows, series, colors, unit } = spec;
+  const { rows, colors, unit } = spec;
+  const series = spec.activeSeries || spec.series, name = (s) => spec.seriesLabels?.[s] ?? s;
   const n = rows.length, h = spec.plotHeight || 340;
   const vals = rows.flatMap((r) => series.map((s) => Number(r.values[s]) || 0));
   const { ticks, step, lo, hi } = niceTicks(Math.min(0, ...vals), Math.max(0, ...vals), 5, spec.integer);
@@ -117,7 +118,7 @@ function linePlot(spec, x0, y0, w) {
   const last = (s) => Number(rows.at(-1)?.values[s]) || 0;
   const direct = series.length > 1 && series.length <= 6;
   const endW = direct
-    ? Math.max(...series.map((s) => textWidth(s, 16, 600))) + 30
+    ? Math.max(...series.map((s) => textWidth(name(s), 16, 600))) + 30
     : series.length === 1 ? textWidth(`${formatValue(last(series[0]))} ${unit}`, 16, 600) + 16 : 12;
   const top = y0 + 30, left = x0 + axisW, pw = Math.max(80, w - axisW - endW);
   const x = (i) => r1(n === 1 ? left + pw / 2 : left + (i * pw) / (n - 1));
@@ -145,7 +146,7 @@ function linePlot(spec, x0, y0, w) {
     for (let i = items.length - 2; i >= 0; i--) items[i].y = Math.min(items[i].y, items[i + 1].y - 19);
     items.forEach(({ s, y: ly }) => {
       const ex = x(n - 1), ey = r1(y(last(s)));
-      svg += `<circle cx="${ex}" cy="${ey}" r="4" fill="${colors[s]}"/><path d="M${ex + 6},${ey} L${ex + 12},${r1(ly)} L${ex + 18},${r1(ly)}" fill="none" stroke="${colors[s]}" stroke-width="1.5"/><text class="t-label" x="${ex + 22}" y="${r1(ly) + 5}" fill="${INK}">${esc(s)}</text>`;
+      svg += `<circle cx="${ex}" cy="${ey}" r="4" fill="${colors[s]}"/><path d="M${ex + 6},${ey} L${ex + 12},${r1(ly)} L${ex + 18},${r1(ly)}" fill="none" stroke="${colors[s]}" stroke-width="1.5"/><text class="t-label" x="${ex + 22}" y="${r1(ly) + 5}" fill="${INK}">${esc(name(s))}</text>`;
     });
   }
   const hover = {
@@ -350,7 +351,9 @@ export function buildFigure(spec, width, { exportMode = false, logoHref = LOGO_U
     editTargets.push({ field: 'subtitle', y: y - 2, h: 32 });
     y += 26;
   }
-  const legend = (spec.legend || []).filter((item) => !(exportMode && item.inactive));
+  // Hidden categories stay (faded) on screen so they can be brought back; downloads leave them
+  // out. Line charts carry their names as end labels, so their legend is a screen-only control.
+  const legend = (spec.legend || []).filter((item) => !(exportMode && (item.inactive || spec.legendScreenOnly)));
   if (legend.length) {
     y += 22;
     let lx = P, ly = y;
@@ -361,7 +364,10 @@ export function buildFigure(spec, width, { exportMode = false, logoHref = LOGO_U
         ? `<line x1="${lx}" x2="${lx + 22}" y1="${ly + 9}" y2="${ly + 9}" stroke="${item.color}" stroke-width="3"/>`
         : `<rect x="${lx}" y="${ly}" width="17.6" height="17.6" fill="${item.color}"/>`;
       const sx = item.shape === 'line' ? 26 : 21.6;
-      body += `<g class="legend-item${item.inactive ? ' inactive' : ''}${spec.toggle && !exportMode ? ' toggle' : ''}" data-series="${esc(item.name)}">${swatch}<text class="t-legend" x="${lx + sx}" y="${ly + 14}">${esc(text)}</text>${spec.toggle && !exportMode ? `<rect x="${lx - 2}" y="${ly - 4}" width="${iw + 4}" height="26" fill="transparent"/>` : ''}</g>`;
+      const hits = editable
+        ? `${spec.hideable ? `<rect class="legend-toggle" data-series="${esc(item.name)}" x="${lx - 3}" y="${ly - 4}" width="${sx + 1}" height="26"><title>${item.inactive ? 'Show' : 'Hide'} this category</title></rect>` : ''}<rect class="legend-rename" data-field="legend" data-series="${esc(item.name)}" x="${r1(lx + sx - 3)}" y="${ly - 4}" width="${r1(tw + 7)}" height="26"><title>Click to rename</title></rect>`
+        : '';
+      body += `<g class="legend-item${item.inactive ? ' inactive' : ''}" data-series="${esc(item.name)}">${swatch}<text class="t-legend" x="${lx + sx}" y="${ly + 14}">${esc(text)}</text>${hits}</g>`;
       lx += iw + 16;
     });
     y = ly + 18;
@@ -519,17 +525,36 @@ function displayControls(spec) {
 }
 const observed = new WeakMap();
 
+// Legend edits, kept per view like title edits and applied to the figure only (never the table):
+// renamed categories, and categories hidden on charts without their own legend toggles.
+const legendLabels = new Map(); // editKey -> { series name: label }
+const legendHidden = new Map(); // editKey -> Set of hidden series
+const HIDEABLE_KINDS = new Set(['lines', 'grouped', 'stacked-v', 'stacked-h']);
+const capitalize = (name) => String(name).charAt(0).toUpperCase() + String(name).slice(1);
+
 function prepare(spec) {
   const s = { ...spec };
+  const labels = (s.editKey != null && legendLabels.get(s.editKey)) || {};
+  const named = (name, fallback = name) => labels[name] ?? fallback;
+  s.seriesLabels = labels;
   if (s.series?.length) {
     s.colors = { ...seriesColors(s.series), ...(s.colors || {}) };
-    if (s.toggle) {
-      const hidden = hiddenSeries.get(s.toggleKey) || new Set();
+    const hideable = s.toggle || (s.series.length > 1 && HIDEABLE_KINDS.has(s.kind));
+    if (hideable) {
+      const store = s.toggle ? hiddenSeries : legendHidden, key = s.toggle ? s.toggleKey : s.editKey;
+      const hidden = store.get(key) || new Set();
       if (s.series.every((x) => hidden.has(x))) hidden.clear();
       s.activeSeries = s.series.filter((x) => !hidden.has(x));
-      s.legend = s.series.map((name) => ({ name, label: name.charAt(0).toUpperCase() + name.slice(1), color: s.colors[name], inactive: hidden.has(name) }));
-    } else if (s.legendFromSeries) s.legend = s.series.map((name) => ({ name, color: s.colors[name] }));
+      s.hideable = true;
+      s.legend = s.series.map((name) => {
+        const base = s.toggle ? capitalize(name) : name;
+        return { name, defaultLabel: base, label: named(name, base), color: s.colors[name], inactive: hidden.has(name) };
+      });
+      // Lines name themselves at their ends (up to six); the legend is then only an on-screen control.
+      if (s.kind === 'lines') s.legendScreenOnly = s.activeSeries.length > 1 && s.activeSeries.length <= 6;
+    } else if (s.legendFromSeries) s.legend = s.series.map((name) => ({ name, defaultLabel: name, label: named(name), color: s.colors[name] }));
   } else s.colors = { ...(s.colors || {}) };
+  if (s.legend && !s.hideable) s.legend = s.legend.map((item) => ({ ...item, defaultLabel: item.defaultLabel ?? item.label ?? item.name, label: named(item.name, item.label ?? item.name) }));
   return s;
 }
 
@@ -541,18 +566,28 @@ function chartWidth(panel) {
 
 export function renderChart(panel, spec) {
   panel.hidden = false;
-  if (panel._chart && panel._chart.spec.editKey !== spec.editKey) textOverrides.clear();
-  const edited = textOverrides.has(spec.editKey);
+  if (panel._chart && panel._chart.spec.editKey !== spec.editKey) { textOverrides.clear(); legendLabels.clear(); }
+  const edited = textOverrides.has(spec.editKey) || Object.keys(legendLabels.get(spec.editKey) || {}).length > 0;
   const prepared = prepare({ ...resolveSpec(spec), editable: spec.editKey != null });
   const width = Math.min(chartWidth(panel), prepared.maxWidth || Infinity);
   const fig = buildFigure(prepared, width);
-  const hint = `${spec.hint || 'Hover over the chart to see values'} · Click the title, subtitle or source line to edit it`;
+  const legendHint = prepared.legend?.length ? ` · Click a legend name to rename it${prepared.hideable ? ', or its colour box to hide or show it' : ''}` : '';
+  const hint = `${spec.hint || 'Hover over the chart to see values'} · Click the title, subtitle or source line to edit it${legendHint}`;
   panel.innerHTML = `<div class="chart-toolbar"><span class="chart-hint">${esc(hint)}</span>${edited ? '<button type="button" class="chart-reset">Reset text</button>' : ''}<button type="button" class="chart-export" data-format="png">Download PNG</button><button type="button" class="chart-export" data-format="svg">Download SVG</button></div>${displayControls(spec)}${rowOptionControls(spec)}${rankControls(spec)}<div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
   panel._chart = { spec, width, avail: chartWidth(panel) };
   const svg = panel.querySelector('svg'), layer = svg.querySelector('.hover-layer'), tooltip = panel.querySelector('.gem-tooltip');
   if (prepared.maxWidth) svg.style.maxWidth = `${width}px`;
   svg.querySelectorAll('.edit-target').forEach((target) => target.addEventListener('click', () => openTextEditor(panel, spec, target, prepared)));
-  panel.querySelector('.chart-reset')?.addEventListener('click', () => { textOverrides.delete(spec.editKey); renderChart(panel, spec); });
+  panel.querySelector('.chart-reset')?.addEventListener('click', () => { textOverrides.delete(spec.editKey); legendLabels.delete(spec.editKey); renderChart(panel, spec); });
+  svg.querySelectorAll('.legend-rename').forEach((target) => target.addEventListener('click', () => openTextEditor(panel, spec, target, prepared)));
+  svg.querySelectorAll('.legend-toggle').forEach((target) => target.addEventListener('click', () => {
+    const name = target.dataset.series, store = prepared.toggle ? hiddenSeries : legendHidden, key = prepared.toggle ? spec.toggleKey : spec.editKey;
+    const hidden = store.get(key) || new Set();
+    if (hidden.has(name)) hidden.delete(name);
+    else if (prepared.series.filter((x) => !hidden.has(x)).length > 1) hidden.add(name); // keep at least one
+    store.set(key, hidden);
+    renderChart(panel, spec);
+  }));
   panel.querySelectorAll('.chart-display button[data-top]').forEach((button) => button.addEventListener('click', () => {
     rankTopN.set(spec.editKey, Number(button.dataset.top));
     renderChart(panel, spec);
@@ -585,7 +620,9 @@ export function renderChart(panel, spec) {
         g += `<rect x="${r1(b.x)}" y="${r1(b.y)}" width="${r1(b.w)}" height="${r1(b.h)}" fill="#002430" fill-opacity=".07"/>`;
       }
       layer.innerHTML = g;
-      tooltip.innerHTML = spec.tooltip ? spec.tooltip(i, prepared) : '';
+      let html = spec.tooltip ? spec.tooltip(i, prepared) : '';
+      for (const [key, label] of Object.entries(prepared.seriesLabels || {})) html = html.replaceAll(`<span>${key}</span>`, `<span>${esc(label)}</span>`);
+      tooltip.innerHTML = html;
       tooltip.hidden = !tooltip.innerHTML;
     });
     hit.addEventListener('pointermove', (event) => {
@@ -598,15 +635,6 @@ export function renderChart(panel, spec) {
     });
     hit.addEventListener('pointerleave', () => { layer.innerHTML = ''; tooltip.hidden = true; });
   });
-  if (spec.toggle) {
-    svg.querySelectorAll('.legend-item.toggle').forEach((item) => item.addEventListener('click', () => {
-      const name = item.dataset.series, hidden = hiddenSeries.get(spec.toggleKey) || new Set();
-      if (hidden.has(name)) hidden.delete(name);
-      else if (spec.series.filter((x) => !hidden.has(x)).length > 1) hidden.add(name);
-      hiddenSeries.set(spec.toggleKey, hidden);
-      renderChart(panel, spec);
-    }));
-  }
   panel.querySelectorAll('.chart-export').forEach((button) => button.addEventListener('click', async () => {
     button.disabled = true;
     try { await exportChart(resolveSpec(spec), width, button.dataset.format); } finally { button.disabled = false; }
@@ -628,7 +656,8 @@ export function renderChart(panel, spec) {
 
 function openTextEditor(panel, spec, target, prepared) {
   if (panel.querySelector('.chart-text-editor')) return;
-  const field = target.dataset.field;
+  const field = target.dataset.field, seriesName = target.dataset.series;
+  const legendItem = field === 'legend' ? (prepared.legend || []).find((item) => item.name === seriesName) : null;
   const svg = panel.querySelector('svg');
   const box = target.getBoundingClientRect(), host = panel.getBoundingClientRect();
   const scale = svg.getBoundingClientRect().width / Number(svg.getAttribute('width'));
@@ -636,14 +665,14 @@ function openTextEditor(panel, spec, target, prepared) {
   const input = document.createElement(field === 'source' ? 'textarea' : 'input');
   if (field === 'source') input.rows = 2; else input.type = 'text';
   input.className = `chart-text-editor ${field}`;
-  input.value = prepared[field] || '';
-  const sizes = { title: [28, 40], subtitle: [18, 30], source: [14, 24] }, [fontPx, minH] = sizes[field] || sizes.subtitle;
-  input.placeholder = { title: 'Chart title', subtitle: 'Subtitle (leave empty to remove)', source: 'Source line (leave empty for the standard one)' }[field];
-  input.setAttribute('aria-label', { title: 'Chart title', subtitle: 'Chart subtitle', source: 'Chart source line' }[field]);
+  input.value = legendItem ? legendItem.label : prepared[field] || '';
+  const sizes = { title: [28, 40], subtitle: [18, 30], source: [14, 24], legend: [16, 26] }, [fontPx, minH] = sizes[field] || sizes.subtitle;
+  input.placeholder = { title: 'Chart title', subtitle: 'Subtitle (leave empty to remove)', source: 'Source line (leave empty for the standard one)', legend: 'Category name (leave empty to restore)' }[field];
+  input.setAttribute('aria-label', { title: 'Chart title', subtitle: 'Chart subtitle', source: 'Chart source line', legend: 'Legend category name' }[field]);
   Object.assign(input.style, {
     left: `${box.left - host.left + panel.scrollLeft}px`,
     top: `${box.top - host.top + panel.scrollTop}px`,
-    width: `${box.width}px`,
+    width: `${field === 'legend' ? Math.max(box.width, 200) : box.width}px`,
     height: `${Math.max(box.height, minH * scale)}px`,
     fontSize: `${fontPx * scale}px`,
     ...(field === 'source' ? { lineHeight: `${20 * scale}px`, resize: 'none', padding: '2px 4px', height: `${Math.max(box.height, 2 * 20 * scale + 8)}px` } : {}),
@@ -655,7 +684,12 @@ function openTextEditor(panel, spec, target, prepared) {
   const finish = (save) => {
     if (done) return;
     done = true;
-    if (save) {
+    if (save && legendItem) {
+      const value = input.value.trim(), labels = { ...(legendLabels.get(spec.editKey) || {}) };
+      if (!value || value === legendItem.defaultLabel) delete labels[seriesName];
+      else labels[seriesName] = value;
+      legendLabels.set(spec.editKey, labels);
+    } else if (save) {
       const value = input.value.trim(), auto = autoSpec(spec)[field] || '';
       const current = { ...(textOverrides.get(spec.editKey) || {}) };
       // An empty title or source line falls back to the automatic one; an empty subtitle removes it.
