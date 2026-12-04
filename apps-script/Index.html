@@ -161,6 +161,12 @@ footer { color: var(--ink); }
    above a built dashboard. */
 .hero[hidden] { display: none; }
 
+/* Chart above table in every view. Older layout rules (country comparison, activity) ordered the
+   table first with more specific selectors, so these are anchored on #dashboard to win. */
+#dashboard .visual-grid { grid-template-columns: minmax(0, 1fr); }
+#dashboard .visual-grid .chart-panel { order: 0; grid-column: 1; }
+#dashboard .visual-grid .table-panel { order: 1; grid-column: 1; }
+
 </style>
 <!-- END GENERATED CHART CSS -->
 </head>
