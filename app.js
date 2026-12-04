@@ -13,6 +13,7 @@ let viewFilterState = {};
 let lastViewData = null;
 let requestId = 0;
 let viewGeographyState = {};
+let latestRender = 0;
 const pending = new Map();
 
 const views = [
@@ -142,9 +143,9 @@ function updateTimeSeriesControls(){
 $('#multi-geography-options').addEventListener('change',event=>{const selected=selectedGeographies();if(selected.length>10){event.target.checked=false;alert('Choose up to 10 regions.');return;}if(!selected.length){event.target.checked=true;return;}updateGeographySummary();renderView();});
 
 async function renderView(){
-  if(!metadata)return;const token=++requestId;const params={view:activeView,geography:$('#filter-geography').value,geographies:['half_totals','status_changes'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
+  if(!metadata)return;const token=++latestRender;const params={view:activeView,geography:$('#filter-geography').value,geographies:['half_totals','status_changes'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
   $('#chart-panel').innerHTML='<div class="empty-state">Calculating view…</div>';$('#table-panel').innerHTML='';
-  const data=await compareQuery(params,query);if(token>requestId)return;draw(data);
+  const data=await compareQuery(params,query);if(token!==latestRender||!data)return;draw(data);
 }
 
 function draw(data){
@@ -170,10 +171,10 @@ function regionStructure(geos,rows){
   if(!metadata.geography_members)return {blocked:'Stacked and combined bars are unavailable because region coverage could not be checked for this data.',stack:null};
   return partitionStructure(geos,rows,metadata.geography_members,'regions');
 }
-// Combined statuses contain basic ones (All development includes construction), so they nest
-// like regions do. Change categories never overlap: each unit's move falls in exactly one.
+// Combined statuses and derived change categories contain basic ones, so they nest like regions.
 const STATUS_PARTS={'Operating + Mothballed':['operating','mothballed'],'All proposed':['announced','pre-permit','permitted'],'All development':['announced','pre-permit','permitted','construction'],'Shelved + Cancelled':['shelved','cancelled']};
-function statusMembers(compare){return Object.fromEntries(compare.statuses.map((s,j)=>[compare.names[j],STATUS_PARTS[s]||[String(s).toLowerCase()]]));}
+const CHANGE_PARTS={'New + Revived Proposed':['Newly proposed','Revived proposed']};
+function statusMembers(compare){return Object.fromEntries(compare.statuses.map((s,j)=>[compare.names[j],STATUS_PARTS[s]||CHANGE_PARTS[s]||[String(s).toLowerCase()]]));}
 function partitionStructure(geos,rows,members,things){
   if(geos.length<2)return {blocked:'',stack:null};
   const sets=geos.map(g=>new Set(members[g]||[])),parent=geos.map(()=>-1);

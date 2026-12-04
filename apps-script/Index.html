@@ -1660,10 +1660,10 @@ function regionStructure(geos,rows){
   if(!metadata.geography_members)return {blocked:'Stacked and combined bars are unavailable because region coverage could not be checked for this data.',stack:null};
   return partitionStructure(geos,rows,metadata.geography_members,'regions');
 }
-// Combined statuses contain basic ones (All development includes construction), so they nest
-// like regions do. Change categories never overlap: each unit's move falls in exactly one.
+// Combined statuses and derived change categories contain basic ones, so they nest like regions.
 const STATUS_PARTS={'Operating + Mothballed':['operating','mothballed'],'All proposed':['announced','pre-permit','permitted'],'All development':['announced','pre-permit','permitted','construction'],'Shelved + Cancelled':['shelved','cancelled']};
-function statusMembers(compare){return Object.fromEntries(compare.statuses.map((s,j)=>[compare.names[j],STATUS_PARTS[s]||[String(s).toLowerCase()]]));}
+const CHANGE_PARTS={'New + Revived Proposed':['Newly proposed','Revived proposed']};
+function statusMembers(compare){return Object.fromEntries(compare.statuses.map((s,j)=>[compare.names[j],STATUS_PARTS[s]||CHANGE_PARTS[s]||[String(s).toLowerCase()]]));}
 function partitionStructure(geos,rows,members,things){
   if(geos.length<2)return {blocked:'',stack:null};
   const sets=geos.map(g=>new Set(members[g]||[])),parent=geos.map(()=>-1);
