@@ -260,14 +260,23 @@ export function buildFigure(spec, width, { exportMode = false, logoHref = LOGO_U
   const P = 28, inner = width - 2 * P;
   let y = P;
   let body = '';
+  const editable = spec.editable && !exportMode, editTargets = [];
   const titleLines = wrapText(spec.title, 28, 700, HEAD, inner);
   titleLines.forEach((line, i) => { body += `<text class="t-title" x="${P}" y="${y + 27 + i * 34}">${esc(line)}</text>`; });
+  editTargets.push({ field: 'title', y: y - 2, h: titleLines.length * 34 + 6 });
   y += titleLines.length * 34;
   if (spec.subtitle) {
     y += 8;
     const lines = wrapText(spec.subtitle, 18, 400, HEAD, inner);
     lines.forEach((line, i) => { body += `<text class="t-sub" x="${P}" y="${y + 19 + i * 26}">${esc(line)}</text>`; });
+    editTargets.push({ field: 'subtitle', y: y - 2, h: lines.length * 26 + 6 });
     y += lines.length * 26;
+  } else if (editable) {
+    // Screen-only placeholder so a removed subtitle can be added back; never exported.
+    y += 8;
+    body += `<text class="t-sub" x="${P}" y="${y + 19}" style="fill:#9AA6AA">Click to add a subtitle</text>`;
+    editTargets.push({ field: 'subtitle', y: y - 2, h: 32 });
+    y += 26;
   }
   const legend = (spec.legend || []).filter((item) => !(exportMode && item.inactive));
   if (legend.length) {
@@ -299,13 +308,22 @@ export function buildFigure(spec, width, { exportMode = false, logoHref = LOGO_U
   y += footerH + P;
   const height = Math.ceil(y);
   const hoverLayer = exportMode ? '' : `<g class="hover-layer" pointer-events="none"></g><g class="hit-layer">${plot.hover.regions.map((r, i) => `<rect class="hit" data-i="${i}" x="${r1(r.x)}" y="${r1(r.y)}" width="${r1(Math.max(r.w, 1))}" height="${r1(r.h)}" fill="transparent"/>`).join('')}</g>`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="gem-chart" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc(spec.title)}">${svgStyle(fontCss)}<rect width="${width}" height="${height}" fill="#FFFFFF"/>${body}${hoverLayer}</svg>`;
+  const editLayer = editable ? editTargets.map((t) => `<rect class="edit-target" data-field="${t.field}" x="${P - 6}" y="${r1(t.y)}" width="${inner + 12}" height="${r1(t.h)}"><title>Click to edit the ${t.field}</title></rect>`).join('') : '';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="gem-chart" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc(spec.title)}">${svgStyle(fontCss)}<rect width="${width}" height="${height}" fill="#FFFFFF"/>${body}${hoverLayer}${editLayer}</svg>`;
   return { svg, width, height, hover: plot.hover };
 }
 
 // ---------- on-screen rendering ----------
 
 const hiddenSeries = new Map(); // toggleKey -> Set of hidden series names
+// Text the user typed over the automatic title/subtitle. Kept while the user stays on the
+// same view (so it survives filter changes) and cleared when they move to another view.
+const textOverrides = new Map(); // editKey -> { title?, subtitle? }
+
+function withOverrides(spec) {
+  const o = textOverrides.get(spec.editKey);
+  return o ? { ...spec, ...o } : spec;
+}
 const observed = new WeakMap();
 
 function prepare(spec) {
@@ -330,12 +348,17 @@ function chartWidth(panel) {
 
 export function renderChart(panel, spec) {
   panel.hidden = false;
-  const prepared = prepare(spec);
+  if (panel._chart && panel._chart.spec.editKey !== spec.editKey) textOverrides.clear();
+  const edited = textOverrides.has(spec.editKey);
+  const prepared = prepare({ ...withOverrides(spec), editable: spec.editKey != null });
   const width = chartWidth(panel);
   const fig = buildFigure(prepared, width);
-  panel.innerHTML = `<div class="chart-toolbar"><span class="chart-hint">${esc(spec.hint || 'Hover over the chart to see values')}</span><button type="button" class="chart-export" data-format="png">Download PNG</button><button type="button" class="chart-export" data-format="svg">Download SVG</button></div><div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
+  const hint = `${spec.hint || 'Hover over the chart to see values'} · Click the title or subtitle to edit it`;
+  panel.innerHTML = `<div class="chart-toolbar"><span class="chart-hint">${esc(hint)}</span>${edited ? '<button type="button" class="chart-reset">Reset text</button>' : ''}<button type="button" class="chart-export" data-format="png">Download PNG</button><button type="button" class="chart-export" data-format="svg">Download SVG</button></div><div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
   panel._chart = { spec, width };
   const svg = panel.querySelector('svg'), layer = svg.querySelector('.hover-layer'), tooltip = panel.querySelector('.gem-tooltip');
+  svg.querySelectorAll('.edit-target').forEach((target) => target.addEventListener('click', () => openTextEditor(panel, spec, target, prepared)));
+  panel.querySelector('.chart-reset')?.addEventListener('click', () => { textOverrides.delete(spec.editKey); renderChart(panel, spec); });
   svg.querySelectorAll('.hit').forEach((hit) => {
     const i = Number(hit.dataset.i);
     hit.addEventListener('pointerenter', () => {
@@ -373,7 +396,7 @@ export function renderChart(panel, spec) {
   }
   panel.querySelectorAll('.chart-export').forEach((button) => button.addEventListener('click', async () => {
     button.disabled = true;
-    try { await exportChart(spec, width, button.dataset.format); } finally { button.disabled = false; }
+    try { await exportChart(withOverrides(spec), width, button.dataset.format); } finally { button.disabled = false; }
   }));
   if (!observed.has(panel)) {
     let timer;
@@ -386,6 +409,53 @@ export function renderChart(panel, spec) {
     ro.observe(panel);
     observed.set(panel, ro);
   }
+}
+
+// ---------- title / subtitle editing ----------
+
+function openTextEditor(panel, spec, target, prepared) {
+  if (panel.querySelector('.chart-text-editor')) return;
+  const field = target.dataset.field;
+  const svg = panel.querySelector('svg');
+  const box = target.getBoundingClientRect(), host = panel.getBoundingClientRect();
+  const scale = svg.getBoundingClientRect().width / Number(svg.getAttribute('width'));
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = `chart-text-editor ${field}`;
+  input.value = prepared[field] || '';
+  input.placeholder = field === 'title' ? 'Chart title' : 'Subtitle (leave empty to remove)';
+  input.setAttribute('aria-label', field === 'title' ? 'Chart title' : 'Chart subtitle');
+  Object.assign(input.style, {
+    left: `${box.left - host.left + panel.scrollLeft}px`,
+    top: `${box.top - host.top + panel.scrollTop}px`,
+    width: `${box.width}px`,
+    height: `${Math.max(box.height, (field === 'title' ? 40 : 30) * scale)}px`,
+    fontSize: `${(field === 'title' ? 28 : 18) * scale}px`,
+  });
+  panel.append(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    if (save) {
+      const value = input.value.trim(), auto = spec[field] || '';
+      const current = { ...(textOverrides.get(spec.editKey) || {}) };
+      // An empty title falls back to the automatic one; an empty subtitle removes it.
+      if ((field === 'title' && !value) || value === auto) delete current[field];
+      else current[field] = value;
+      if (Object.keys(current).length) textOverrides.set(spec.editKey, current);
+      else textOverrides.delete(spec.editKey);
+    }
+    input.remove();
+    renderChart(panel, spec);
+  };
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); finish(true); }
+    if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(true));
 }
 
 // ---------- export ----------

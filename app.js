@@ -1,4 +1,4 @@
-import {renderChart,formatValue} from './charts.js?v=20261202.1';
+import {renderChart,formatValue} from './charts.js?v=20261204.1';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -48,7 +48,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261202.1',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.1',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -156,6 +156,8 @@ function draw(data){
 function sentence(value){const s=String(value??'').trim();return s?s.charAt(0).toUpperCase()+s.slice(1).toLowerCase():'';}
 function spanLabel(rows){if(!rows.length)return '';const a=String(rows[0].label),b=String(rows.at(-1).label);return a===b?a:`${a}–${b}`;}
 function tooltipTable(title,items,unit){return `<strong>${title}</strong>`+items.map(item=>`<div class="tip-row"><i style="background:${item.color}"></i><span>${item.name}</span><b>${formatValue(item.value)}${unit?` ${unit}`:''}</b></div>`).join('');}
+// GCPT releases are named by month: H1 data is the July release, H2 data the following January release.
+function releaseLabel(period){const m=/^H([12]) (\d{4})$/.exec(String(period));return m?(m[1]==='1'?`July ${m[2]}`:`January ${Number(m[2])+1}`):period;}
 function chartSpec(data){
   const type=data.chartType,rows=data.chart||[],series=data.series||[],view=activeView;
   const metric=$('#filter-metric').value,noun={capacity_mw:'capacity',units:'units',power_stations:'power stations'}[metric];
@@ -202,7 +204,8 @@ function chartSpec(data){
   }
   if(!['line-zero','country-summary'].includes(type)&&Array.isArray(spec.subtitle)&&!spec.subtitle.includes(unit)&&spec.kind!=='hbar')spec.subtitle.push(unit);
   spec.subtitle=(spec.subtitle||[]).filter(Boolean).join(' · ');
-  spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${metadata.latest_period}.${note?` ${note}`:''}`;
+  spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${note?`. ${note}`:''}`;
+  spec.editKey=view;
   return spec;
 }
 function drawBars(data){

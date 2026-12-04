@@ -28,3 +28,11 @@
   .chart-toolbar { flex-wrap: wrap; }
   .chart-hint { width: 100%; }
 }
+
+/* Click-to-edit chart title and subtitle (screen only; never part of the exported figure). */
+.gem-chart .edit-target { fill: transparent; cursor: text; }
+.gem-chart .edit-target:hover { fill: rgba(1, 107, 131, .06); stroke: #016b83; stroke-width: 1; stroke-dasharray: 4 3; }
+.chart-text-editor { position: absolute; z-index: 12; box-sizing: border-box; margin: 0; padding: 0 4px; border: 2px solid #016b83; border-radius: 0; background: #fff; color: #3a4a50; font-family: "Plus Jakarta Sans", sans-serif; outline: none; box-shadow: 0 4px 14px rgba(0, 36, 48, .18); }
+.chart-text-editor.title { font-weight: 700; }
+.chart-text-editor.subtitle { font-weight: 400; }
+.chart-reset { border: 0; padding: 7px 4px; background: none; color: #016b83; font: 700 .85rem "Plus Jakarta Sans", sans-serif; text-decoration: underline; cursor: pointer; }
