@@ -385,11 +385,19 @@ function labelIndices(labels, slot, size = 16) {
   return keep;
 }
 
-function yAxis(x0, plotLeft, plotRight, y, ticks, decimals) {
+// Short units ride on the numbers ("50 GW", "40%"), as in GEM reports; longer ones ("units",
+// "countries") keep a title above the axis instead.
+function unitSuffix(spec) {
+  const unit = String(spec.percent ? '%' : spec.unit || '');
+  return unit === '%' || (unit && unit.length <= 3) ? unit : '';
+}
+const withUnit = (text, suffix) => (!suffix ? text : suffix === '%' ? `${text}%` : `${text} ${suffix}`);
+
+function yAxis(x0, plotLeft, plotRight, y, ticks, decimals, suffix = '') {
   return ticks.map((t) => {
     const yy = r1(y(t));
     const cls = t === 0 ? 'axis-zero' : 'grid';
-    return `<line class="${cls}" x1="${plotLeft}" x2="${plotRight}" y1="${yy}" y2="${yy}"/><text class="t-axis" x="${plotLeft - 8}" y="${yy + 5}" text-anchor="end">${esc(formatValue(t, decimals))}</text>`;
+    return `<line class="${cls}" x1="${plotLeft}" x2="${plotRight}" y1="${yy}" y2="${yy}"/><text class="t-axis" x="${plotLeft - 8}" y="${yy + 5}" text-anchor="end">${esc(withUnit(formatValue(t, decimals), suffix))}</text>`;
   }).join('');
 }
 
@@ -403,8 +411,8 @@ function linePlot(spec, x0, y0, w) {
   const vals = rows.flatMap((r) => series.map((s) => Number(r.values[s]) || 0));
   const [dMin, dMax] = spec.yDomain || [Math.min(0, ...vals), Math.max(0, ...vals)];
   const { ticks, step, lo, hi } = niceTicks(dMin, dMax, spec.tickCount || 5, spec.integer);
-  const decimals = spec.integer ? 0 : decimalsFor(step);
-  const axisW = Math.max(...ticks.map((t) => textWidth(formatValue(t, decimals), 16))) + 12;
+  const decimals = spec.integer ? 0 : decimalsFor(step), suffix = unitSuffix(spec);
+  const axisW = Math.max(...ticks.map((t) => textWidth(withUnit(formatValue(t, decimals), suffix), 16))) + 12;
   const last = (s) => Number(rows.at(-1)?.values[s]) || 0;
   const direct = series.length > 1 && series.length <= 6;
   const endW = direct
@@ -414,8 +422,8 @@ function linePlot(spec, x0, y0, w) {
   const x = (i) => r1(n === 1 ? left + pw / 2 : left + (i * pw) / (n - 1));
   const y = (v) => top + ((hi - v) / (hi - lo)) * h;
   const slot = n > 1 ? pw / (n - 1) : pw;
-  let svg = spec.hideYTitle ? '' : `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
-  svg += yAxis(x0, left, left + pw, y, ticks, decimals);
+  let svg = spec.hideYTitle || suffix ? '' : `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
+  svg += yAxis(x0, left, left + pw, y, ticks, decimals, suffix);
   if (lo !== 0 && hi !== 0 && !ticks.includes(0)) svg += `<line class="axis-zero" x1="${left}" x2="${left + pw}" y1="${r1(y(0))}" y2="${r1(y(0))}"/>`;
   const labels = rows.map((r) => String(r.label));
   svg += labelIndices(labels, slot).map((i) => `<text class="t-axis" x="${x(i)}" y="${top + h + 26}" text-anchor="middle">${esc(labels[i])}</text>`).join('');
@@ -477,10 +485,26 @@ function columnPlot(spec, x0, y0, w) {
   else vals = rows.map((r) => (spec.signed ? Number(r.value) || 0 : Math.abs(Number(r.value) || 0)));
   const [dMin, dMax] = spec.yDomain || [Math.min(0, ...vals), Math.max(0, ...vals)];
   const { ticks, step, lo, hi } = niceTicks(dMin, dMax, spec.tickCount || 5, spec.integer);
-  const decimals = spec.integer ? 0 : decimalsFor(step);
-  const axisW = Math.max(...ticks.map((t) => textWidth(formatValue(t, decimals), 16))) + 12;
+  const decimals = spec.integer ? 0 : decimalsFor(step), suffix = unitSuffix(spec);
+  const barValue = (r) => (spec.signed ? Number(r.value) || 0 : Math.abs(Number(r.value) || 0));
+  const totalOf = (r) => stackSeries.reduce((t, s) => t + (Number(r.values[s]) || 0), 0);
+  const fmtValue = (v) => (spec.percent ? `${Math.round(v)}%` : formatValue(v));
+  const widths = (b) => { const bwx = Math.min(56, Math.max(2, b * (b > 14 ? 0.7 : 0.82))), kk = Math.max(stackSeries.length, 1); return { bwx, subx: Math.min(b * 0.84, Math.max(bwx, 22 * kk)) / kk }; };
+  // With values on, the axis is dropped when every bar can carry its own label (with its unit);
+  // Shares always drop it. Otherwise the axis stays and only the latest period is labelled.
+  let axisOff = false;
+  if (spec.showValues && kind !== 'mixed') {
+    if (spec.percent) axisOff = true;
+    else {
+      const band0 = Math.max(80, w - 16) / Math.max(n, 1), { subx } = widths(band0);
+      const texts = kind === 'grouped' ? rows.flatMap((r) => stackSeries.map((s) => Number(r.values[s]) || 0)) : rows.map((r) => (kind === 'bar' ? barValue(r) : totalOf(r)));
+      const room = kind === 'grouped' ? subx : band0 - 2;
+      axisOff = Math.max(0, ...texts.map((v) => textWidth(withUnit(fmtValue(v), suffix), 13, 600))) <= room;
+    }
+  }
+  const axisW = axisOff ? 0 : Math.max(...ticks.map((t) => textWidth(withUnit(formatValue(t, decimals), suffix), 16))) + 12;
   const top = y0 + 30, left = x0 + axisW, pw = Math.max(80, w - axisW - 8);
-  const band = pw / Math.max(n, 1), bw = Math.min(56, Math.max(2, band * (band > 14 ? 0.7 : 0.82)));
+  const band = pw / Math.max(n, 1), bw = widths(band).bwx;
   const cx = (i) => left + band * (i + 0.5);
   const y = (v) => top + ((hi - v) / (hi - lo)) * h;
   const rect = (i, v0, v1, color, xc = cx(i), ww = bw) => {
@@ -488,16 +512,17 @@ function columnPlot(spec, x0, y0, w) {
     return hh > 0 ? `<rect x="${r1(xc - ww / 2)}" y="${r1(yy)}" width="${r1(ww)}" height="${r1(Math.max(hh, 0.5))}" fill="${color}"/>` : '';
   };
   const k = Math.max(stackSeries.length, 1), groupW = Math.min(band * 0.84, Math.max(bw, 22 * k)), sub = groupW / k;
-  const barValue = (r) => (spec.signed ? Number(r.value) || 0 : Math.abs(Number(r.value) || 0));
-  let svg = spec.hideYTitle ? '' : `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
-  svg += yAxis(x0, left, left + pw, y, ticks, decimals);
+  let svg = spec.hideYTitle || suffix || axisOff ? '' : `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
+  if (!axisOff) svg += yAxis(x0, left, left + pw, y, ticks, decimals, suffix);
   (spec.markers || []).forEach((m) => {
     const i = rows.findIndex((r) => String(r.label) === String(m.year));
     if (i < 0) return;
     const c = MARKER_COLORS[m.kind] || INK, mx = r1(cx(i));
     const label = `${m.label} ${m.year}`, lw = textWidth(label, 16, 600);
     const flip = mx + 6 + lw > left + pw;
-    svg += `<line x1="${mx}" x2="${mx}" y1="${top}" y2="${top + h}" stroke="${c}" stroke-width="1.5" stroke-dasharray="5 4"/><text class="t-label" x="${flip ? mx - 6 : mx + 6}" y="${top + 16 + (m.kind === 'netzero' ? 20 : 0)}" text-anchor="${flip ? 'end' : 'start'}" fill="${c}" style="fill:${c}">${esc(label)}</text>`;
+    // Labels sit in the empty part of the plot: the top normally, the bottom when bars hang below zero.
+    const ly = hi <= 0 ? top + h - 8 - (m.kind === 'netzero' ? 20 : 0) : top + 16 + (m.kind === 'netzero' ? 20 : 0);
+    svg += `<line x1="${mx}" x2="${mx}" y1="${top}" y2="${top + h}" stroke="${c}" stroke-width="1.5" stroke-dasharray="5 4"/><text class="t-label" x="${flip ? mx - 6 : mx + 6}" y="${ly}" text-anchor="${flip ? 'end' : 'start'}" fill="${c}" style="fill:${c}">${esc(label)}</text>`;
   });
   rows.forEach((r, i) => {
     if (kind === 'mixed') svg += rect(i, 0, Number(r.added) || 0, shade(i, colors.Added)) + rect(i, 0, Number(r.retired) || 0, shade(i, colors.Retired));
@@ -519,41 +544,32 @@ function columnPlot(spec, x0, y0, w) {
   }
   // Redraw the zero line on top of the bars so the baseline stays crisp.
   if (lo <= 0 && hi >= 0) svg += `<line class="axis-zero" x1="${left}" x2="${left + pw}" y1="${r1(y(0))}" y2="${r1(y(0))}"/>`;
-  // Value labels: every bar when they fit, otherwise just the latest period.
+  // Value labels: every bar (with its unit) when the axis is dropped, otherwise just the latest
+  // period. Stacked bars carry totals; Shares carry the percentage inside each segment.
   if (spec.showValues && kind !== 'mixed') {
-    const fmt = (v) => (spec.percent ? `${Math.round(v)}%` : formatValue(v));
-    const fits = (texts, room) => Math.max(0, ...texts.map((t) => textWidth(t, 13, 600))) <= room;
-    const label = (x, yy, text, fill = INK) => `<text class="t-value" x="${r1(x)}" y="${r1(yy)}" text-anchor="middle" style="fill:${fill}">${esc(text)}</text>`;
-    const atEnd = (x, v, text) => (v >= 0 ? label(x, y(v) - 5, text) : label(x, y(v) + 14, text));
-    if (kind === 'bar') {
-      const texts = rows.map((r) => fmt(barValue(r))), all = fits(texts, band - 2);
-      rows.forEach((r, i) => { if (all || i === n - 1) svg += atEnd(cx(i), barValue(r), texts[i]); });
-    } else if (kind === 'grouped') {
-      const texts = rows.map((r) => stackSeries.map((s) => fmt(Number(r.values[s]) || 0))), all = fits(texts.flat(), sub);
-      rows.forEach((r, i) => {
-        if (!all && i !== n - 1) return;
-        stackSeries.forEach((s, j) => { svg += atEnd(cx(i) - groupW / 2 + sub * (j + 0.5), Number(r.values[s]) || 0, texts[i][j]); });
+    const text = (v) => (axisOff ? withUnit(fmtValue(v), spec.percent ? '' : suffix) : fmtValue(v));
+    const label = (x, yy, t, fill = INK) => `<text class="t-value" x="${r1(x)}" y="${r1(yy)}" text-anchor="middle" style="fill:${fill}">${esc(t)}</text>`;
+    const atEnd = (x, v) => (v >= 0 ? label(x, y(v) - 5, text(v)) : label(x, y(v) + 14, text(v)));
+    const show = (i) => axisOff || i === n - 1;
+    if (kind === 'bar') rows.forEach((r, i) => { if (show(i)) svg += atEnd(cx(i), barValue(r)); });
+    else if (kind === 'grouped') rows.forEach((r, i) => {
+      if (show(i)) stackSeries.forEach((s, j) => { svg += atEnd(cx(i) - groupW / 2 + sub * (j + 0.5), Number(r.values[s]) || 0); });
+    });
+    else if (kind === 'stacked-v' && spec.percent) rows.forEach((r, i) => {
+      let base = 0;
+      stackSeries.forEach((s) => {
+        const v = Number(r.values[s]) || 0, t = fmtValue(v), hh = Math.abs(y(base) - y(base + v));
+        if (v > 0 && hh >= 16 && textWidth(t, 13, 600) <= bw - 4) svg += label(cx(i), (y(base) + y(base + v)) / 2 + 4.5, t, textOn(shade(i, colors[s])));
+        base += Math.max(0, v);
       });
-    } else if (kind === 'stacked-v') {
-      rows.forEach((r, i) => {
-        let pos = 0, neg = 0;
-        stackSeries.forEach((s) => {
-          const v = Number(r.values[s]) || 0, base = v >= 0 ? pos : neg, text = fmt(v);
-          const hh = Math.abs(y(base) - y(base + v));
-          if (v && hh >= 16 && textWidth(text, 13, 600) <= bw - 4) svg += label(cx(i), (y(base) + y(base + v)) / 2 + 4.5, text, textOn(shade(i, colors[s])));
-          if (v >= 0) pos += v; else neg += v;
-        });
-      });
-      if (!spec.percent) {
-        const totals = rows.map((r) => stackSeries.reduce((t, s) => t + (Number(r.values[s]) || 0), 0)), texts = totals.map((t) => fmt(t)), all = fits(texts, band - 2);
-        rows.forEach((r, i) => {
-          if (!all && i !== n - 1) return;
-          let pos = 0, neg = 0;
-          stackSeries.forEach((s) => { const v = Number(r.values[s]) || 0; if (v >= 0) pos += v; else neg += v; });
-          svg += totals[i] >= 0 ? label(cx(i), y(pos) - 5, texts[i]) : label(cx(i), y(neg) + 14, texts[i]);
-        });
-      }
-    }
+    });
+    else if (kind === 'stacked-v') rows.forEach((r, i) => {
+      if (!show(i)) return;
+      let pos = 0, neg = 0;
+      stackSeries.forEach((s) => { const v = Number(r.values[s]) || 0; if (v >= 0) pos += v; else neg += v; });
+      const total = totalOf(r);
+      svg += total >= 0 ? label(cx(i), y(pos) - 5, text(total)) : label(cx(i), y(neg) + 14, text(total));
+    });
   }
   const labels = rows.map((r) => String(r.label));
   svg += labelIndices(labels, band).map((i) => `<text class="t-axis" x="${r1(cx(i))}" y="${top + h + 26}" text-anchor="middle">${esc(labels[i])}</text>`).join('');
