@@ -164,7 +164,7 @@ function linePlot(spec, x0, y0, w) {
   const endText = (s) => fmtLabel(last(s), unit);
   const endW = direct
     ? Math.max(...series.map((s) => textWidth(name(s), 16, 600))) + 30
-    : series.length === 1 ? textWidth(endText(series[0]), spec.showValues ? 13 : 16, 600) + 16 : 12;
+    : series.length === 1 ? textWidth(endText(series[0]), 16, 600) + 16 : 12;
   // Without a y-axis, leave room so the first x label stays inside the margin.
   const padL = yOff && !xOff && rows.length ? Math.ceil(textWidth(String(rows[0].label), 16) / 2) : 0;
   const top = y0 + 30, left = x0 + axisW + padL, pw = Math.max(80, w - axisW - padL - endW);
@@ -184,7 +184,7 @@ function linePlot(spec, x0, y0, w) {
   if (n === 1) series.forEach((s) => { svg += `<circle cx="${x(0)}" cy="${r1(y(last(s)))}" r="4" fill="${colors[s]}"/>`; });
   if (series.length === 1 && n) {
     const s = series[0], yy = r1(y(last(s)));
-    svg += `<circle cx="${x(n - 1)}" cy="${yy}" r="${spec.showValues ? 3.5 : 4.5}" fill="${colors[s]}" stroke="#fff" stroke-width="1.5"/><text class="${spec.showValues ? 't-value' : 't-label'}" data-v="1" x="${x(n - 1) + 10}" y="${yy + 5}">${esc(endText(s))}</text>`;
+    svg += `<circle cx="${x(n - 1)}" cy="${yy}" r="4.5" fill="${colors[s]}" stroke="#fff" stroke-width="1.5"/><text class="t-label" data-v="1" x="${x(n - 1) + 10}" y="${yy + 5}">${esc(endText(s))}</text>`;
   } else if (direct && n) {
     // Direct labels at line ends, nudged apart so they never collide.
     const items = series.map((s) => ({ s, y: y(last(s)) })).sort((a, b) => a.y - b.y);
@@ -200,7 +200,9 @@ function linePlot(spec, x0, y0, w) {
   // Value labels at the first point of each line, and at the last where the end label doesn't already give it.
   if (spec.showValues && n > 1) series.forEach((s) => {
     const first = Number(rows[0].values[s]) || 0, lastV = last(s);
-    svg += `<circle cx="${x(0)}" cy="${r1(y(first))}" r="3.5" fill="${colors[s]}"/><text class="t-value" data-v="1" x="${x(0) + 6}" y="${r1(y(first) - 8)}">${esc(fmtLabel(first, yOff ? suffix : ''))}</text>`;
+    // A single line gets the same large style as its end label; several lines keep small labels.
+    const one = series.length === 1;
+    svg += `<circle cx="${x(0)}" cy="${r1(y(first))}" r="${one ? 4.5 : 3.5}" fill="${colors[s]}"${one ? ' stroke="#fff" stroke-width="1.5"' : ''}/><text class="${one ? 't-label' : 't-value'}" data-v="1" x="${x(0) + 6}" y="${r1(y(first) - (one ? 10 : 8))}">${esc(fmtLabel(first, yOff ? suffix : ''))}</text>`;
     if (series.length > 1) svg += `<text class="t-value" data-v="1" x="${x(n - 1) - 6}" y="${r1(y(lastV) - 8)}" text-anchor="end">${esc(fmtLabel(lastV, yOff ? suffix : ''))}</text>`;
   });
   const hover = {
