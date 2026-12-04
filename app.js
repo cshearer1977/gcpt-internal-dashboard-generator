@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.36';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.36';
+import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.37';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.37';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.36',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.37',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -119,8 +119,6 @@ function setView(view){
   }
   $('#period2-filter-wrap').hidden=!['country_compare','status_rank'].includes(view);
   const isMultiRegion=['half_totals','status_changes','additions_retirements','planned_retirements'].includes(view);
-  // Additions & retirements compares regions as a grid of up to nine panels.
-  document.querySelector('#multi-geography-wrap > span').textContent=`Regions (up to ${view==='additions_retirements'?9:10})`;
   $('#multi-geography-wrap').hidden=!isMultiRegion;
   $('#geography-filter-wrap').hidden=isMultiRegion||['country_compare','status_rank','activity','status_all','changes_all'].includes(view);
   $('#period-filter-label').textContent=['country_compare','status_rank'].includes(view)?'Period 1':'Period';
@@ -142,7 +140,7 @@ function updateTimeSeriesControls(){
   $('#unit-filter-wrap').hidden=!['half_totals','status_changes','additions_retirements','planned_retirements','country_compare','status_rank','activity','age','status_all','changes_all'].includes(activeView)||$('#filter-metric').value!=='capacity_mw';
 }
 ['#filter-geography','#filter-metric','#filter-plant-type','#filter-period','#filter-period2','#filter-activity-year','#filter-activity-scope','#filter-status','#filter-frequency','#filter-capacity-unit','#filter-start-period','#filter-end-period','#filter-start-year','#filter-end-year'].forEach(id=>$(id).addEventListener('change',()=>{updateTimeSeriesControls();renderView();}));
-$('#multi-geography-options').addEventListener('change',event=>{const selected=selectedGeographies();const max=activeView==='additions_retirements'?9:10;if(selected.length>max){event.target.checked=false;alert(`Choose up to ${max} regions.`);return;}if(!selected.length){event.target.checked=true;return;}updateGeographySummary();renderView();});
+$('#multi-geography-options').addEventListener('change',event=>{const selected=selectedGeographies();const max=9;if(selected.length>max){event.target.checked=false;alert(`Choose up to ${max} regions.`);return;}if(!selected.length){event.target.checked=true;return;}updateGeographySummary();renderView();});
 
 async function renderView(){
   if(!metadata)return;const token=++latestRender;const params={view:activeView,geography:['additions_retirements','planned_retirements'].includes(activeView)?selectedGeographies()[0]:$('#filter-geography').value,geographies:['half_totals','status_changes','additions_retirements','planned_retirements'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],measures:['Added','Retired','Net change'],metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};

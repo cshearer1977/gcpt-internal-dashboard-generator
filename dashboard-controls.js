@@ -5,7 +5,7 @@
 // Bundled into the Apps Script page by tools/sync-apps-script-charts.mjs; keep it free of imports.
 
 const COMPARE_VIEWS = ['half_totals', 'status_changes'];
-const MAX_STATUSES = 8;
+const MAX_STATUSES = 9;
 const compareState = {}; // view -> { mode: 'regions' | 'statuses', statuses: [raw status values] }
 let compareRerender = null;
 let compareView = null;
