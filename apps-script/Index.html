@@ -606,7 +606,7 @@ function columnPlot(spec, x0, y0, w) {
   const yPref = spec.axisPrefs?.y, xOff = spec.axisPrefs?.x === 'hide';
   const axisOff = yPref === 'hide' || (yPref !== 'show' && autoOff);
   const axisW = axisOff ? 0 : Math.max(...ticks.map((t) => textWidth(withUnit(formatValue(t, decimals), suffix), 16))) + 12;
-  const top = y0 + 30, left = x0 + axisW, pw = Math.max(80, w - axisW - 8);
+  const top = y0 + 30 + (spec.topPad || 0), left = x0 + axisW, pw = Math.max(80, w - axisW - 8);
   const band = pw / Math.max(n, 1), bw = widths(band).bwx;
   const cx = (i) => left + band * (i + 0.5);
   const y = (v) => top + ((hi - v) / (hi - lo)) * h;
@@ -650,18 +650,7 @@ function columnPlot(spec, x0, y0, w) {
     svg += `<polyline fill="none" stroke="${colors[s]}" stroke-width="2.5" stroke-linejoin="round" points="${pts}"/>`;
     if (n <= 40) svg += rows.map((r, i) => `<circle cx="${r1(cx(i))}" cy="${r1(y(Number(r.values[s]) || 0))}" r="3" fill="${colors[s]}"/>`).join('');
   });
-  // Direct labels in place of a legend: what the bars above and below zero are, and the line.
-  if (spec.annotate && n) {
-    const note = (x, yy, text, fill, anchor = 'start') => `<text class="t-annot" x="${r1(x)}" y="${r1(yy)}" text-anchor="${anchor}" style="fill:${fill}">${esc(text)}</text>`;
-    const name = (m) => spec.seriesLabels?.[stackSeries.concat(overlayShown).find((x) => spec.measureOf?.[x]?.measure === m)] ?? m;
-    const zero = y(0), x0a = left + 4;
-    if (hi > 0) svg += note(x0a, Math.max(top + 14, (top + zero) / 2 + 5), `↑ ${name('Added')}`, INK);
-    if (lo < 0 && rows.some((r) => stackSeries.some((s) => (Number(r.values[s]) || 0) < 0))) svg += note(x0a, Math.min(top + h - 4, (zero + top + h) / 2 + 5), `↓ ${name('Retired')}`, INK);
-    overlayShown.forEach((s) => {
-      const v = Number(rows[n - 1].values[s]) || 0, above = y(v) - 9 > top + 12;
-      svg += note(cx(n - 1) + 4, above ? y(v) - 9 : y(v) + 20, name('Net change'), colors[s], 'end');
-    });
-  }
+
   // Redraw the zero line on top of the bars so the baseline stays crisp.
   if (lo <= 0 && hi >= 0) svg += `<line class="axis-zero" x1="${left}" x2="${left + pw}" y1="${r1(y(0))}" y2="${r1(y(0))}"/>`;
   // Value labels: every bar (with its unit) when the axis is dropped, otherwise just the latest
@@ -722,7 +711,7 @@ function columnPlot(spec, x0, y0, w) {
   const labels = rows.map((r) => String(r.label));
   if (!xOff) svg += labelIndices(labels, band).map((i) => `<text class="t-axis" x="${r1(cx(i))}" y="${top + h + 26}" text-anchor="middle">${esc(labels[i])}</text>`).join('') + axisHit(spec, 'x', left, top + h + 8, pw, 26);
   const hover = { regions: rows.map((_, i) => ({ x: left + band * i, y: top, w: band, h })), band: (i) => ({ x: left + band * i, y: top, w: band, h }) };
-  return { height: 30 + h + 36, svg, hover };
+  return { height: 30 + (spec.topPad || 0) + h + 36, svg, hover };
 }
 
 function hbarPlot(spec, x0, y0, w) {
@@ -850,10 +839,24 @@ function gridPlot(spec, x0, y0, w) {
         ...spec, kind: line ? 'lines' : 'stacked-v', series: members, activeSeries: members, markers: [], seriesLabels,
         overlaySeries: line ? [] : members.filter((m) => spec.measureOf[m].measure === 'Net change'),
         plotHeight: spec.cellPlotHeight || (cols === 3 ? 150 : 180), yDomain: domain, hideYTitle: true, tickCount: 4, showValues: false,
-        annotate: !line && k === 0, // the first panel explains the bars and the line; the rest follow it
+        topPad: line ? 0 : 30, // room for the key under the first panel's title; every panel keeps the same offset
       };
       const plot = (line ? linePlot : columnPlot)(sub, cx, y, cw);
       svg += plot.svg;
+      // The first panel carries a one-line key in its region's colours instead of a legend.
+      if (!line && k === 0) {
+        const by = (m) => members.find((x) => spec.measureOf[x].measure === m), name = (x) => spec.seriesLabels?.[x] ?? spec.measureOf[x].measure;
+        let kx = cx;
+        [['Added', 'box'], ['Retired', 'box'], ['Net change', 'line']].forEach(([m, shape]) => {
+          const x = by(m);
+          if (!x) return;
+          const c = spec.colors[x], text = name(x);
+          svg += shape === 'box' ? `<rect x="${r1(kx)}" y="${y + 29}" width="11" height="11" fill="${c}"/>` : `<line x1="${r1(kx)}" x2="${r1(kx + 16)}" y1="${y + 34.5}" y2="${y + 34.5}" stroke="${c}" stroke-width="2.5"/>`;
+          const tx = kx + (shape === 'box' ? 15 : 20);
+          svg += `<text class="t-key" x="${r1(tx)}" y="${y + 39}">${esc(text)}</text>`;
+          kx = tx + textWidth(text, 13, 600) + 14;
+        });
+      }
       cells.push({ ...plot.hover, members });
       rowH = Math.max(rowH, plot.height);
       return;
@@ -893,7 +896,7 @@ function svgStyle(fontCss = '') {
 .t-label{font-family:'${BODY}',sans-serif;font-size:16px;font-weight:600;fill:${INK}}
 .t-legend{font-family:'${BODY}',sans-serif;font-size:16px;font-weight:400;fill:${INK}}
 .t-value{font-family:'${BODY}',sans-serif;font-size:13px;font-weight:600;fill:${INK}}
-.t-annot{font-family:'${BODY}',sans-serif;font-size:15px;font-weight:600;fill:${INK};paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}
+.t-key{font-family:'${BODY}',sans-serif;font-size:13px;font-weight:600;fill:${INK}}
 .grid{stroke:${GRID};stroke-width:.5}
 .axis-zero{stroke:${INK};stroke-width:1}
 .legend-item.inactive{opacity:.3}
@@ -2328,7 +2331,7 @@ function chartSpec(data){
       const what=measure==='Planned retirement'?'Planned coal retirements':measureOf?`Coal ${noun} added and retired`:measure==='Net change'?`Net change in coal ${noun}`:`Coal ${noun} ${measure.toLowerCase()}`;
       spec={...spec,timeSeries:view==='additions_retirements',defaultMode:'line',title:`${what}, ${span}`,subtitle:['{series}',plantText]};
       // Additions & retirements with several regions: one panel per region (added and retired bars,
-      // net change line), labelled directly in the first panel instead of a legend.
+      // net change line), with a one-line key in the first panel instead of a legend.
       if(measureOf){const geosM=[...new Set(series.map(s=>measureOf[s].geo))];spec={...spec,measureOf,forceGrid:true,noLegend:true,subtitle:[geosM.length<=4?geosM.join(', '):`${geosM.length} regions`,plantText]};}
       note=view==='planned_retirements'?'Based on the planned retirement year field in the latest GCPT.':measureOf?'Years are taken from the latest GCPT start and retirement year fields.':`Years are taken from the latest GCPT ${measure==='Added'?'start':measure==='Retired'?'retirement':'start and retirement'} year fields.`;
     }

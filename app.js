@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.34';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.34';
+import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.35';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.35';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.34',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.35',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -228,7 +228,7 @@ function chartSpec(data){
       const what=measure==='Planned retirement'?'Planned coal retirements':measureOf?`Coal ${noun} added and retired`:measure==='Net change'?`Net change in coal ${noun}`:`Coal ${noun} ${measure.toLowerCase()}`;
       spec={...spec,timeSeries:view==='additions_retirements',defaultMode:'line',title:`${what}, ${span}`,subtitle:['{series}',plantText]};
       // Additions & retirements with several regions: one panel per region (added and retired bars,
-      // net change line), labelled directly in the first panel instead of a legend.
+      // net change line), with a one-line key in the first panel instead of a legend.
       if(measureOf){const geosM=[...new Set(series.map(s=>measureOf[s].geo))];spec={...spec,measureOf,forceGrid:true,noLegend:true,subtitle:[geosM.length<=4?geosM.join(', '):`${geosM.length} regions`,plantText]};}
       note=view==='planned_retirements'?'Based on the planned retirement year field in the latest GCPT.':measureOf?'Years are taken from the latest GCPT start and retirement year fields.':`Years are taken from the latest GCPT ${measure==='Added'?'start':measure==='Retired'?'retirement':'start and retirement'} year fields.`;
     }
