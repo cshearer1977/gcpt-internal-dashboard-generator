@@ -1,4 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.9';
+import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.10';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.10';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -48,7 +49,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.9',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.10',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -132,7 +133,7 @@ function setView(view){
   document.querySelector('.visual-grid').classList.toggle('activity-layout',view==='activity');
   document.querySelector('.visual-grid').classList.toggle('status-all-layout',['status_all','changes_all'].includes(view));
   updateTimeSeriesControls();
-  const [title]=views.filter(v=>v[0]===view).map(v=>v[1]);$('#view-intro').innerHTML=`<h2>${title}</h2><p>${descriptions[view]}</p>`;renderView();}
+  const [title]=views.filter(v=>v[0]===view).map(v=>v[1]);$('#view-intro').innerHTML=`<h2>${title}</h2><p>${descriptions[view]}</p>`;syncCompareControls(view,metadata,renderView);renderView();}
 
 function updateTimeSeriesControls(){
   $('#unit-filter-wrap').hidden=!['half_totals','status_changes','additions_retirements','planned_retirements','country_compare','status_rank','activity','age','status_all','changes_all'].includes(activeView)||$('#filter-metric').value!=='capacity_mw';
@@ -143,7 +144,7 @@ $('#multi-geography-options').addEventListener('change',event=>{const selected=s
 async function renderView(){
   if(!metadata)return;const token=++requestId;const params={view:activeView,geography:$('#filter-geography').value,geographies:['half_totals','status_changes'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
   $('#chart-panel').innerHTML='<div class="empty-state">Calculating view…</div>';$('#table-panel').innerHTML='';
-  const data=await query(params);if(token>requestId)return;draw(data);
+  const data=await compareQuery(params,query);if(token>requestId)return;draw(data);
 }
 
 function draw(data){
@@ -166,14 +167,21 @@ function releaseLabel(period){const m=/^H([12]) (\d{4})$/.exec(String(period));r
 function listJoin(items){return items.length<2?items.join(''):`${items.slice(0,-1).join(', ')} and ${items.at(-1)}`;}
 function regionStructure(geos,rows){
   if(geos.length<2)return {blocked:'',stack:null};
-  const members=metadata.geography_members;
-  if(!members)return {blocked:'Stacked and combined bars are unavailable because region coverage could not be checked for this data.',stack:null};
+  if(!metadata.geography_members)return {blocked:'Stacked and combined bars are unavailable because region coverage could not be checked for this data.',stack:null};
+  return partitionStructure(geos,rows,metadata.geography_members,'regions');
+}
+// Combined statuses contain basic ones (All development includes construction), so they nest
+// like regions do. Change categories never overlap: each unit's move falls in exactly one.
+const STATUS_PARTS={'Operating + Mothballed':['operating','mothballed'],'All proposed':['announced','pre-permit','permitted'],'All development':['announced','pre-permit','permitted','construction'],'Shelved + Cancelled':['shelved','cancelled']};
+function statusMembers(compare){return Object.fromEntries(compare.statuses.map((s,j)=>[compare.names[j],STATUS_PARTS[s]||[String(s).toLowerCase()]]));}
+function partitionStructure(geos,rows,members,things){
+  if(geos.length<2)return {blocked:'',stack:null};
   const sets=geos.map(g=>new Set(members[g]||[])),parent=geos.map(()=>-1);
   for(let a=0;a<geos.length;a++)for(let b=a+1;b<geos.length;b++){
     let shared=0;for(const x of sets[b])if(sets[a].has(x))shared++;
     if(!shared)continue;
     const aInB=shared===sets[a].size,bInA=shared===sets[b].size;
-    if(aInB&&bInA)return {blocked:`Stacked and combined bars are unavailable because ${geos[a]} and ${geos[b]} cover the same countries.`,stack:null};
+    if(aInB&&bInA)return {blocked:`Stacked and combined bars are unavailable because ${geos[a]} and ${geos[b]} cover the same ${things==='regions'?'countries':'plants'}.`,stack:null};
     if(!aInB&&!bInA)return {blocked:`Stacked and combined bars are unavailable because ${geos[a]} and ${geos[b]} partly overlap, so they can't be split without double counting.`,stack:null};
   }
   // Each region's parent is the smallest selected region that contains it.
@@ -181,10 +189,13 @@ function regionStructure(geos,rows){
   if(parent.every(p=>p<0))return {blocked:'',stack:null};
   const children=geos.map((_,b)=>geos.filter((_,a)=>parent[a]===b));
   const names=geos.map((g,b)=>children[b].length?`${g} excluding ${listJoin(children[b])}`:g);
-  const order=geos.map((_,i)=>i).sort((x,y)=>sets[x].size-sets[y].size);
+  let order=geos.map((_,i)=>i).sort((x,y)=>sets[x].size-sets[y].size);
   const derived=rows.map(r=>({...r,values:Object.fromEntries(order.map(b=>[names[b],(Number(r.values[geos[b]])||0)-children[b].reduce((t,c)=>t+(Number(r.values[c])||0),0)]))}));
+  // A remainder that is zero in every period (a group fully covered by its selected parts) is dropped.
+  const empty=new Set(order.filter(b=>children[b].length&&derived.every(r=>Math.abs(r.values[names[b]])<1e-9)));
+  if(empty.size){order=order.filter(b=>!empty.has(b));derived.forEach(r=>empty.forEach(b=>delete r.values[names[b]]));}
   const parents=order.filter(b=>children[b].length).map(b=>geos[b]);
-  return {blocked:'',stack:{series:order.map(b=>names[b]),base:order.map(b=>geos[b]),rows:derived,parents,note:`${listJoin(parents.map(g=>`“${names[geos.indexOf(g)]}”`))} ${parents.length>1?'are':'is'} calculated by subtracting the selected regions within ${parents.length>1?'them':'it'}.`}};
+  return {blocked:'',stack:{series:order.map(b=>names[b]),base:order.map(b=>geos[b]),rows:derived,parents,note:parents.length?`${listJoin(parents.map(g=>`“${names[geos.indexOf(g)]}”`))} ${parents.length>1?'are':'is'} calculated by subtracting the selected ${things} within ${parents.length>1?'them':'it'}.`:''}};
 }
 function chartSpec(data){
   const type=data.chartType,rows=data.chart||[],series=data.series||[],view=activeView;
@@ -196,8 +207,11 @@ function chartSpec(data){
   const base={rows,series,unit,markers:data.markers||[],filename:`gcpt-${view.replaceAll('_','-')}-${metadata.latest_period.replace(' ','-').toLowerCase()}`};
   let spec,note='';
   if(type==='multi-line'){
-    const isChange=view==='status_changes',structure=regionStructure(series,rows);
-    spec={...base,kind:'lines',displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,title:isChange?`${statusText} coal ${noun}, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun}`,subtitle:[geos.length<=4?geos.join(', '):`${geos.length} regions`,plantText,span,annual&&!isChange?'Annual (H2) values':''],
+    const isChange=view==='status_changes',byStatus=data.compare?.mode==='statuses';
+    const structure=byStatus?partitionStructure(series,rows,statusMembers(data.compare),'statuses'):regionStructure(series,rows);
+    spec={...base,kind:'lines',displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:byStatus?(isChange?'Changes':'Statuses'):'Regions',defaultMode:byStatus?'stacked':'line',editKey:`${view}:${byStatus?'statuses':'regions'}`,
+      title:byStatus?(isChange?`Coal ${noun} by status change, by ${annual?'year':'half-year'}`:`Coal ${noun} by status`):(isChange?`${statusText} coal ${noun}, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun}`),
+      subtitle:[byStatus?data.compare.geography:(geos.length<=4?geos.join(', '):`${geos.length} regions`),plantText,span,annual&&!isChange?'Annual (H2) values':''],
       tooltip:(i,p)=>{const summed=['stacked','combined'].includes(p.displayMode),st=summed&&p.stackInfo,src=st?st.rows[i].values:rows[i].values,names=st?st.series:series;
         const items=names.map((s,j)=>({name:s,value:src[s],color:p.colors[s]||(st&&p.baseColors?.[st.base[j]])||'#016B83'})).sort((a,b)=>(Number(b.value)||0)-(Number(a.value)||0));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);
         return tooltipTable(rows[i].label,items,unit)+(summed&&items.length>1?`<div class="tip-total">Total <b>${formatValue(total)} ${unit}</b></div>`:'')+(st?st.parents.map(g=>`<div class="tip-note">${g} in full: ${formatValue(rows[i].values[g])} ${unit}</div>`).join(''):'');}};

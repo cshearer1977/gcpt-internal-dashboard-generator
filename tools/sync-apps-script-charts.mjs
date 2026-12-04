@@ -9,6 +9,8 @@ const dataUrl = (relative, mime) =>
 
 const chartCss = read('charts.css');
 let chartJs = read('charts.js').replace(/^export\s+/gm, '');
+// Dashboard controls (Compare: Regions | Statuses) ship in the same generated block.
+chartJs += `\n${read('dashboard-controls.js').replace(/^export\s+/gm, '')}`;
 const embeddedAssets = new Map([
   ['assets/gem-logo.svg', dataUrl('assets/gem-logo.svg', 'image/svg+xml')],
   ['assets/fonts/barlow-semi-condensed-400.woff2', dataUrl('assets/fonts/barlow-semi-condensed-400.woff2', 'font/woff2')],

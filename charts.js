@@ -23,6 +23,9 @@ const SEMANTIC = {
   'Newly proposed': '#099ED8', 'Revived proposed': '#4A57A8', 'Permitted': '#65BD8B',
   'Started construction': '#016B83', 'Resumed construction': '#004F61', 'Newly operating': '#061F5F',
   'Retired': '#FE4F2D', 'Cancelled': '#7F142A',
+  // Statuses, for stacking several statuses in one region (Compare: Statuses).
+  'Announced': '#099ED8', 'Pre-permit': '#4A57A8', 'Construction': '#016B83', 'Operating': '#061F5F',
+  'Mothballed': '#8A9599', 'Shelved': '#CA4A50',
   'subcritical': '#FE4F2D', 'supercritical': '#4A57A8', 'ultra-supercritical': '#016B83', 'IGCC': '#65BD8B', 'unknown': '#BFC5C7',
   'Added': '#016B83', 'Net change': '#002430',
   'increased': '#016B83', 'decreased': '#FE4F2D', 'unchanged': '#8A9599',
@@ -411,7 +414,7 @@ function applyDisplayMode(spec) {
     // keeping each piece in its own region's colour.
     const st = spec.stack, baseColors = seriesColors(spec.series);
     const colors = Object.fromEntries(st.series.map((name, j) => [name, baseColors[st.base[j]]]));
-    const source = appendNote(spec.source, st.note);
+    const source = st.note ? appendNote(spec.source, st.note) : spec.source;
     base = { ...base, series: st.series, rows: st.rows, colors, baseColors, stackInfo: st, ...(mode === 'stacked' ? { source } : {}) };
     spec = base;
   }
@@ -486,7 +489,7 @@ function displayControls(spec) {
   let html = `<div class="chart-display"><span class="chart-display-label">Chart</span><div class="chart-seg">${btn('line', 'Line', !isBar)}${btn('bar', 'Bar', isBar)}</div>`;
   if (isBar && several) {
     const blocked = spec.stackBlocked;
-    html += `<span class="chart-display-label">Regions</span><div class="chart-seg">${btn('separate', 'Separate', mode === 'separate')}${btn('stacked', 'Stacked', mode === 'stacked', !!blocked, blocked)}${btn('combined', 'Combined', mode === 'combined', !!blocked, blocked)}</div>`;
+    html += `<span class="chart-display-label">${esc(spec.seriesNoun || 'Regions')}</span><div class="chart-seg">${btn('separate', 'Separate', mode === 'separate')}${btn('stacked', 'Stacked', mode === 'stacked', !!blocked, blocked)}${btn('combined', 'Combined', mode === 'combined', !!blocked, blocked)}</div>`;
   }
   html += '</div>';
   if (isBar && several && spec.stackBlocked) html += `<p class="chart-display-note">${esc(spec.stackBlocked)}</p>`;

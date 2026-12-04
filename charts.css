@@ -86,3 +86,10 @@
 #table-panel th[aria-sort="descending"]::after { content: "▼"; color: #016b83; }
 #table-panel th[aria-sort="ascending"]::after { content: "▲"; color: #016b83; }
 #table-panel .table-hint { margin-left: 8px; color: #5d6c71; font: 400 .85rem "Barlow Semi Condensed", sans-serif; }
+
+/* Compare: Regions | Statuses switch and the multi-status picker (Status trends / Status changes). */
+.compare-switch { display: grid; gap: 5px; color: #5d6c71; font: 700 .95rem "Barlow Semi Condensed", sans-serif; }
+.compare-switch[hidden], .multi-status-picker[hidden] { display: none; }
+.compare-switch .chart-seg button { padding: 9px 14px; }
+.multi-status-picker .region-picker-head { justify-content: flex-end; }
+.status-list label { display: flex !important; align-items: center; gap: 8px; padding: 5px 12px; color: #3a4a50; font-size: .9rem; }
