@@ -356,7 +356,7 @@ function applyDisplayMode(spec) {
     // keeping each piece in its own region's colour.
     const st = spec.stack, baseColors = seriesColors(spec.series);
     const colors = Object.fromEntries(st.series.map((name, j) => [name, baseColors[st.base[j]]]));
-    const source = spec.source ? `${spec.source}${/[.]$/.test(spec.source) ? '' : '.'} ${st.note}` : st.note;
+    const source = appendNote(spec.source, st.note);
     base = { ...base, series: st.series, rows: st.rows, colors, baseColors, stackInfo: st, ...(mode === 'stacked' ? { source } : {}) };
     spec = base;
   }
@@ -365,8 +365,37 @@ function applyDisplayMode(spec) {
   const rows = spec.rows.map((r) => ({ ...r, value: spec.series.reduce((t, s) => t + (Number(r.values[s]) || 0), 0) }));
   if (mode === 'combined') return { ...base, kind: 'bar', signed: true, barColor: PALETTE[0], rows, legendFromSeries: false, subtitle: spec.subtitle ? `${spec.subtitle} · Combined total` : 'Combined total' };
 }
-// Display mode first, then any text the user typed, so edited titles always win.
-function resolveSpec(spec) { return withOverrides(applyDisplayMode(spec)); }
+// Row options for ranked bar charts: hide named places (e.g. China and India, whose scale
+// flattens everyone else) and keep only the top N, noting both in the figure itself.
+const hiddenPlaces = new Map(); // editKey -> true when the exclusion is switched on
+const joinNames = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
+const appendNote = (source, note) => (source ? `${source}${/[.]$/.test(source) ? '' : '.'} ${note}` : note);
+function isPlace(label, name) { return label === name || String(label).startsWith(`${name} — `); }
+function applyRowOptions(spec) {
+  if (!spec.exclude && !spec.limit) return spec;
+  let rows = spec.rows;
+  const s = { ...spec };
+  const hide = spec.exclude && hiddenPlaces.get(spec.editKey), names = spec.exclude ? joinNames(spec.exclude.names) : '';
+  if (hide) {
+    rows = rows.filter((r) => !spec.exclude.names.some((n) => isPlace(r.label, n)));
+    s.subtitle = [spec.subtitle, `Excluding ${names}`].filter(Boolean).join(' · ');
+  }
+  let note = '';
+  if (spec.limit && rows.length > spec.limit) {
+    note = `Showing the top ${spec.limit} of ${rows.length} ${spec.limitNoun || 'rows'} by total activity${hide ? `, excluding ${names}` : ''}; the table lists all.`;
+    rows = rows.slice(0, spec.limit);
+  } else if (hide) note = `${names} are excluded from the chart; the table lists all.`;
+  s.rows = rows;
+  if (note) s.source = appendNote(spec.source, note);
+  return s;
+}
+function rowOptionControls(spec) {
+  if (!spec.exclude || !spec.rows.some((r) => spec.exclude.names.some((n) => isPlace(r.label, n)))) return '';
+  return `<div class="chart-display"><label class="chart-check"><input type="checkbox" data-exclude${hiddenPlaces.get(spec.editKey) ? ' checked' : ''}> ${esc(spec.exclude.label)}</label></div>`;
+}
+
+// Row options, then display mode, then any text the user typed, so edited titles always win.
+function resolveSpec(spec) { return withOverrides(applyDisplayMode(applyRowOptions(spec))); }
 
 function displayControls(spec) {
   if (!spec.displayModes) return '';
@@ -411,11 +440,15 @@ export function renderChart(panel, spec) {
   const width = chartWidth(panel);
   const fig = buildFigure(prepared, width);
   const hint = `${spec.hint || 'Hover over the chart to see values'} · Click the title or subtitle to edit it`;
-  panel.innerHTML = `<div class="chart-toolbar"><span class="chart-hint">${esc(hint)}</span>${edited ? '<button type="button" class="chart-reset">Reset text</button>' : ''}<button type="button" class="chart-export" data-format="png">Download PNG</button><button type="button" class="chart-export" data-format="svg">Download SVG</button></div>${displayControls(spec)}<div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
+  panel.innerHTML = `<div class="chart-toolbar"><span class="chart-hint">${esc(hint)}</span>${edited ? '<button type="button" class="chart-reset">Reset text</button>' : ''}<button type="button" class="chart-export" data-format="png">Download PNG</button><button type="button" class="chart-export" data-format="svg">Download SVG</button></div>${displayControls(spec)}${rowOptionControls(spec)}<div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
   panel._chart = { spec, width };
   const svg = panel.querySelector('svg'), layer = svg.querySelector('.hover-layer'), tooltip = panel.querySelector('.gem-tooltip');
   svg.querySelectorAll('.edit-target').forEach((target) => target.addEventListener('click', () => openTextEditor(panel, spec, target, prepared)));
   panel.querySelector('.chart-reset')?.addEventListener('click', () => { textOverrides.delete(spec.editKey); renderChart(panel, spec); });
+  panel.querySelector('.chart-display input[data-exclude]')?.addEventListener('change', (event) => {
+    hiddenPlaces.set(spec.editKey, event.target.checked);
+    renderChart(panel, spec);
+  });
   panel.querySelectorAll('.chart-display button[data-mode]').forEach((button) => button.addEventListener('click', () => {
     let mode = button.dataset.mode;
     if (mode === 'bar') mode = displayModes.get(`${spec.editKey}:lastBar`) || 'separate';
@@ -504,7 +537,7 @@ function openTextEditor(panel, spec, target, prepared) {
     if (done) return;
     done = true;
     if (save) {
-      const value = input.value.trim(), auto = applyDisplayMode(spec)[field] || '';
+      const value = input.value.trim(), auto = applyDisplayMode(applyRowOptions(spec))[field] || '';
       const current = { ...(textOverrides.get(spec.editKey) || {}) };
       // An empty title falls back to the automatic one; an empty subtitle removes it.
       if ((field === 'title' && !value) || value === auto) delete current[field];

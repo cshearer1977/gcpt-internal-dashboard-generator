@@ -76,3 +76,5 @@
 #dashboard .visual-grid { grid-template-columns: minmax(0, 1fr); }
 #dashboard .visual-grid .chart-panel { order: 0; grid-column: 1; }
 #dashboard .visual-grid .table-panel { order: 1; grid-column: 1; }
+.chart-check { display: inline-flex; align-items: center; gap: 6px; font: 600 .95rem "Barlow Semi Condensed", sans-serif; color: #3a4a50; cursor: pointer; }
+.chart-check input { width: 16px; height: 16px; accent-color: #016b83; }
