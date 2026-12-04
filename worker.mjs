@@ -152,20 +152,30 @@ elif view in ['additions_retirements','planned_retirements']:
     start=q.get('start_year',years[0]);end=q.get('end_year',years[-1]);low,high=sorted([int(start),int(end)]);visible_years=[str(y) for y in range(low,high+1)]
     geos=q.get('geographies') or [geo]
     if len(geos)>1:
-        # Several regions: one measure, one series per region (Added, Retired, Net change or Planned retirement).
-        measure='Planned retirement' if view=='planned_retirements' else q.get('measure','Added')
-        if measure not in ['Added','Retired','Net change','Planned retirement']:measure='Added'
-        sources={'Added':['Start year'],'Retired':['Retired year'],'Net change':['Start year','Retired year'],'Planned retirement':['Planned retirement']}[measure]
-        d=agg[(agg.analysis=='year_event')&(agg.geography.isin(geos))&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category.isin(sources))].copy();d['period']=d.period.astype(int).astype(str)
+        # Several regions: regions as series, for one or more measures (Added, Retired, Net change);
+        # with several measures each series is "Region · Measure". Planned retirements has one measure.
+        if view=='planned_retirements':measures=['Planned retirement']
+        else:
+            asked=q.get('measures') or [q.get('measure','Added')]
+            measures=[m for m in ['Added','Retired','Net change'] if m in asked] or ['Added']
+        sources={'Added':['Start year'],'Retired':['Retired year'],'Net change':['Start year','Retired year'],'Planned retirement':['Planned retirement']}
+        d=agg[(agg.analysis=='year_event')&(agg.geography.isin(geos))&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category.isin(['Start year','Retired year','Planned retirement']))].copy();d['period']=d.period.astype(int).astype(str)
         d['value']=d['value']*d['category'].map({'Start year':1,'Retired year':-1,'Planned retirement':-1})
-        p=d.pivot_table(index='period',columns='geography',values='value',aggfunc='sum',fill_value=0).reindex(index=visible_years,columns=geos,fill_value=0)
         series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
-        if metric=='capacity_mw' and q.get('capacity_unit','mw')=='gw':p=p/1000;series_unit='GW'
+        scale=1000 if metric=='capacity_mw' and q.get('capacity_unit','mw')=='gw' else 1
+        if scale!=1:series_unit='GW'
+        frames={}
+        for m in measures:
+            pm=d[d.category.isin(sources[m])].pivot_table(index='period',columns='geography',values='value',aggfunc='sum',fill_value=0).reindex(index=visible_years,columns=geos,fill_value=0)/scale
+            for g in geos:frames[g if len(measures)==1 else f'{g} · {m}']=pm[g]
+        names=[g if len(measures)==1 else f'{g} · {m}' for g in geos for m in measures]
+        p=pd.DataFrame(frames,index=visible_years)[names]
         p.index=p.index.astype(str);p.index.name='year';table=p.reset_index()
-        result['measure']=measure
-        result['cards']=[card(f'{g} · {measure.lower()} ({series_unit})',fmt(p[g].sum())) for g in geos]
-        result['chartType']='multi-line';result['series']=geos;result['chart']=[{'label':str(idx),'values':{g:row[g] for g in geos},'unit':series_unit} for idx,row in p.iterrows()]
-        result['columns']=[{'key':'year','label':'Year'}]+[{'key':g,'label':g,'numeric':True} for g in geos];result['rows']=records(table[['year']+geos])
+        result['measure']=measures[0];result['measures']=measures
+        if len(measures)>1:result['measureOf']={f'{g} · {m}':{'geo':g,'measure':m} for g in geos for m in measures}
+        result['cards']=[card(f'{x} ({series_unit})' if len(measures)>1 else f'{x} · {measures[0].lower()} ({series_unit})',fmt(p[x].sum())) for x in names]
+        result['chartType']='multi-line';result['series']=names;result['chart']=[{'label':str(idx),'values':{x:row[x] for x in names},'unit':series_unit} for idx,row in p.iterrows()]
+        result['columns']=[{'key':'year','label':'Year'}]+[{'key':x,'label':x,'numeric':True} for x in names];result['rows']=records(table[['year']+names])
     else:
         d=selected('year_event').copy();d['period']=d.period.astype(int).astype(str)
         p=d.pivot_table(index='period',columns='category',values='value',aggfunc='sum',fill_value=0).reindex(visible_years,fill_value=0).rename_axis('year').reset_index()

@@ -51,6 +51,12 @@ const SCHEMES = { statuses: STATUS_COLORS, changes: CHANGE_COLORS };
 const MARKER_COLORS = { phaseout: '#7F142A', netzero: '#4A57A8' };
 
 // Lighter tint of a colour (for highlighting the latest period) and a readable text colour on it.
+function darken(hex, amount = 0.35) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex));
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  return `#${[n >> 16, (n >> 8) & 255, n & 255].map((c) => Math.round(c * (1 - amount)).toString(16).padStart(2, '0')).join('')}`;
+}
 function lighten(hex, amount = 0.42) {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(hex));
   if (!m) return hex;
@@ -258,7 +264,14 @@ function linePlot(spec, x0, y0, w) {
 
 function columnPlot(spec, x0, y0, w) {
   const { unit, colors, kind } = spec;
-  const stackSeries = spec.activeSeries || spec.series || [];
+  // Overlay series (net change) are drawn as lines over the bars rather than as bars.
+  const overlay = spec.overlaySeries || [];
+  const stackSeries = (spec.activeSeries || spec.series || []).filter((s) => !overlay.includes(s));
+  const overlayShown = overlay.filter((s) => (spec.activeSeries || spec.series || []).includes(s));
+  // Separate bars with several measures per region: one slot per region, its measures stacked
+  // (added above zero, retired below). Otherwise one slot per series.
+  const slotOf = kind === 'grouped' && spec.measureOf ? (s) => spec.measureOf[s].geo : (s) => s;
+  const slots = [...new Set(stackSeries.map(slotOf))];
   let rows = spec.rows;
   // Shares: each period's shown series as a percentage of total magnitude (so negative
   // changes such as retirements remain represented, and hiding one category re-scales).
@@ -277,13 +290,14 @@ function columnPlot(spec, x0, y0, w) {
   });
   else if (kind === 'grouped') vals = rows.flatMap((r) => stackSeries.map((s) => Number(r.values[s]) || 0));
   else vals = rows.map((r) => (spec.signed ? Number(r.value) || 0 : Math.abs(Number(r.value) || 0)));
+  if (overlayShown.length) vals = vals.concat(rows.flatMap((r) => overlayShown.map((s) => Number(r.values[s]) || 0)));
   const [dMin, dMax] = spec.yDomain || [Math.min(0, ...vals), Math.max(0, ...vals)];
   const { ticks, step, lo, hi } = niceTicks(dMin, dMax, spec.tickCount || 5, spec.integer);
   const decimals = spec.integer ? 0 : decimalsFor(step), suffix = axisSuffix(spec), fmtLabel = labelFormatter(spec);
   const barValue = (r) => (spec.signed ? Number(r.value) || 0 : Math.abs(Number(r.value) || 0));
   const totalOf = (r) => stackSeries.reduce((t, s) => t + (Number(r.values[s]) || 0), 0);
   const fmtValue = (v, withSuffix) => fmtLabel(v, spec.percent ? '%' : withSuffix ? suffix : '');
-  const widths = (b) => { const bwx = Math.min(56, Math.max(2, b * (b > 14 ? 0.7 : 0.82))), kk = Math.max(stackSeries.length, 1); return { bwx, subx: Math.min(b * 0.84, Math.max(bwx, 22 * kk)) / kk }; };
+  const widths = (b) => { const bwx = Math.min(56, Math.max(2, b * (b > 14 ? 0.7 : 0.82))), kk = Math.max(slots.length, 1); return { bwx, subx: Math.min(b * 0.84, Math.max(bwx, 22 * kk)) / kk }; };
   // With values on, the axis is dropped when every bar can carry its own label (with its unit);
   // Shares always drop it. Otherwise the axis stays and only the latest period is labelled.
   // Stacks with segments on both sides of zero get two totals: one above, one below.
@@ -313,7 +327,7 @@ function columnPlot(spec, x0, y0, w) {
     const a = y(v0), b = y(v1), yy = Math.min(a, b), hh = Math.abs(a - b);
     return hh > 0 ? `<rect x="${r1(xc - ww / 2)}" y="${r1(yy)}" width="${r1(ww)}" height="${r1(Math.max(hh, 0.5))}" fill="${color}"/>` : '';
   };
-  const k = Math.max(stackSeries.length, 1), groupW = Math.min(band * 0.84, Math.max(bw, 22 * k)), sub = groupW / k;
+  const k = Math.max(slots.length, 1), groupW = Math.min(band * 0.84, Math.max(bw, 22 * k)), sub = groupW / k;
   let svg = spec.hideYTitle || suffix || axisOff ? '' : `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
   if (!axisOff) svg += yAxis(x0, left, left + pw, y, ticks, decimals, suffix) + axisHit(spec, 'y', x0, top - 12, axisW - 6, h + 24);
   (spec.markers || []).forEach((m) => {
@@ -336,7 +350,14 @@ function columnPlot(spec, x0, y0, w) {
         if (v >= 0) { svg += rect(i, pos, pos + v, shade(i, colors[s])); pos += v; } else { svg += rect(i, neg, neg + v, shade(i, colors[s])); neg += v; }
       });
     } else if (kind === 'grouped') {
-      stackSeries.forEach((s, j) => { svg += rect(i, 0, Number(r.values[s]) || 0, shade(i, colors[s]), cx(i) - groupW / 2 + sub * (j + 0.5), Math.max(1, sub * (k > 1 ? 0.86 : 1))); });
+      slots.forEach((g, j) => {
+        let pos = 0, neg = 0;
+        stackSeries.filter((s) => slotOf(s) === g).forEach((s) => {
+          const v = Number(r.values[s]) || 0, a = v >= 0 ? pos : neg;
+          svg += rect(i, a, a + v, shade(i, colors[s]), cx(i) - groupW / 2 + sub * (j + 0.5), Math.max(1, sub * (k > 1 ? 0.86 : 1)));
+          if (v >= 0) pos += v; else neg += v;
+        });
+      });
     } else svg += rect(i, 0, barValue(r), shade(i, spec.barColor || colors.value || PALETTE[0]));
   });
   if (kind === 'mixed') {
@@ -344,6 +365,11 @@ function columnPlot(spec, x0, y0, w) {
     svg += `<polyline fill="none" stroke="${colors['Net change']}" stroke-width="2.5" stroke-linejoin="round" points="${pts}"/>`;
     if (n <= 40) svg += rows.map((r, i) => `<circle cx="${r1(cx(i))}" cy="${r1(y(Number(r.net) || 0))}" r="3" fill="${colors['Net change']}"/>`).join('');
   }
+  overlayShown.forEach((s) => {
+    const pts = rows.map((r, i) => `${r1(cx(i))},${r1(y(Number(r.values[s]) || 0))}`).join(' ');
+    svg += `<polyline fill="none" stroke="${colors[s]}" stroke-width="2.5" stroke-linejoin="round" points="${pts}"/>`;
+    if (n <= 40) svg += rows.map((r, i) => `<circle cx="${r1(cx(i))}" cy="${r1(y(Number(r.values[s]) || 0))}" r="3" fill="${colors[s]}"/>`).join('');
+  });
   // Redraw the zero line on top of the bars so the baseline stays crisp.
   if (lo <= 0 && hi >= 0) svg += `<line class="axis-zero" x1="${left}" x2="${left + pw}" y1="${r1(y(0))}" y2="${r1(y(0))}"/>`;
   // Value labels: every bar (with its unit) when the axis is dropped, otherwise just the latest
@@ -359,7 +385,8 @@ function columnPlot(spec, x0, y0, w) {
     const picked = pickBy(rows.map((r) => (kind === 'bar' ? barValue(r) : kind === 'grouped' ? 0 : totalOf(r))));
     const show = (i) => picked.has(i);
     if (kind === 'bar') rows.forEach((r, i) => { if (show(i)) svg += atEnd(cx(i), barValue(r)); });
-    else if (kind === 'grouped') stackSeries.forEach((s, j) => {
+    else if (kind === 'grouped') stackSeries.forEach((s) => {
+      const j = slots.indexOf(slotOf(s));
       // Min and max are found per series.
       const vals = rows.map((r) => Number(r.values[s]) || 0), each = which === 'minmax' ? pickIndices(which, vals) : picked;
       rows.forEach((r, i) => { if (each.has(i)) svg += atEnd(cx(i) - groupW / 2 + sub * (j + 0.5), vals[i]); });
@@ -501,24 +528,44 @@ function rankTablePlot(spec, x0, y0, w) {
 // Small multiples: one panel per region or status (lines or bars), on a shared or independent
 // scale, each titled with its (possibly renamed) series name.
 function gridPlot(spec, x0, y0, w) {
-  const series = spec.activeSeries || spec.series, n = series.length;
+  const shownSeries = spec.activeSeries || spec.series;
+  // Several measures per region: one panel per region holding its measures.
+  const groups = spec.measureOf
+    ? [...new Set(shownSeries.map((s) => spec.measureOf[s].geo))].map((g) => ({ key: g, title: g, members: shownSeries.filter((s) => spec.measureOf[s].geo === g) }))
+    : shownSeries.map((s) => ({ key: s, title: null, members: [s] }));
+  const series = groups.map((g) => g.key), n = series.length;
   const cols = n <= 1 ? 1 : n <= 4 ? 2 : 3, gapX = 36, gapY = 22;
   const cw = (w - gapX * (cols - 1)) / cols;
   const label = (s) => spec.seriesLabels?.[s] ?? s;
   const value = (r, s) => Number(r.values[s]) || 0;
   let domain = null;
   if (spec.gridScale !== 'independent') {
-    const vals = spec.rows.flatMap((r) => series.map((s) => value(r, s)));
+    const vals = spec.rows.flatMap((r) => shownSeries.map((s) => value(r, s)));
     domain = [Math.min(0, ...vals), Math.max(0, ...vals)];
   }
   let svg = '', y = y0, rowH = 0;
   const cells = [];
-  series.forEach((s, k) => {
+  groups.forEach(({ key: s, title: groupTitle, members }, k) => {
     const col = k % cols;
     if (col === 0 && k > 0) { y += rowH + gapY; rowH = 0; }
     const cx = x0 + col * (cw + gapX);
-    const title = truncate(label(s), 16, 700, HEAD, cw - 8);
+    const title = truncate(groupTitle ?? label(s), 16, 700, HEAD, cw - 8);
     svg += `<text class="t-label" x="${r1(cx)}" y="${y + 16}" style="font-family:'${HEAD}',sans-serif;font-size:16px;font-weight:700">${esc(title)}</text>`;
+    if (groupTitle != null) {
+      // A region's panel: its measures as bars (net change as a line) or as lines, named by measure.
+      const line = spec.gridChart === 'line';
+      const seriesLabels = { ...Object.fromEntries(members.map((m) => [m, spec.measureOf[m].measure])), ...(spec.seriesLabels || {}) };
+      const sub = {
+        ...spec, kind: line ? 'lines' : 'stacked-v', series: members, activeSeries: members, markers: [], seriesLabels,
+        overlaySeries: line ? [] : members.filter((m) => spec.measureOf[m].measure === 'Net change'),
+        plotHeight: spec.cellPlotHeight || (cols === 3 ? 150 : 180), yDomain: domain, hideYTitle: true, tickCount: 4, showValues: false,
+      };
+      const plot = (line ? linePlot : columnPlot)(sub, cx, y, cw);
+      svg += plot.svg;
+      cells.push({ ...plot.hover, members });
+      rowH = Math.max(rowH, plot.height);
+      return;
+    }
     if (spec._editable) svg += `<rect class="legend-rename" data-field="legend" data-series="${esc(s)}" x="${r1(cx - 3)}" y="${y - 2}" width="${r1(textWidth(title, 16, 700, HEAD) + 8)}" height="24"><title>Click to rename</title></rect>`;
     const line = spec.gridChart === 'line';
     const sub = {
@@ -535,7 +582,7 @@ function gridPlot(spec, x0, y0, w) {
   const regions = [], where = [];
   cells.forEach((h, c) => h.regions.forEach((r, i) => { regions.push(r); where.push([c, i]); }));
   const at = (k, fn) => cells[where[k][0]][fn](where[k][1]);
-  const hover = { regions, rowIndex: (k) => where[k][1], seriesName: (k) => series[where[k][0]] };
+  const hover = { regions, rowIndex: (k) => where[k][1], seriesName: (k) => series[where[k][0]], seriesNames: (k) => cells[where[k][0]].members || [series[where[k][0]]] };
   if (cells[0]?.guide) { hover.guide = (k) => at(k, 'guide'); hover.dots = (k) => at(k, 'dots'); } else hover.band = (k) => at(k, 'band');
   return { height: y - y0 + rowH, svg, hover };
 }
@@ -645,6 +692,7 @@ function displayMode(spec) {
   const chosen = displayModes.get(spec.editKey) || spec.defaultMode || 'line';
   const several = (spec.series || []).length > 1;
   if (['stacked', 'combined', 'shares'].includes(chosen) && (!several || spec.stackBlocked)) return 'separate';
+  if (['combined', 'shares'].includes(chosen) && spec.noTotals) return 'separate';
   return chosen;
 }
 function applyDisplayMode(spec) {
@@ -663,8 +711,9 @@ function applyDisplayMode(spec) {
     base = { ...base, series: st.series, rows: st.rows, colors, baseColors, stackInfo: st, ...(mode !== 'combined' ? { source } : {}) };
     spec = base;
   }
-  if (mode === 'separate') return { ...base, kind: 'grouped' };
-  if (mode === 'stacked') return { ...base, kind: 'stacked-v' };
+  const overlaySeries = spec.measureOf ? base.series.filter((x) => spec.measureOf[x]?.measure === 'Net change') : undefined;
+  if (mode === 'separate') return { ...base, kind: 'grouped', overlaySeries };
+  if (mode === 'stacked') return { ...base, kind: 'stacked-v', overlaySeries };
   if (mode === 'shares') {
     // 100% stacked: the subtitle's unit gives way to "Share of total (%)".
     const parts = String(spec.subtitle || '').split(' · ').filter((p) => p && p !== spec.unit);
@@ -828,7 +877,7 @@ function displayControls(spec) {
   }
   if (isBar && several) {
     const blocked = spec.stackBlocked;
-    html += `<span class="chart-display-label">${esc(spec.seriesNoun || 'Regions')}</span><div class="chart-seg">${btn('separate', 'Separate', mode === 'separate')}${btn('stacked', 'Stacked', mode === 'stacked', !!blocked, blocked)}${btn('shares', 'Shares', mode === 'shares', !!blocked, blocked)}${btn('combined', 'Combined', mode === 'combined', !!blocked, blocked)}</div>`;
+    html += `<span class="chart-display-label">${esc(spec.seriesNoun || 'Regions')}</span><div class="chart-seg">${btn('separate', 'Separate', mode === 'separate')}${btn('stacked', 'Stacked', mode === 'stacked', !!blocked, blocked)}${btn('shares', 'Shares', mode === 'shares', !!(blocked || spec.noTotals), blocked || spec.noTotals)}${btn('combined', 'Combined', mode === 'combined', !!(blocked || spec.noTotals), blocked || spec.noTotals)}</div>`;
   }
   html += '</div>';
   if (isBar && several && spec.stackBlocked) html += `<p class="chart-display-note">${esc(spec.stackBlocked)}</p>`;
@@ -850,6 +899,11 @@ function prepare(spec) {
   s.seriesLabels = labels;
   if (s.series?.length) {
     s.colors = { ...seriesColors(s.series, s.colorScheme), ...(s.colors || {}) };
+    if (s.measureOf) {
+      // Each region keeps one colour: full for Added, a light tint for Retired, a dark shade for Net change.
+      const regionColors = seriesColors([...new Set(s.series.map((x) => s.measureOf[x].geo))]);
+      s.colors = Object.fromEntries(s.series.map((x) => { const { geo, measure } = s.measureOf[x], c = regionColors[geo]; return [x, measure === 'Retired' ? lighten(c, 0.5) : measure === 'Net change' ? darken(c) : c]; }));
+    }
     if (s.kind === 'lines' || (s.kind === 'grid' && s.gridChart === 'line')) s.colors = { ...s.colors, ...(LINE_COLORS[s.colorScheme] || {}) };
     const hideable = s.toggle || (s.series.length > 1 && HIDEABLE_KINDS.has(s.kind));
     if (hideable) {
@@ -860,11 +914,11 @@ function prepare(spec) {
       s.hideable = true;
       s.legend = s.series.map((name) => {
         const base = s.toggle ? capitalize(name) : name;
-        return { name, defaultLabel: base, label: named(name, base), color: s.colors[name], inactive: hidden.has(name) };
+        return { name, defaultLabel: base, label: named(name, base), color: s.colors[name], inactive: hidden.has(name), ...(s.overlaySeries?.includes(name) || (s.kind === 'grid' && s.gridChart !== 'line' && s.measureOf?.[name]?.measure === 'Net change') ? { shape: 'line' } : {}) };
       });
       // Lines name themselves at their ends (up to six); the legend is then only an on-screen control.
       if (s.kind === 'lines') s.legendScreenOnly = s.activeSeries.length > 1 && s.activeSeries.length <= 6;
-      if (s.kind === 'grid') s.legendScreenOnly = true; // each panel is titled with its series
+      if (s.kind === 'grid' && !s.measureOf) s.legendScreenOnly = true; // each panel is titled with its series
     } else if (s.legendFromSeries) s.legend = s.series.map((name) => ({ name, defaultLabel: name, label: named(name), color: s.colors[name] }));
   } else s.colors = { ...(s.colors || {}) };
   // "{series}" in an automatic subtitle lists the series actually shown, under their current names.
@@ -966,7 +1020,7 @@ export function renderChart(panel, spec) {
         g += `<rect x="${r1(b.x)}" y="${r1(b.y)}" width="${r1(b.w)}" height="${r1(b.h)}" fill="#002430" fill-opacity=".07"/>`;
       }
       layer.innerHTML = g;
-      const tooltipSpec = fig.hover.seriesName ? { ...prepared, activeSeries: [fig.hover.seriesName(i)] } : prepared;
+      const tooltipSpec = fig.hover.seriesNames ? { ...prepared, activeSeries: fig.hover.seriesNames(i) } : fig.hover.seriesName ? { ...prepared, activeSeries: [fig.hover.seriesName(i)] } : prepared;
       let html = spec.tooltip ? spec.tooltip(fig.hover.rowIndex ? fig.hover.rowIndex(i) : i, tooltipSpec) : '';
       for (const [key, label] of Object.entries(prepared.seriesLabels || {})) html = html.replaceAll(`<span>${key}</span>`, `<span>${esc(label)}</span>`);
       tooltip.innerHTML = html;

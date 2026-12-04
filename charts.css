@@ -116,3 +116,10 @@
 .value-format-actions button { border: 1px solid #016b83; border-radius: 0; padding: 5px 12px; background: #fff; color: #016b83; font: 700 .82rem "Plus Jakarta Sans", sans-serif; cursor: pointer; }
 .value-format-actions button[data-act="done"] { background: #016b83; color: #fff; }
 .chart-select select { margin-left: 4px; border: 1px solid #cbcbcb; border-radius: 0; padding: 3px 6px; background: #fff; color: #3a4a50; font: 600 .85rem "Barlow Semi Condensed", sans-serif; cursor: pointer; }
+
+/* Additions & retirements: Show (one or more measures) when several regions are selected. */
+.measure-picker { display: grid; gap: 5px; color: #607482; font-size: .78rem; font-weight: 700; }
+.measure-picker[hidden] { display: none; }
+.measure-checks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 38px; }
+.measure-checks label { display: flex !important; align-items: center; gap: 6px; color: #172b3a; font-size: .88rem; font-weight: 600; cursor: pointer; }
+.measure-checks input { accent-color: #016b83; }
