@@ -321,6 +321,24 @@ const SEMANTIC = {
   'Added': '#016B83', 'Net change': '#002430',
   'increased': '#016B83', 'decreased': '#FE4F2D', 'unchanged': '#8A9599',
 };
+// GEM Color Guide, "Single hue-scales, for Operating Status": the fossil red ramp for the pipeline
+// (darker = operating, then further along), greys for inactive capacity.
+const STATUS_COLORS = {
+  'Operating': '#5d0e1e', 'Construction': '#a93841', 'Permitted': '#CA4A50', 'Pre-permit': '#df8182', 'Announced': '#f6c9c6',
+  'Mothballed': '#4c6267', 'Retired': '#6e8c91', 'Shelved': '#BECCCF', 'Cancelled': '#dce3e5',
+  'Operating + Mothballed': '#5d0e1e', 'All development': '#a93841', 'All proposed': '#df8182', 'Shelved + Cancelled': '#BECCCF',
+};
+// GEM Color Guide, "Positive, Negative, Neutral" for additions and retirements of dirty projects:
+// additions in the red ramp by stage, retirements and cancellations in the positive teal and blue,
+// stalls in the neutral purple ramp.
+const CHANGE_COLORS = {
+  'Newly operating': '#5d0e1e', 'Revived operation': '#7F142A',
+  'Started construction': '#a93841', 'Resumed construction': '#CA4A50',
+  'Proposal advanced': '#df8182', 'Revived proposed': '#eaa5a3', 'Newly proposed': '#f6c9c6', 'New + Revived Proposed': '#f6c9c6',
+  'Retired': '#016B83', 'Cancelled': '#099ED8',
+  'Mothballed': '#412e7a', 'Suspended construction': '#6c51bd', 'Shelved': '#9d88dd', 'Proposal regressed': '#cec3ee',
+};
+const SCHEMES = { statuses: STATUS_COLORS, changes: CHANGE_COLORS };
 const MARKER_COLORS = { phaseout: '#7F142A', netzero: '#4A57A8' };
 
 // Lighter tint of a colour (for highlighting the latest period) and a readable text colour on it.
@@ -330,6 +348,11 @@ function lighten(hex, amount = 0.42) {
   const n = parseInt(m[1], 16), mix = (c) => Math.round(c + (255 - c) * amount);
   return `#${[n >> 16, (n >> 8) & 255, n & 255].map((c) => mix(c).toString(16).padStart(2, '0')).join('')}`;
 }
+// Pale shades vanish as thin lines, so line charts use a deeper step for those categories.
+const LINE_COLORS = {
+  statuses: { 'Announced': '#eaa5a3', 'Shelved': '#9aabaf', 'Cancelled': '#BECCCF', 'Shelved + Cancelled': '#9aabaf' },
+  changes: { 'Newly proposed': '#eaa5a3', 'New + Revived Proposed': '#eaa5a3', 'Revived proposed': '#e7928f', 'Proposal regressed': '#b3a5e4' },
+};
 function textOn(hex) {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(hex));
   if (!m) return '#FFFFFF';
@@ -362,11 +385,12 @@ function truncate(text, size, weight, family, maxWidth) {
   return `${t}…`;
 }
 
-function seriesColors(series) {
-  const taken = new Set(series.map((s) => SEMANTIC[s]).filter(Boolean));
+function seriesColors(series, scheme) {
+  const map = { ...SEMANTIC, ...(SCHEMES[scheme] || {}) };
+  const taken = new Set(series.map((s) => map[s]).filter(Boolean));
   const free = PALETTE.filter((c) => !taken.has(c));
   let k = 0;
-  return Object.fromEntries(series.map((s) => [s, SEMANTIC[s] || free[k++ % free.length]]));
+  return Object.fromEntries(series.map((s) => [s, map[s] || free[k++ % free.length]]));
 }
 
 function niceTicks(min, max, count = 5, integer = false) {
@@ -924,7 +948,7 @@ function applyDisplayMode(spec) {
   if (['stacked', 'combined', 'shares'].includes(mode) && spec.stack) {
     // Nested regions: stack the remainders ("Global excluding BRICS") so nothing is counted twice,
     // keeping each piece in its own region's colour.
-    const st = spec.stack, baseColors = seriesColors(spec.series);
+    const st = spec.stack, baseColors = seriesColors(spec.series, spec.colorScheme);
     const colors = Object.fromEntries(st.series.map((name, j) => [name, baseColors[st.base[j]]]));
     const source = st.note ? appendNote(spec.source, st.note) : spec.source;
     base = { ...base, series: st.series, rows: st.rows, colors, baseColors, stackInfo: st, ...(mode !== 'combined' ? { source } : {}) };
@@ -1059,7 +1083,18 @@ function figureControls(spec, prepared, figSvg = '') {
 }
 
 // Automatic text and layout for a view, before any text the user typed.
-function autoSpec(spec) { return applyDisplayMode(applyRowOptions(applyRanking(applyFigureOptions(spec)))); }
+// Statuses and changes stack in pipeline order (operating at the base), so the colour ramp reads as a pipeline.
+const SCHEME_ORDER = {
+  statuses: ['Operating', 'Operating + Mothballed', 'Mothballed', 'Construction', 'All development', 'Permitted', 'Pre-permit', 'All proposed', 'Announced', 'Shelved', 'Shelved + Cancelled', 'Cancelled', 'Retired'],
+  changes: ['Newly operating', 'Revived operation', 'Started construction', 'Resumed construction', 'Proposal advanced', 'Revived proposed', 'New + Revived Proposed', 'Newly proposed', 'Suspended construction', 'Mothballed', 'Shelved', 'Proposal regressed', 'Cancelled', 'Retired'],
+};
+function orderByScheme(spec) {
+  const order = SCHEME_ORDER[spec.colorScheme];
+  if (!order || !spec.series?.length) return spec;
+  const rank = (x) => { const i = order.indexOf(x); return i < 0 ? order.length : i; };
+  return { ...spec, series: [...spec.series].sort((a, b) => rank(a) - rank(b)) };
+}
+function autoSpec(spec) { return applyDisplayMode(applyRowOptions(applyRanking(applyFigureOptions(orderByScheme(spec))))); }
 // Edited titles always win over the automatic ones.
 function resolveSpec(spec) { return withOverrides(autoSpec(spec)); }
 
@@ -1098,7 +1133,8 @@ function prepare(spec) {
   const named = (name, fallback = name) => labels[name] ?? fallback;
   s.seriesLabels = labels;
   if (s.series?.length) {
-    s.colors = { ...seriesColors(s.series), ...(s.colors || {}) };
+    s.colors = { ...seriesColors(s.series, s.colorScheme), ...(s.colors || {}) };
+    if (s.kind === 'lines' || (s.kind === 'grid' && s.gridChart === 'line')) s.colors = { ...s.colors, ...(LINE_COLORS[s.colorScheme] || {}) };
     const hideable = s.toggle || (s.series.length > 1 && HIDEABLE_KINDS.has(s.kind));
     if (hideable) {
       const store = s.toggle ? hiddenSeries : legendHidden, key = s.toggle ? s.toggleKey : s.editKey;
@@ -2207,7 +2243,7 @@ function chartSpec(data){
     // Retirement changes and cumulative retired capacity can optionally be drawn below zero in
     // the figure. This display choice never changes the underlying table values.
     const retired=byStatus?series.filter(s=>s==='Retired'):($('#filter-status').value===(isChange?'Retired':'retired')?'all':null);
-    spec={...base,kind:'lines',timeSeries:true,retirementSeries:retired,displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:byStatus?(isChange?'Changes':'Statuses'):'Regions',defaultMode:byStatus?'stacked':'line',editKey:`${view}:${byStatus?'statuses':'regions'}`,
+    spec={...base,kind:'lines',timeSeries:true,retirementSeries:retired,colorScheme:byStatus?(isChange?'changes':'statuses'):null,displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:byStatus?(isChange?'Changes':'Statuses'):'Regions',defaultMode:byStatus?'stacked':'line',editKey:`${view}:${byStatus?'statuses':'regions'}`,
       title:byStatus?(isChange?`Coal ${noun} by status change, by ${annual?'year':'half-year'}`:`Coal ${noun} by status`):(isChange?`${statusText} coal ${noun}, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun}`),
       subtitle:[byStatus?data.compare.geography:'{series}',plantText,span,annual&&!isChange?'Annual (H2) values':''],
       tooltip:(i,p)=>{const summed=['stacked','combined','shares'].includes(p.displayMode),st=summed&&p.stackInfo,raw=p.rows?.[i]?.values||rows[i].values,names=(st?st.series:series).filter(s=>!p.activeSeries||p.activeSeries.includes(s));
