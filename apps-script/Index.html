@@ -624,7 +624,7 @@ function gridPlot(spec, x0, y0, w) {
   const regions = [], where = [];
   cells.forEach((h, c) => h.regions.forEach((r, i) => { regions.push(r); where.push([c, i]); }));
   const at = (k, fn) => cells[where[k][0]][fn](where[k][1]);
-  const hover = { regions, rowIndex: (k) => where[k][1] };
+  const hover = { regions, rowIndex: (k) => where[k][1], seriesName: (k) => series[where[k][0]] };
   if (cells[0]?.guide) { hover.guide = (k) => at(k, 'guide'); hover.dots = (k) => at(k, 'dots'); } else hover.band = (k) => at(k, 'band');
   return { height: y - y0 + rowH, svg, hover };
 }
@@ -964,7 +964,8 @@ function renderChart(panel, spec) {
         g += `<rect x="${r1(b.x)}" y="${r1(b.y)}" width="${r1(b.w)}" height="${r1(b.h)}" fill="#002430" fill-opacity=".07"/>`;
       }
       layer.innerHTML = g;
-      let html = spec.tooltip ? spec.tooltip(fig.hover.rowIndex ? fig.hover.rowIndex(i) : i, prepared) : '';
+      const tooltipSpec = fig.hover.seriesName ? { ...prepared, activeSeries: [fig.hover.seriesName(i)] } : prepared;
+      let html = spec.tooltip ? spec.tooltip(fig.hover.rowIndex ? fig.hover.rowIndex(i) : i, tooltipSpec) : '';
       for (const [key, label] of Object.entries(prepared.seriesLabels || {})) html = html.replaceAll(`<span>${key}</span>`, `<span>${esc(label)}</span>`);
       tooltip.innerHTML = html;
       tooltip.hidden = !tooltip.innerHTML;
