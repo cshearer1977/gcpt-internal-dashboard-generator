@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.16';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.16';
+import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.18';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.18';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.16',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.18',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -212,7 +212,7 @@ function chartSpec(data){
     const structure=byStatus?partitionStructure(series,rows,statusMembers(data.compare),'statuses'):regionStructure(series,rows);
     spec={...base,kind:'lines',displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:byStatus?(isChange?'Changes':'Statuses'):'Regions',defaultMode:byStatus?'stacked':'line',editKey:`${view}:${byStatus?'statuses':'regions'}`,
       title:byStatus?(isChange?`Coal ${noun} by status change, by ${annual?'year':'half-year'}`:`Coal ${noun} by status`):(isChange?`${statusText} coal ${noun}, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun}`),
-      subtitle:[byStatus?data.compare.geography:(geos.length<=4?geos.join(', '):`${geos.length} regions`),plantText,span,annual&&!isChange?'Annual (H2) values':''],
+      subtitle:[byStatus?data.compare.geography:'{series}',plantText,span,annual&&!isChange?'Annual (H2) values':''],
       tooltip:(i,p)=>{const summed=['stacked','combined'].includes(p.displayMode),st=summed&&p.stackInfo,src=st?st.rows[i].values:rows[i].values,names=(st?st.series:series).filter(s=>!p.activeSeries||p.activeSeries.includes(s));
         const items=names.map((s,j)=>({name:s,value:src[s],color:p.colors[s]||(st&&p.baseColors?.[st.base[j]])||'#016B83'})).sort((a,b)=>(Number(b.value)||0)-(Number(a.value)||0));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);
         return tooltipTable(rows[i].label,items,unit)+(summed&&items.length>1?`<div class="tip-total">Total <b>${formatValue(total)} ${unit}</b></div>`:'')+(st?st.parents.map(g=>`<div class="tip-note">${g} in full: ${formatValue(rows[i].values[g])} ${unit}</div>`).join(''):'');}};

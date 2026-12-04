@@ -112,7 +112,8 @@ function linePlot(spec, x0, y0, w) {
   const series = spec.activeSeries || spec.series, name = (s) => spec.seriesLabels?.[s] ?? s;
   const n = rows.length, h = spec.plotHeight || 340;
   const vals = rows.flatMap((r) => series.map((s) => Number(r.values[s]) || 0));
-  const { ticks, step, lo, hi } = niceTicks(Math.min(0, ...vals), Math.max(0, ...vals), 5, spec.integer);
+  const [dMin, dMax] = spec.yDomain || [Math.min(0, ...vals), Math.max(0, ...vals)];
+  const { ticks, step, lo, hi } = niceTicks(dMin, dMax, spec.tickCount || 5, spec.integer);
   const decimals = spec.integer ? 0 : decimalsFor(step);
   const axisW = Math.max(...ticks.map((t) => textWidth(formatValue(t, decimals), 16))) + 12;
   const last = (s) => Number(rows.at(-1)?.values[s]) || 0;
@@ -124,7 +125,7 @@ function linePlot(spec, x0, y0, w) {
   const x = (i) => r1(n === 1 ? left + pw / 2 : left + (i * pw) / (n - 1));
   const y = (v) => top + ((hi - v) / (hi - lo)) * h;
   const slot = n > 1 ? pw / (n - 1) : pw;
-  let svg = `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
+  let svg = spec.hideYTitle ? '' : `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
   svg += yAxis(x0, left, left + pw, y, ticks, decimals);
   if (lo !== 0 && hi !== 0 && !ticks.includes(0)) svg += `<line class="axis-zero" x1="${left}" x2="${left + pw}" y1="${r1(y(0))}" y2="${r1(y(0))}"/>`;
   const labels = rows.map((r) => String(r.label));
@@ -170,7 +171,8 @@ function columnPlot(spec, x0, y0, w) {
   });
   else if (kind === 'grouped') vals = rows.flatMap((r) => stackSeries.map((s) => Number(r.values[s]) || 0));
   else vals = rows.map((r) => (spec.signed ? Number(r.value) || 0 : Math.abs(Number(r.value) || 0)));
-  const { ticks, step, lo, hi } = niceTicks(Math.min(0, ...vals), Math.max(0, ...vals), 5, spec.integer);
+  const [dMin, dMax] = spec.yDomain || [Math.min(0, ...vals), Math.max(0, ...vals)];
+  const { ticks, step, lo, hi } = niceTicks(dMin, dMax, spec.tickCount || 5, spec.integer);
   const decimals = spec.integer ? 0 : decimalsFor(step);
   const axisW = Math.max(...ticks.map((t) => textWidth(formatValue(t, decimals), 16))) + 12;
   const top = y0 + 30, left = x0 + axisW, pw = Math.max(80, w - axisW - 8);
@@ -182,7 +184,7 @@ function columnPlot(spec, x0, y0, w) {
     return hh > 0 ? `<rect x="${r1(xc - ww / 2)}" y="${r1(yy)}" width="${r1(ww)}" height="${r1(Math.max(hh, 0.5))}" fill="${color}"/>` : '';
   };
   const k = Math.max(stackSeries.length, 1), groupW = Math.min(band * 0.84, Math.max(bw, 22 * k)), sub = groupW / k;
-  let svg = `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
+  let svg = spec.hideYTitle ? '' : `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
   svg += yAxis(x0, left, left + pw, y, ticks, decimals);
   (spec.markers || []).forEach((m) => {
     const i = rows.findIndex((r) => String(r.label) === String(m.year));
@@ -309,7 +311,49 @@ function rankTablePlot(spec, x0, y0, w) {
   return { height, svg, hover: { regions: [] } };
 }
 
-const PLOTS = { 'rank-table': rankTablePlot, lines: linePlot, bar: columnPlot, mixed: columnPlot, 'stacked-v': columnPlot, grouped: columnPlot, hbar: hbarPlot, 'stacked-h': hbarPlot };
+// Small multiples: one panel per region or status (lines or bars), on a shared or independent
+// scale, each titled with its (possibly renamed) series name.
+function gridPlot(spec, x0, y0, w) {
+  const series = spec.activeSeries || spec.series, n = series.length;
+  const cols = n <= 1 ? 1 : n <= 4 ? 2 : 3, gapX = 36, gapY = 22;
+  const cw = (w - gapX * (cols - 1)) / cols;
+  const label = (s) => spec.seriesLabels?.[s] ?? s;
+  const value = (r, s) => Number(r.values[s]) || 0;
+  let domain = null;
+  if (spec.gridScale !== 'independent') {
+    const vals = spec.rows.flatMap((r) => series.map((s) => value(r, s)));
+    domain = [Math.min(0, ...vals), Math.max(0, ...vals)];
+  }
+  let svg = '', y = y0, rowH = 0;
+  const cells = [];
+  series.forEach((s, k) => {
+    const col = k % cols;
+    if (col === 0 && k > 0) { y += rowH + gapY; rowH = 0; }
+    const cx = x0 + col * (cw + gapX);
+    const title = truncate(label(s), 16, 700, HEAD, cw - 8);
+    svg += `<text class="t-label" x="${r1(cx)}" y="${y + 16}" style="font-family:'${HEAD}',sans-serif;font-size:16px;font-weight:700">${esc(title)}</text>`;
+    if (spec._editable) svg += `<rect class="legend-rename" data-field="legend" data-series="${esc(s)}" x="${r1(cx - 3)}" y="${y - 2}" width="${r1(textWidth(title, 16, 700, HEAD) + 8)}" height="24"><title>Click to rename</title></rect>`;
+    const line = spec.gridChart === 'line';
+    const sub = {
+      ...spec, kind: line ? 'lines' : 'bar', series: [s], activeSeries: [s], markers: [],
+      rows: line ? spec.rows : spec.rows.map((r) => ({ ...r, value: value(r, s) })),
+      signed: true, barColor: spec.colors[s], plotHeight: spec.cellPlotHeight || (cols === 3 ? 150 : 180),
+      yDomain: domain, hideYTitle: true, tickCount: 4,
+    };
+    const plot = (line ? linePlot : columnPlot)(sub, cx, y, cw);
+    svg += plot.svg;
+    cells.push(plot.hover);
+    rowH = Math.max(rowH, plot.height);
+  });
+  const regions = [], where = [];
+  cells.forEach((h, c) => h.regions.forEach((r, i) => { regions.push(r); where.push([c, i]); }));
+  const at = (k, fn) => cells[where[k][0]][fn](where[k][1]);
+  const hover = { regions, rowIndex: (k) => where[k][1] };
+  if (cells[0]?.guide) { hover.guide = (k) => at(k, 'guide'); hover.dots = (k) => at(k, 'dots'); } else hover.band = (k) => at(k, 'band');
+  return { height: y - y0 + rowH, svg, hover };
+}
+
+const PLOTS = { grid: gridPlot, 'rank-table': rankTablePlot, lines: linePlot, bar: columnPlot, mixed: columnPlot, 'stacked-v': columnPlot, grouped: columnPlot, hbar: hbarPlot, 'stacked-h': hbarPlot };
 
 // ---------- figure frame ----------
 
@@ -373,7 +417,7 @@ export function buildFigure(spec, width, { exportMode = false, logoHref = LOGO_U
     y = ly + 18;
   }
   y += 24;
-  const plot = PLOTS[spec.kind](spec, P, y, inner);
+  const plot = PLOTS[spec.kind]({ ...spec, _editable: editable }, P, y, inner);
   body += plot.svg;
   y += plot.height;
   // Footer: source and notes on the left, GEM logo bottom right.
@@ -407,6 +451,8 @@ function withOverrides(spec) {
 // Line / bar display for multi-series time charts, in the spirit of Ember's
 // combined / stacked / separated options. Chosen per view and kept across filter changes.
 const displayModes = new Map(); // editKey -> 'line' | 'separate' | 'stacked' | 'combined'
+const gridLayouts = new Map(); // editKey -> { grid: boolean, scale: 'same' | 'independent' }
+function gridState(spec) { return gridLayouts.get(spec.editKey) || { grid: false, scale: 'same' }; }
 function displayMode(spec) {
   const chosen = displayModes.get(spec.editKey) || spec.defaultMode || 'line';
   const several = (spec.series || []).length > 1;
@@ -415,7 +461,9 @@ function displayMode(spec) {
 }
 function applyDisplayMode(spec) {
   if (!spec.displayModes) return spec;
-  const mode = displayMode(spec), several = spec.series.length > 1;
+  const mode = displayMode(spec), several = spec.series.length > 1, layout = gridState(spec);
+  // Grid: one panel per series; separate/stacked/combined do not apply.
+  if (layout.grid && several) return { ...spec, kind: 'grid', displayMode: 'grid', gridChart: mode === 'line' ? 'line' : 'bar', gridScale: layout.scale };
   if (mode === 'line') return { ...spec, displayMode: mode };
   let base = { ...spec, displayMode: mode, legendFromSeries: several };
   if ((mode === 'stacked' || mode === 'combined') && spec.stack) {
@@ -512,9 +560,16 @@ function resolveSpec(spec) { return withOverrides(autoSpec(spec)); }
 
 function displayControls(spec) {
   if (!spec.displayModes) return '';
-  const mode = displayMode(spec), several = spec.series.length > 1, isBar = mode !== 'line';
+  const mode = displayMode(spec), several = spec.series.length > 1, isBar = mode !== 'line', layout = gridState(spec), grid = layout.grid && several;
   const btn = (value, label, active, disabled = false, title = '') => `<button type="button" data-mode="${value}" class="${active ? 'active' : ''}"${disabled ? ' disabled' : ''}${title ? ` title="${esc(title)}"` : ''}>${label}</button>`;
-  let html = `<div class="chart-display"><span class="chart-display-label">Chart</span><div class="chart-seg">${btn('line', 'Line', !isBar)}${btn('bar', 'Bar', isBar)}</div>`;
+  const opt = (attr, value, label, active) => `<button type="button" ${attr}="${value}" class="${active ? 'active' : ''}">${label}</button>`;
+  let html = '<div class="chart-display">';
+  if (several) html += `<span class="chart-display-label">Layout</span><div class="chart-seg">${opt('data-layout', 'single', 'Single', !grid)}${opt('data-layout', 'grid', 'Grid', grid)}</div>`;
+  html += `<span class="chart-display-label">Chart</span><div class="chart-seg">${btn('line', 'Line', !isBar)}${btn('bar', 'Bar', isBar)}</div>`;
+  if (grid) {
+    html += `<span class="chart-display-label">Scale</span><div class="chart-seg">${opt('data-scale', 'same', 'Same', layout.scale !== 'independent')}${opt('data-scale', 'independent', 'Independent', layout.scale === 'independent')}</div></div>`;
+    return html;
+  }
   if (isBar && several) {
     const blocked = spec.stackBlocked;
     html += `<span class="chart-display-label">${esc(spec.seriesNoun || 'Regions')}</span><div class="chart-seg">${btn('separate', 'Separate', mode === 'separate')}${btn('stacked', 'Stacked', mode === 'stacked', !!blocked, blocked)}${btn('combined', 'Combined', mode === 'combined', !!blocked, blocked)}</div>`;
@@ -529,7 +584,7 @@ const observed = new WeakMap();
 // renamed categories, and categories hidden on charts without their own legend toggles.
 const legendLabels = new Map(); // editKey -> { series name: label }
 const legendHidden = new Map(); // editKey -> Set of hidden series
-const HIDEABLE_KINDS = new Set(['lines', 'grouped', 'stacked-v', 'stacked-h']);
+const HIDEABLE_KINDS = new Set(['lines', 'grouped', 'stacked-v', 'stacked-h', 'grid']);
 const capitalize = (name) => String(name).charAt(0).toUpperCase() + String(name).slice(1);
 
 function prepare(spec) {
@@ -552,8 +607,14 @@ function prepare(spec) {
       });
       // Lines name themselves at their ends (up to six); the legend is then only an on-screen control.
       if (s.kind === 'lines') s.legendScreenOnly = s.activeSeries.length > 1 && s.activeSeries.length <= 6;
+      if (s.kind === 'grid') s.legendScreenOnly = true; // each panel is titled with its series
     } else if (s.legendFromSeries) s.legend = s.series.map((name) => ({ name, defaultLabel: name, label: named(name), color: s.colors[name] }));
   } else s.colors = { ...(s.colors || {}) };
+  // "{series}" in an automatic subtitle lists the series actually shown, under their current names.
+  if (typeof s.subtitle === 'string' && s.subtitle.includes('{series}')) {
+    const shown = (s.activeSeries || s.series || []).map((x) => named(x));
+    s.subtitle = s.subtitle.replace('{series}', shown.length <= 4 ? shown.join(', ') : `${shown.length} regions`);
+  }
   if (s.legend && !s.hideable) s.legend = s.legend.map((item) => ({ ...item, defaultLabel: item.defaultLabel ?? item.label ?? item.name, label: named(item.name, item.label ?? item.name) }));
   return s;
 }
@@ -600,6 +661,13 @@ export function renderChart(panel, spec) {
     hiddenPlaces.set(spec.editKey, event.target.checked);
     renderChart(panel, spec);
   });
+  panel.querySelectorAll('.chart-display button[data-layout], .chart-display button[data-scale]').forEach((button) => button.addEventListener('click', () => {
+    const layout = { ...gridState(spec) };
+    if (button.dataset.layout) layout.grid = button.dataset.layout === 'grid';
+    if (button.dataset.scale) layout.scale = button.dataset.scale;
+    gridLayouts.set(spec.editKey, layout);
+    renderChart(panel, spec);
+  }));
   panel.querySelectorAll('.chart-display button[data-mode]').forEach((button) => button.addEventListener('click', () => {
     let mode = button.dataset.mode;
     if (mode === 'bar') mode = displayModes.get(`${spec.editKey}:lastBar`) || 'separate';
@@ -620,7 +688,7 @@ export function renderChart(panel, spec) {
         g += `<rect x="${r1(b.x)}" y="${r1(b.y)}" width="${r1(b.w)}" height="${r1(b.h)}" fill="#002430" fill-opacity=".07"/>`;
       }
       layer.innerHTML = g;
-      let html = spec.tooltip ? spec.tooltip(i, prepared) : '';
+      let html = spec.tooltip ? spec.tooltip(fig.hover.rowIndex ? fig.hover.rowIndex(i) : i, prepared) : '';
       for (const [key, label] of Object.entries(prepared.seriesLabels || {})) html = html.replaceAll(`<span>${key}</span>`, `<span>${esc(label)}</span>`);
       tooltip.innerHTML = html;
       tooltip.hidden = !tooltip.innerHTML;
@@ -690,7 +758,7 @@ function openTextEditor(panel, spec, target, prepared) {
       else labels[seriesName] = value;
       legendLabels.set(spec.editKey, labels);
     } else if (save) {
-      const value = input.value.trim(), auto = autoSpec(spec)[field] || '';
+      const value = input.value.trim(), auto = prepare(autoSpec(spec))[field] || '';
       const current = { ...(textOverrides.get(spec.editKey) || {}) };
       // An empty title or source line falls back to the automatic one; an empty subtitle removes it.
       if ((field !== 'subtitle' && !value) || value === auto) delete current[field];
