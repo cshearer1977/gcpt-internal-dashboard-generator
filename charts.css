@@ -78,3 +78,11 @@
 #dashboard .visual-grid .table-panel { order: 1; grid-column: 1; }
 .chart-check { display: inline-flex; align-items: center; gap: 6px; font: 600 .95rem "Barlow Semi Condensed", sans-serif; color: #3a4a50; cursor: pointer; }
 .chart-check input { width: 16px; height: 16px; accent-color: #016b83; }
+
+/* Sortable data tables */
+#table-panel th.sortable { cursor: pointer; user-select: none; }
+#table-panel th.sortable:hover, #table-panel th.sortable:focus-visible { background: #e3ecee; outline: none; }
+#table-panel th.sortable::after { content: "↕"; margin-left: 5px; color: #a3adb0; font-size: .85em; }
+#table-panel th[aria-sort="descending"]::after { content: "▼"; color: #016b83; }
+#table-panel th[aria-sort="ascending"]::after { content: "▲"; color: #016b83; }
+#table-panel .table-hint { margin-left: 8px; color: #5d6c71; font: 400 .85rem "Barlow Semi Condensed", sans-serif; }

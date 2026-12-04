@@ -169,6 +169,14 @@ footer { color: var(--ink); }
 .chart-check { display: inline-flex; align-items: center; gap: 6px; font: 600 .95rem "Barlow Semi Condensed", sans-serif; color: #3a4a50; cursor: pointer; }
 .chart-check input { width: 16px; height: 16px; accent-color: #016b83; }
 
+/* Sortable data tables */
+#table-panel th.sortable { cursor: pointer; user-select: none; }
+#table-panel th.sortable:hover, #table-panel th.sortable:focus-visible { background: #e3ecee; outline: none; }
+#table-panel th.sortable::after { content: "↕"; margin-left: 5px; color: #a3adb0; font-size: .85em; }
+#table-panel th[aria-sort="descending"]::after { content: "▼"; color: #016b83; }
+#table-panel th[aria-sort="ascending"]::after { content: "▲"; color: #016b83; }
+#table-panel .table-hint { margin-left: 8px; color: #5d6c71; font: 400 .85rem "Barlow Semi Condensed", sans-serif; }
+
 </style>
 <!-- END GENERATED CHART CSS -->
 </head>
@@ -1002,6 +1010,69 @@ function buildRegionOptions(geographies, countries = [], defaults = ['Global']) 
   wrap.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && details.open) { details.open = false; details.querySelector('summary')?.focus(); }
   });
+}
+
+// ---------- sortable data tables ----------
+// Click a column heading to sort: numbers start highest-first, text A–Z; click again to reverse.
+// "Total…" rows stay pinned at the bottom. The last sort is reapplied when the same table is
+// redrawn (e.g. after a filter change). Country rankings is skipped: its two side-by-side
+// rankings would be scrambled by re-ordering rows.
+const tableSorts = new Map(); // header signature -> { index, dir }
+function cellValue(cell) {
+  const text = (cell?.textContent || '').trim();
+  if (!text || text === '—') return null;
+  if (/^[-+]?[\d,]*\.?\d+%?$/.test(text)) return Number(text.replace(/[,%]/g, ''));
+  return text;
+}
+function sortTableRows(table, index, dir) {
+  const tbody = table.tBodies[0];
+  if (!tbody) return;
+  const rows = [...tbody.rows];
+  const pinned = rows.filter((r) => /^total\b/i.test((r.cells[0]?.textContent || '').trim()));
+  const body = rows.filter((r) => !pinned.includes(r));
+  body.sort((a, b) => {
+    const x = cellValue(a.cells[index]), y = cellValue(b.cells[index]);
+    if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1; // blanks last
+    const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
+    return dir === 'asc' ? c : -c;
+  });
+  tbody.append(...body, ...pinned);
+  [...table.tHead.rows[0].cells].forEach((th, i) => th.setAttribute('aria-sort', i === index ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'));
+}
+function enhanceTable(panel) {
+  const table = panel.querySelector('table');
+  if (!table || table.dataset.sortable || !table.tHead || panel.closest('.status-rank-layout')) return;
+  table.dataset.sortable = '1';
+  const heads = [...table.tHead.rows[0].cells], signature = heads.map((th) => th.textContent).join('|');
+  const heading = panel.querySelector('h3');
+  if (heading && !heading.querySelector('.table-hint')) heading.insertAdjacentHTML('beforeend', ' <span class="table-hint">Click a column heading to sort</span>');
+  heads.forEach((th, index) => {
+    th.classList.add('sortable');
+    th.tabIndex = 0;
+    th.setAttribute('aria-sort', 'none');
+    th.title = 'Sort by this column';
+    const sort = () => {
+      const current = tableSorts.get(signature);
+      const numeric = [...table.tBodies[0].rows].some((r) => typeof cellValue(r.cells[index]) === 'number');
+      const dir = current?.index === index ? (current.dir === 'desc' ? 'asc' : 'desc') : numeric ? 'desc' : 'asc';
+      tableSorts.set(signature, { index, dir });
+      sortTableRows(table, index, dir);
+    };
+    th.addEventListener('click', sort);
+    th.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); sort(); } });
+  });
+  const saved = tableSorts.get(signature);
+  if (saved && saved.index < heads.length) sortTableRows(table, saved.index, saved.dir);
+}
+function watchTables() {
+  const panel = document.getElementById('table-panel');
+  if (!panel) return;
+  new MutationObserver(() => enhanceTable(panel)).observe(panel, { childList: true });
+  enhanceTable(panel);
+}
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchTables);
+  else watchTables();
 }
 
 /* END GENERATED CHART JS */
