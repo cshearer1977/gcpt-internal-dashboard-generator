@@ -37,6 +37,30 @@ function ensureCompareControls() {
   const regions = controlsEl('multi-geography-wrap');
   (regions || compare).after(picker);
 
+  // Single-region picker for Statuses mode: same grouped, searchable list as the regions picker,
+  // but choosing a region replaces the current one. It drives the app's own #filter-geography.
+  const single = document.createElement('div');
+  single.id = 'single-region-wrap';
+  single.className = 'multi-region-picker single-region-picker';
+  single.hidden = true;
+  single.innerHTML = '<span>Region</span><details><summary id="single-region-summary">Global</summary><div id="single-region-options" class="region-checkboxes"></div></details>';
+  picker.before(single);
+  wirePickerClose(single);
+  const singleBox = controlsEl('single-region-options');
+  singleBox.addEventListener('change', (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.type !== 'radio') return;
+    const select = controlsEl('filter-geography');
+    if (select) { select.value = input.value; select.dispatchEvent(new Event('change', { bubbles: true })); }
+    controlsEl('single-region-summary').textContent = input.value;
+    single.querySelector('details').open = false;
+  });
+  single.querySelector('details').addEventListener('toggle', (event) => {
+    const search = singleBox.querySelector('.region-search');
+    if (event.target.open) { syncSingleRegion(); search?.focus(); }
+    else if (search && search.value) { search.value = ''; search.dispatchEvent(new Event('input')); }
+  });
+
   compare.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-compare]');
     if (!button || !compareView) return;
@@ -47,9 +71,7 @@ function ensureCompareControls() {
     compareRerender?.();
   });
 
-  const details = picker.querySelector('details');
-  document.addEventListener('pointerdown', (event) => { if (details.open && !picker.contains(event.target)) details.open = false; });
-  picker.addEventListener('keydown', (event) => { if (event.key === 'Escape' && details.open) { details.open = false; details.querySelector('summary')?.focus(); } });
+  wirePickerClose(picker);
   controlsEl('multi-status-options').addEventListener('change', (event) => {
     const input = event.target;
     if (!(input instanceof HTMLInputElement) || input.type !== 'checkbox' || !compareView) return;
@@ -61,6 +83,60 @@ function ensureCompareControls() {
     updateStatusSummary();
     compareRerender?.();
   });
+}
+
+// Close a dropdown picker on a click outside it or on Escape.
+function wirePickerClose(wrap) {
+  const details = wrap.querySelector('details');
+  document.addEventListener('pointerdown', (event) => { if (details.open && !wrap.contains(event.target)) details.open = false; });
+  wrap.addEventListener('keydown', (event) => { if (event.key === 'Escape' && details.open) { details.open = false; details.querySelector('summary')?.focus(); } });
+}
+
+const plainName = (text) => String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const htmlText = (text) => String(text ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+// Same grouping as the regions picker: regions and groups (Global first, then A–Z), countries
+// and areas, then provinces and states.
+function buildSingleRegionOptions(metadata) {
+  const box = controlsEl('single-region-options');
+  const geographies = metadata.geographies || [], key = geographies.join('|');
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  const countries = new Set(metadata.countries || []), byName = (a, b) => a.localeCompare(b), isSub = (g) => g.includes(' — ');
+  const top = geographies.includes('Global') ? ['Global'] : [];
+  const groups = countries.size
+    ? [['Regions and groups', [...top, ...geographies.filter((g) => g !== 'Global' && !countries.has(g) && !isSub(g)).sort(byName)]],
+       ['Countries and areas', geographies.filter((g) => countries.has(g)).sort(byName)],
+       ['Provinces and states', geographies.filter(isSub).sort(byName)]]
+    : [['', [...top, ...geographies.filter((g) => g !== 'Global').sort(byName)]]];
+  box.innerHTML = '<div class="region-picker-head"><input type="search" class="region-search" placeholder="Type to search regions and countries" aria-label="Search regions and countries" autocomplete="off"></div>'
+    + `<div class="region-list">${groups.filter(([, list]) => list.length).map(([title, list]) => `<div class="region-group">${title ? `<div class="region-group-title">${title}</div>` : ''}${list.map((g) => `<label data-search="${htmlText(plainName(g))}"><input type="radio" name="single-region" value="${htmlText(g)}"> ${htmlText(g)}</label>`).join('')}</div>`).join('')}</div>`
+    + '<p class="region-empty" hidden>No regions or countries match.</p>';
+  const search = box.querySelector('.region-search'), empty = box.querySelector('.region-empty');
+  search.addEventListener('change', (event) => event.stopPropagation());
+  search.addEventListener('input', () => {
+    const q = plainName(search.value.trim());
+    let any = false;
+    box.querySelectorAll('.region-group').forEach((section) => {
+      let shown = 0;
+      section.querySelectorAll('label').forEach((label) => { const match = !q || label.dataset.search.includes(q); label.hidden = !match; if (match) shown++; });
+      section.hidden = !shown;
+      if (shown) any = true;
+    });
+    empty.hidden = any;
+  });
+  search.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    box.querySelector('.region-list label:not([hidden]) input')?.click();
+  });
+}
+
+function syncSingleRegion() {
+  const value = controlsEl('filter-geography')?.value || 'Global';
+  const summary = controlsEl('single-region-summary');
+  if (summary) summary.textContent = value;
+  document.querySelectorAll('#single-region-options input[type="radio"]').forEach((input) => { input.checked = input.value === value; });
 }
 
 function statusChoices(view, metadata) {
@@ -104,10 +180,10 @@ function updateStatusSummary() {
 
 function applyCompareVisibility() {
   const applicable = COMPARE_VIEWS.includes(compareView);
-  const compare = controlsEl('compare-wrap'), picker = controlsEl('multi-status-wrap');
+  const compare = controlsEl('compare-wrap'), picker = controlsEl('multi-status-wrap'), single = controlsEl('single-region-wrap');
   if (!compare || !picker) return;
   compare.hidden = !applicable;
-  if (!applicable) { picker.hidden = true; return; }
+  if (!applicable) { picker.hidden = true; if (single) single.hidden = true; return; }
   const state = compareState[compareView], statuses = state.mode === 'statuses';
   compare.querySelectorAll('button[data-compare]').forEach((b) => b.classList.toggle('active', b.dataset.compare === state.mode));
   compare.querySelector('button[data-compare="statuses"]').textContent = compareView === 'status_changes' ? 'Changes' : 'Statuses';
@@ -115,7 +191,10 @@ function applyCompareVisibility() {
   const set = (id, hidden) => { const el = controlsEl(id); if (el) el.hidden = hidden; };
   set('multi-geography-wrap', statuses);
   set('status-filter-wrap', statuses);
-  set('geography-filter-wrap', !statuses);
+  // Statuses mode uses the searchable single-region picker in place of the plain region select.
+  set('geography-filter-wrap', true);
+  if (single) single.hidden = !statuses;
+  if (statuses) syncSingleRegion();
 }
 
 // Called by the app at the end of setView, after it has set the usual filter visibility.
@@ -129,6 +208,7 @@ export function syncCompareControls(view, metadata, rerender) {
     compareState[view].statuses = compareState[view].statuses.filter((s) => valid.includes(s));
     if (!compareState[view].statuses.length && valid.length) compareState[view].statuses = [valid[0]];
     buildStatusOptions(view, metadata);
+    buildSingleRegionOptions(metadata);
   }
   applyCompareVisibility();
 }
