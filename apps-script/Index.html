@@ -567,7 +567,10 @@ function columnPlot(spec, x0, y0, w) {
     return { ...r, values: Object.fromEntries(stackSeries.map((s) => [s, total ? (Math.abs(Number(r.values[s]) || 0) / total) * 100 : 0])) };
   });
   const n = rows.length, h = spec.plotHeight || 340;
-  const shade = (i, color) => (spec.highlightLatest && i === n - 1 ? lighten(color) : color);
+  // Highlight latest lightens the last period's bars, except where a lighter tint already means
+  // something (retirements in region panels): there a grey band sits behind the period instead.
+  const bandHighlight = !!(spec.highlightLatest && spec.measureOf);
+  const shade = (i, color) => (spec.highlightLatest && !bandHighlight && i === n - 1 ? lighten(color) : color);
   let vals;
   if (kind === 'mixed') vals = rows.flatMap((r) => [Number(r.added) || 0, Number(r.retired) || 0, Number(r.net) || 0]);
   else if (kind === 'stacked-v') vals = rows.flatMap((r) => {
@@ -627,6 +630,7 @@ function columnPlot(spec, x0, y0, w) {
     const ly = hi <= 0 ? top + h - 8 - (m.kind === 'netzero' ? 20 : 0) : top + 16 + (m.kind === 'netzero' ? 20 : 0);
     svg += `<line x1="${mx}" x2="${mx}" y1="${top}" y2="${top + h}" stroke="${c}" stroke-width="1.5" stroke-dasharray="5 4"/><text class="t-label" x="${flip ? mx - 6 : mx + 6}" y="${ly}" text-anchor="${flip ? 'end' : 'start'}" fill="${c}" style="fill:${c}">${esc(label)}</text>`;
   });
+  if (bandHighlight && n) svg += `<rect x="${r1(left + band * (n - 1))}" y="${top}" width="${r1(band)}" height="${h}" fill="#e6ebec"/>`;
   rows.forEach((r, i) => {
     if (kind === 'mixed') svg += rect(i, 0, Number(r.added) || 0, shade(i, colors.Added)) + rect(i, 0, Number(r.retired) || 0, shade(i, colors.Retired));
     else if (kind === 'stacked-v') {
