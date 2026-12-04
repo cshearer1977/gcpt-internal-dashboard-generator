@@ -308,6 +308,19 @@ const SEMANTIC = {
 };
 const MARKER_COLORS = { phaseout: '#7F142A', netzero: '#4A57A8' };
 
+// Lighter tint of a colour (for highlighting the latest period) and a readable text colour on it.
+function lighten(hex, amount = 0.42) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex));
+  if (!m) return hex;
+  const n = parseInt(m[1], 16), mix = (c) => Math.round(c + (255 - c) * amount);
+  return `#${[n >> 16, (n >> 8) & 255, n & 255].map((c) => mix(c).toString(16).padStart(2, '0')).join('')}`;
+}
+function textOn(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex));
+  if (!m) return '#FFFFFF';
+  const n = parseInt(m[1], 16), lum = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  return lum > 0.6 ? '#3A4A50' : '#FFFFFF';
+}
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const r1 = (n) => Math.round(n * 10) / 10;
 
@@ -406,6 +419,7 @@ function linePlot(spec, x0, y0, w) {
   if (lo !== 0 && hi !== 0 && !ticks.includes(0)) svg += `<line class="axis-zero" x1="${left}" x2="${left + pw}" y1="${r1(y(0))}" y2="${r1(y(0))}"/>`;
   const labels = rows.map((r) => String(r.label));
   svg += labelIndices(labels, slot).map((i) => `<text class="t-axis" x="${x(i)}" y="${top + h + 26}" text-anchor="middle">${esc(labels[i])}</text>`).join('');
+  if (spec.highlightLatest && n > 1) svg += `<rect x="${r1(x(n - 1) - slot / 2)}" y="${top}" width="${r1(slot / 2 + 6)}" height="${h}" fill="#E7EEF0"/>`;
   series.forEach((s) => {
     const pts = rows.map((r, i) => `${x(i)},${r1(y(Number(r.values[s]) || 0))}`).join(' ');
     svg += `<polyline fill="none" stroke="${colors[s]}" stroke-width="${series.length === 1 ? 3 : 2.5}" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/>`;
@@ -426,6 +440,12 @@ function linePlot(spec, x0, y0, w) {
       svg += `<circle cx="${ex}" cy="${ey}" r="4" fill="${colors[s]}"/><path d="M${ex + 6},${ey} L${ex + 12},${r1(ly)} L${ex + 18},${r1(ly)}" fill="none" stroke="${colors[s]}" stroke-width="1.5"/><text class="t-label" x="${ex + 22}" y="${r1(ly) + 5}" fill="${INK}">${esc(name(s))}</text>`;
     });
   }
+  // Value labels at the first point of each line, and at the last where the end label doesn't already give it.
+  if (spec.showValues && n > 1) series.forEach((s) => {
+    const first = Number(rows[0].values[s]) || 0, lastV = last(s);
+    svg += `<circle cx="${x(0)}" cy="${r1(y(first))}" r="3.5" fill="${colors[s]}"/><text class="t-value" x="${x(0) + 6}" y="${r1(y(first) - 8)}">${esc(formatValue(first))}</text>`;
+    if (series.length > 1) svg += `<text class="t-value" x="${x(n - 1) - 6}" y="${r1(y(lastV) - 8)}" text-anchor="end">${esc(formatValue(lastV))}</text>`;
+  });
   const hover = {
     regions: rows.map((_, i) => ({ x: x(i) - slot / 2, y: top, w: slot, h })),
     guide: (i) => ({ x: x(i), y1: top, y2: top + h }),
@@ -435,9 +455,16 @@ function linePlot(spec, x0, y0, w) {
 }
 
 function columnPlot(spec, x0, y0, w) {
-  const { rows, unit, colors, kind } = spec;
-  const n = rows.length, h = spec.plotHeight || 340;
+  const { unit, colors, kind } = spec;
   const stackSeries = spec.activeSeries || spec.series || [];
+  let rows = spec.rows;
+  // Shares: each period's shown series as a percentage of their total (so hiding one re-scales).
+  if (spec.percent) rows = rows.map((r) => {
+    const total = stackSeries.reduce((t, s) => t + Math.max(0, Number(r.values[s]) || 0), 0);
+    return { ...r, values: Object.fromEntries(stackSeries.map((s) => [s, total ? (Math.max(0, Number(r.values[s]) || 0) / total) * 100 : 0])) };
+  });
+  const n = rows.length, h = spec.plotHeight || 340;
+  const shade = (i, color) => (spec.highlightLatest && i === n - 1 ? lighten(color) : color);
   let vals;
   if (kind === 'mixed') vals = rows.flatMap((r) => [Number(r.added) || 0, Number(r.retired) || 0, Number(r.net) || 0]);
   else if (kind === 'stacked-v') vals = rows.flatMap((r) => {
@@ -460,6 +487,7 @@ function columnPlot(spec, x0, y0, w) {
     return hh > 0 ? `<rect x="${r1(xc - ww / 2)}" y="${r1(yy)}" width="${r1(ww)}" height="${r1(Math.max(hh, 0.5))}" fill="${color}"/>` : '';
   };
   const k = Math.max(stackSeries.length, 1), groupW = Math.min(band * 0.84, Math.max(bw, 22 * k)), sub = groupW / k;
+  const barValue = (r) => (spec.signed ? Number(r.value) || 0 : Math.abs(Number(r.value) || 0));
   let svg = spec.hideYTitle ? '' : `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
   svg += yAxis(x0, left, left + pw, y, ticks, decimals);
   (spec.markers || []).forEach((m) => {
@@ -471,17 +499,17 @@ function columnPlot(spec, x0, y0, w) {
     svg += `<line x1="${mx}" x2="${mx}" y1="${top}" y2="${top + h}" stroke="${c}" stroke-width="1.5" stroke-dasharray="5 4"/><text class="t-label" x="${flip ? mx - 6 : mx + 6}" y="${top + 16 + (m.kind === 'netzero' ? 20 : 0)}" text-anchor="${flip ? 'end' : 'start'}" fill="${c}" style="fill:${c}">${esc(label)}</text>`;
   });
   rows.forEach((r, i) => {
-    if (kind === 'mixed') svg += rect(i, 0, Number(r.added) || 0, colors.Added) + rect(i, 0, Number(r.retired) || 0, colors.Retired);
+    if (kind === 'mixed') svg += rect(i, 0, Number(r.added) || 0, shade(i, colors.Added)) + rect(i, 0, Number(r.retired) || 0, shade(i, colors.Retired));
     else if (kind === 'stacked-v') {
       // Positive values stack upward from zero and negative values downward.
       let pos = 0, neg = 0;
       stackSeries.forEach((s) => {
         const v = Number(r.values[s]) || 0;
-        if (v >= 0) { svg += rect(i, pos, pos + v, colors[s]); pos += v; } else { svg += rect(i, neg, neg + v, colors[s]); neg += v; }
+        if (v >= 0) { svg += rect(i, pos, pos + v, shade(i, colors[s])); pos += v; } else { svg += rect(i, neg, neg + v, shade(i, colors[s])); neg += v; }
       });
     } else if (kind === 'grouped') {
-      stackSeries.forEach((s, j) => { svg += rect(i, 0, Number(r.values[s]) || 0, colors[s], cx(i) - groupW / 2 + sub * (j + 0.5), Math.max(1, sub * (k > 1 ? 0.86 : 1))); });
-    } else svg += rect(i, 0, spec.signed ? Number(r.value) || 0 : Math.abs(Number(r.value) || 0), spec.barColor || colors.value || PALETTE[0]);
+      stackSeries.forEach((s, j) => { svg += rect(i, 0, Number(r.values[s]) || 0, shade(i, colors[s]), cx(i) - groupW / 2 + sub * (j + 0.5), Math.max(1, sub * (k > 1 ? 0.86 : 1))); });
+    } else svg += rect(i, 0, barValue(r), shade(i, spec.barColor || colors.value || PALETTE[0]));
   });
   if (kind === 'mixed') {
     const pts = rows.map((r, i) => `${r1(cx(i))},${r1(y(Number(r.net) || 0))}`).join(' ');
@@ -490,6 +518,42 @@ function columnPlot(spec, x0, y0, w) {
   }
   // Redraw the zero line on top of the bars so the baseline stays crisp.
   if (lo <= 0 && hi >= 0) svg += `<line class="axis-zero" x1="${left}" x2="${left + pw}" y1="${r1(y(0))}" y2="${r1(y(0))}"/>`;
+  // Value labels: every bar when they fit, otherwise just the latest period.
+  if (spec.showValues && kind !== 'mixed') {
+    const fmt = (v) => (spec.percent ? `${Math.round(v)}%` : formatValue(v));
+    const fits = (texts, room) => Math.max(0, ...texts.map((t) => textWidth(t, 13, 600))) <= room;
+    const label = (x, yy, text, fill = INK) => `<text class="t-value" x="${r1(x)}" y="${r1(yy)}" text-anchor="middle" style="fill:${fill}">${esc(text)}</text>`;
+    const atEnd = (x, v, text) => (v >= 0 ? label(x, y(v) - 5, text) : label(x, y(v) + 14, text));
+    if (kind === 'bar') {
+      const texts = rows.map((r) => fmt(barValue(r))), all = fits(texts, band - 2);
+      rows.forEach((r, i) => { if (all || i === n - 1) svg += atEnd(cx(i), barValue(r), texts[i]); });
+    } else if (kind === 'grouped') {
+      const texts = rows.map((r) => stackSeries.map((s) => fmt(Number(r.values[s]) || 0))), all = fits(texts.flat(), sub);
+      rows.forEach((r, i) => {
+        if (!all && i !== n - 1) return;
+        stackSeries.forEach((s, j) => { svg += atEnd(cx(i) - groupW / 2 + sub * (j + 0.5), Number(r.values[s]) || 0, texts[i][j]); });
+      });
+    } else if (kind === 'stacked-v') {
+      rows.forEach((r, i) => {
+        let pos = 0, neg = 0;
+        stackSeries.forEach((s) => {
+          const v = Number(r.values[s]) || 0, base = v >= 0 ? pos : neg, text = fmt(v);
+          const hh = Math.abs(y(base) - y(base + v));
+          if (v && hh >= 16 && textWidth(text, 13, 600) <= bw - 4) svg += label(cx(i), (y(base) + y(base + v)) / 2 + 4.5, text, textOn(shade(i, colors[s])));
+          if (v >= 0) pos += v; else neg += v;
+        });
+      });
+      if (!spec.percent) {
+        const totals = rows.map((r) => stackSeries.reduce((t, s) => t + (Number(r.values[s]) || 0), 0)), texts = totals.map((t) => fmt(t)), all = fits(texts, band - 2);
+        rows.forEach((r, i) => {
+          if (!all && i !== n - 1) return;
+          let pos = 0, neg = 0;
+          stackSeries.forEach((s) => { const v = Number(r.values[s]) || 0; if (v >= 0) pos += v; else neg += v; });
+          svg += totals[i] >= 0 ? label(cx(i), y(pos) - 5, texts[i]) : label(cx(i), y(neg) + 14, texts[i]);
+        });
+      }
+    }
+  }
   const labels = rows.map((r) => String(r.label));
   svg += labelIndices(labels, band).map((i) => `<text class="t-axis" x="${r1(cx(i))}" y="${top + h + 26}" text-anchor="middle">${esc(labels[i])}</text>`).join('');
   const hover = { regions: rows.map((_, i) => ({ x: left + band * i, y: top, w: band, h })), band: (i) => ({ x: left + band * i, y: top, w: band, h }) };
@@ -642,6 +706,7 @@ function svgStyle(fontCss = '') {
 .t-axis-title{font-family:'${BODY}',sans-serif;font-size:16px;font-weight:600;fill:${INK}}
 .t-label{font-family:'${BODY}',sans-serif;font-size:16px;font-weight:600;fill:${INK}}
 .t-legend{font-family:'${BODY}',sans-serif;font-size:16px;font-weight:400;fill:${INK}}
+.t-value{font-family:'${BODY}',sans-serif;font-size:13px;font-weight:600;fill:${INK}}
 .grid{stroke:${GRID};stroke-width:.5}
 .axis-zero{stroke:${INK};stroke-width:1}
 .legend-item.inactive{opacity:.3}
@@ -732,7 +797,7 @@ function gridState(spec) { return gridLayouts.get(spec.editKey) || { grid: false
 function displayMode(spec) {
   const chosen = displayModes.get(spec.editKey) || spec.defaultMode || 'line';
   const several = (spec.series || []).length > 1;
-  if ((chosen === 'stacked' || chosen === 'combined') && (!several || spec.stackBlocked)) return 'separate';
+  if (['stacked', 'combined', 'shares'].includes(chosen) && (!several || spec.stackBlocked)) return 'separate';
   return chosen;
 }
 function applyDisplayMode(spec) {
@@ -742,17 +807,22 @@ function applyDisplayMode(spec) {
   if (layout.grid && several) return { ...spec, kind: 'grid', displayMode: 'grid', gridChart: mode === 'line' ? 'line' : 'bar', gridScale: layout.scale };
   if (mode === 'line') return { ...spec, displayMode: mode };
   let base = { ...spec, displayMode: mode, legendFromSeries: several };
-  if ((mode === 'stacked' || mode === 'combined') && spec.stack) {
+  if (['stacked', 'combined', 'shares'].includes(mode) && spec.stack) {
     // Nested regions: stack the remainders ("Global excluding BRICS") so nothing is counted twice,
     // keeping each piece in its own region's colour.
     const st = spec.stack, baseColors = seriesColors(spec.series);
     const colors = Object.fromEntries(st.series.map((name, j) => [name, baseColors[st.base[j]]]));
     const source = st.note ? appendNote(spec.source, st.note) : spec.source;
-    base = { ...base, series: st.series, rows: st.rows, colors, baseColors, stackInfo: st, ...(mode === 'stacked' ? { source } : {}) };
+    base = { ...base, series: st.series, rows: st.rows, colors, baseColors, stackInfo: st, ...(mode !== 'combined' ? { source } : {}) };
     spec = base;
   }
   if (mode === 'separate') return { ...base, kind: 'grouped' };
   if (mode === 'stacked') return { ...base, kind: 'stacked-v' };
+  if (mode === 'shares') {
+    // 100% stacked: the subtitle's unit gives way to "Share of total (%)".
+    const parts = String(spec.subtitle || '').split(' · ').filter((p) => p && p !== spec.unit);
+    return { ...base, kind: 'stacked-v', percent: true, yDomain: [0, 100], yTitle: '%', unit: '%', subtitle: [...parts, 'Share of total (%)'].join(' · ') };
+  }
   const rows = spec.rows.map((r) => ({ ...r, value: spec.series.reduce((t, s) => t + (Number(r.values[s]) || 0), 0) }));
   if (mode === 'combined') return { ...base, kind: 'bar', signed: true, barColor: PALETTE[0], rows, legendFromSeries: false, subtitle: spec.subtitle ? `${spec.subtitle} · Combined total` : 'Combined total' };
 }
@@ -829,8 +899,38 @@ function rankControls(spec) {
   return `${html}</div>`;
 }
 
+// Figure options per view: value labels, a lighter latest period, and retirements drawn below zero.
+const figureOptions = new Map(); // editKey -> { values, highlight, negative }
+const VALUE_KINDS = new Set(['lines', 'bar', 'grouped', 'stacked-v', 'grid']);
+function retirementTargets(spec) {
+  const r = spec.retirementSeries;
+  return r === 'all' || r === 'bar' || (Array.isArray(r) && r.length) ? r : null;
+}
+function applyFigureOptions(spec) {
+  const o = figureOptions.get(spec.editKey) || {};
+  const s = { ...spec, showValues: !!o.values, highlightLatest: !!o.highlight && !!spec.timeSeries };
+  const target = o.negative && retirementTargets(spec);
+  if (target === 'bar') {
+    s.rows = s.rows.map((r) => ({ ...r, value: -Math.abs(Number(r.value) || 0) }));
+    s.signed = true;
+  } else if (target) {
+    const flip = (values) => Object.fromEntries(Object.entries(values).map(([key, v]) => [key, target === 'all' || target.includes(key) ? -Math.abs(Number(v) || 0) : v]));
+    s.rows = s.rows.map((r) => ({ ...r, values: flip(r.values) }));
+    if (s.stack) s.stack = { ...s.stack, rows: s.stack.rows.map((r) => ({ ...r, values: flip(r.values) })) };
+  }
+  return s;
+}
+function figureControls(spec, prepared) {
+  const o = figureOptions.get(spec.editKey) || {}, items = [];
+  if (VALUE_KINDS.has(prepared.kind)) items.push(['values', 'Show values', o.values]);
+  if (spec.timeSeries && (VALUE_KINDS.has(prepared.kind) || prepared.kind === 'mixed')) items.push(['highlight', 'Highlight latest', o.highlight]);
+  if (retirementTargets(spec)) items.push(['negative', 'Retirements as negative', o.negative]);
+  if (!items.length) return '';
+  return `<div class="chart-display chart-options">${items.map(([key, label, on]) => `<label class="chart-check"><input type="checkbox" data-option="${key}"${on ? ' checked' : ''}> ${label}</label>`).join('')}</div>`;
+}
+
 // Automatic text and layout for a view, before any text the user typed.
-function autoSpec(spec) { return applyDisplayMode(applyRowOptions(applyRanking(spec))); }
+function autoSpec(spec) { return applyDisplayMode(applyRowOptions(applyRanking(applyFigureOptions(spec)))); }
 // Edited titles always win over the automatic ones.
 function resolveSpec(spec) { return withOverrides(autoSpec(spec)); }
 
@@ -848,7 +948,7 @@ function displayControls(spec) {
   }
   if (isBar && several) {
     const blocked = spec.stackBlocked;
-    html += `<span class="chart-display-label">${esc(spec.seriesNoun || 'Regions')}</span><div class="chart-seg">${btn('separate', 'Separate', mode === 'separate')}${btn('stacked', 'Stacked', mode === 'stacked', !!blocked, blocked)}${btn('combined', 'Combined', mode === 'combined', !!blocked, blocked)}</div>`;
+    html += `<span class="chart-display-label">${esc(spec.seriesNoun || 'Regions')}</span><div class="chart-seg">${btn('separate', 'Separate', mode === 'separate')}${btn('stacked', 'Stacked', mode === 'stacked', !!blocked, blocked)}${btn('shares', 'Shares', mode === 'shares', !!blocked, blocked)}${btn('combined', 'Combined', mode === 'combined', !!blocked, blocked)}</div>`;
   }
   html += '</div>';
   if (isBar && several && spec.stackBlocked) html += `<p class="chart-display-note">${esc(spec.stackBlocked)}</p>`;
@@ -910,7 +1010,7 @@ function renderChart(panel, spec) {
   const fig = buildFigure(prepared, width);
   const legendHint = prepared.legend?.length ? ` · Click a legend name to rename it${prepared.hideable ? ', or its colour box to hide or show it' : ''}` : '';
   const hint = `${spec.hint || 'Hover over the chart to see values'} · Click the title, subtitle or source line to edit it${legendHint}`;
-  panel.innerHTML = `<div class="chart-toolbar"><span class="chart-hint">${esc(hint)}</span>${edited ? '<button type="button" class="chart-reset">Reset text</button>' : ''}<button type="button" class="chart-export" data-format="png">Download PNG</button><button type="button" class="chart-export" data-format="svg">Download SVG</button></div>${displayControls(spec)}${rowOptionControls(spec)}${rankControls(spec)}<div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
+  panel.innerHTML = `<div class="chart-toolbar"><span class="chart-hint">${esc(hint)}</span>${edited ? '<button type="button" class="chart-reset">Reset text</button>' : ''}<button type="button" class="chart-export" data-format="png">Download PNG</button><button type="button" class="chart-export" data-format="svg">Download SVG</button></div>${displayControls(spec)}${rowOptionControls(spec)}${rankControls(spec)}${figureControls(spec, prepared)}<div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
   panel._chart = { spec, width, avail: chartWidth(panel) };
   const svg = panel.querySelector('svg'), layer = svg.querySelector('.hover-layer'), tooltip = panel.querySelector('.gem-tooltip');
   if (prepared.maxWidth) svg.style.maxWidth = `${width}px`;
@@ -931,6 +1031,10 @@ function renderChart(panel, spec) {
   }));
   panel.querySelectorAll('.chart-display button[data-period]').forEach((button) => button.addEventListener('click', () => {
     rankPeriod.set(spec.editKey, button.dataset.period === 'both' ? 'both' : Number(button.dataset.period));
+    renderChart(panel, spec);
+  }));
+  panel.querySelectorAll('.chart-options input[data-option]').forEach((input) => input.addEventListener('change', () => {
+    figureOptions.set(spec.editKey, { ...(figureOptions.get(spec.editKey) || {}), [input.dataset.option]: input.checked });
     renderChart(panel, spec);
   }));
   panel.querySelector('.chart-display input[data-exclude]')?.addEventListener('change', (event) => {
@@ -1923,7 +2027,8 @@ function chartSpec(data){
   if(type==='multi-line'){
     const isChange=view==='status_changes',byStatus=data.compare?.mode==='statuses';
     const structure=byStatus?partitionStructure(series,rows,statusMembers(data.compare),'statuses'):regionStructure(series,rows);
-    spec={...base,kind:'lines',displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:byStatus?(isChange?'Changes':'Statuses'):'Regions',defaultMode:byStatus?'stacked':'line',editKey:`${view}:${byStatus?'statuses':'regions'}`,
+    const retired=isChange?(byStatus?series.filter(s=>s==='Retired'):($('#filter-status').value==='Retired'?'all':null)):null;
+    spec={...base,kind:'lines',timeSeries:true,retirementSeries:retired,displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:byStatus?(isChange?'Changes':'Statuses'):'Regions',defaultMode:byStatus?'stacked':'line',editKey:`${view}:${byStatus?'statuses':'regions'}`,
       title:byStatus?(isChange?`Coal ${noun} by status change, by ${annual?'year':'half-year'}`:`Coal ${noun} by status`):(isChange?`${statusText} coal ${noun}, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun}`),
       subtitle:[byStatus?data.compare.geography:'{series}',plantText,span,annual&&!isChange?'Annual (H2) values':''],
       tooltip:(i,p)=>{const summed=['stacked','combined'].includes(p.displayMode),st=summed&&p.stackInfo,src=st?st.rows[i].values:rows[i].values,names=(st?st.series:series).filter(s=>!p.activeSeries||p.activeSeries.includes(s));
@@ -1932,17 +2037,17 @@ function chartSpec(data){
     if(isChange)note=annual?'Annual values compare H2 status to the previous H2.':'Half-yearly values compare each period with the one before.';
   }else if(type==='line-zero'){
     const lineRows=rows.map(r=>({label:r.label,values:{Countries:r.value}}));
-    spec={...base,kind:'lines',rows:lineRows,series:['Countries'],colors:{Countries:'#016B83'},unit:'countries',yTitle:'Countries',integer:true,
+    spec={...base,kind:'lines',timeSeries:true,rows:lineRows,series:['Countries'],colors:{Countries:'#016B83'},unit:'countries',yTitle:'Countries',integer:true,
       title:view==='status_all'?`Countries with ${statusText.toLowerCase()} coal plants`:`Countries recording a change to “${statusText.toLowerCase()}”`,
       subtitle:[plantText,span,annual?'Annual':'Half-yearly'],tooltip:i=>tooltipTable(rows[i].label,[{name:'Countries',value:rows[i].value,color:'#016B83'}],'')};
   }else if(type==='mixed'){
     const legend=[{name:'Added',color:'#016B83'},{name:'Retired',color:'#FE4F2D'},{name:'Net change',color:'#002430',shape:'line'}];
-    spec={...base,kind:'mixed',legend,colors:{Added:'#016B83',Retired:'#FE4F2D','Net change':'#002430'},title:`Coal ${noun} added and retired, ${span}`,subtitle:[geo,plantText],
+    spec={...base,kind:'mixed',timeSeries:true,legend,colors:{Added:'#016B83',Retired:'#FE4F2D','Net change':'#002430'},title:`Coal ${noun} added and retired, ${span}`,subtitle:[geo,plantText],
       tooltip:i=>tooltipTable(rows[i].label,[{name:'Added',value:rows[i].added,color:'#016B83'},{name:'Retired',value:rows[i].retired,color:'#FE4F2D'},{name:'Net change',value:rows[i].net,color:'#002430'}],unit)};
     note='Retirements are shown as negative values. Years are taken from the latest GCPT start and retirement year fields.';
   }else if(type==='bar'){
     const barRows=rows.map(r=>({...r,value:Math.abs(Number(r.value)||0)}));
-    spec={...base,kind:'bar',rows:barRows,barColor:'#FE4F2D',title:`Planned coal retirements, ${span}`,subtitle:[geo,plantText],
+    spec={...base,kind:'bar',rows:barRows,retirementSeries:'bar',barColor:'#FE4F2D',title:`Planned coal retirements, ${span}`,subtitle:[geo,plantText],
       tooltip:i=>tooltipTable(rows[i].label,[{name:'Planned retirement',value:barRows[i].value,color:'#FE4F2D'}],unit)};
     if(base.markers.length)spec.legend=base.markers.map(m=>({name:m.label==='Net zero'?'Net-zero target':'Coal phaseout commitment',color:m.kind==='netzero'?'#4A57A8':'#7F142A',shape:'line'}));
     note='Based on the planned retirement year field in the latest GCPT.';

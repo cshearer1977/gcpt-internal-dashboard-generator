@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.18';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.18';
+import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.19';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.19';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.18',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.19',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -210,7 +210,8 @@ function chartSpec(data){
   if(type==='multi-line'){
     const isChange=view==='status_changes',byStatus=data.compare?.mode==='statuses';
     const structure=byStatus?partitionStructure(series,rows,statusMembers(data.compare),'statuses'):regionStructure(series,rows);
-    spec={...base,kind:'lines',displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:byStatus?(isChange?'Changes':'Statuses'):'Regions',defaultMode:byStatus?'stacked':'line',editKey:`${view}:${byStatus?'statuses':'regions'}`,
+    const retired=isChange?(byStatus?series.filter(s=>s==='Retired'):($('#filter-status').value==='Retired'?'all':null)):null;
+    spec={...base,kind:'lines',timeSeries:true,retirementSeries:retired,displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:byStatus?(isChange?'Changes':'Statuses'):'Regions',defaultMode:byStatus?'stacked':'line',editKey:`${view}:${byStatus?'statuses':'regions'}`,
       title:byStatus?(isChange?`Coal ${noun} by status change, by ${annual?'year':'half-year'}`:`Coal ${noun} by status`):(isChange?`${statusText} coal ${noun}, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun}`),
       subtitle:[byStatus?data.compare.geography:'{series}',plantText,span,annual&&!isChange?'Annual (H2) values':''],
       tooltip:(i,p)=>{const summed=['stacked','combined'].includes(p.displayMode),st=summed&&p.stackInfo,src=st?st.rows[i].values:rows[i].values,names=(st?st.series:series).filter(s=>!p.activeSeries||p.activeSeries.includes(s));
@@ -219,17 +220,17 @@ function chartSpec(data){
     if(isChange)note=annual?'Annual values compare H2 status to the previous H2.':'Half-yearly values compare each period with the one before.';
   }else if(type==='line-zero'){
     const lineRows=rows.map(r=>({label:r.label,values:{Countries:r.value}}));
-    spec={...base,kind:'lines',rows:lineRows,series:['Countries'],colors:{Countries:'#016B83'},unit:'countries',yTitle:'Countries',integer:true,
+    spec={...base,kind:'lines',timeSeries:true,rows:lineRows,series:['Countries'],colors:{Countries:'#016B83'},unit:'countries',yTitle:'Countries',integer:true,
       title:view==='status_all'?`Countries with ${statusText.toLowerCase()} coal plants`:`Countries recording a change to “${statusText.toLowerCase()}”`,
       subtitle:[plantText,span,annual?'Annual':'Half-yearly'],tooltip:i=>tooltipTable(rows[i].label,[{name:'Countries',value:rows[i].value,color:'#016B83'}],'')};
   }else if(type==='mixed'){
     const legend=[{name:'Added',color:'#016B83'},{name:'Retired',color:'#FE4F2D'},{name:'Net change',color:'#002430',shape:'line'}];
-    spec={...base,kind:'mixed',legend,colors:{Added:'#016B83',Retired:'#FE4F2D','Net change':'#002430'},title:`Coal ${noun} added and retired, ${span}`,subtitle:[geo,plantText],
+    spec={...base,kind:'mixed',timeSeries:true,legend,colors:{Added:'#016B83',Retired:'#FE4F2D','Net change':'#002430'},title:`Coal ${noun} added and retired, ${span}`,subtitle:[geo,plantText],
       tooltip:i=>tooltipTable(rows[i].label,[{name:'Added',value:rows[i].added,color:'#016B83'},{name:'Retired',value:rows[i].retired,color:'#FE4F2D'},{name:'Net change',value:rows[i].net,color:'#002430'}],unit)};
     note='Retirements are shown as negative values. Years are taken from the latest GCPT start and retirement year fields.';
   }else if(type==='bar'){
     const barRows=rows.map(r=>({...r,value:Math.abs(Number(r.value)||0)}));
-    spec={...base,kind:'bar',rows:barRows,barColor:'#FE4F2D',title:`Planned coal retirements, ${span}`,subtitle:[geo,plantText],
+    spec={...base,kind:'bar',rows:barRows,retirementSeries:'bar',barColor:'#FE4F2D',title:`Planned coal retirements, ${span}`,subtitle:[geo,plantText],
       tooltip:i=>tooltipTable(rows[i].label,[{name:'Planned retirement',value:barRows[i].value,color:'#FE4F2D'}],unit)};
     if(base.markers.length)spec.legend=base.markers.map(m=>({name:m.label==='Net zero'?'Net-zero target':'Coal phaseout commitment',color:m.kind==='netzero'?'#4A57A8':'#7F142A',shape:'line'}));
     note='Based on the planned retirement year field in the latest GCPT.';
