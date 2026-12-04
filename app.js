@@ -1,4 +1,4 @@
-import {renderChart,formatValue} from './charts.js?v=20261204.3';
+import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.4';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -48,7 +48,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.3',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.4',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -76,7 +76,7 @@ function initializeDashboard(){
   viewFilterState={};
   $('#dashboard-title').textContent=`GCPT internal dashboard · ${metadata.latest_period}`;
   optionList($('#filter-geography'),metadata.geographies,'Global');
-  $('#multi-geography-options').replaceChildren(...metadata.geographies.map(geography=>{const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.value=geography;input.checked=geography==='Global';label.append(input,document.createTextNode(geography));return label;}));
+  buildRegionOptions(metadata.geographies,metadata.countries||[]);
   optionList($('#filter-period'),metadata.periods,metadata.periods.at(-2) || metadata.latest_period);
   optionList($('#filter-period2'),metadata.periods,metadata.latest_period);
   optionList($('#filter-activity-year'),metadata.activity_periods||metadata.annual_periods,(metadata.activity_periods||metadata.annual_periods).at(-1));

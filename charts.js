@@ -583,3 +583,125 @@ export async function exportChart(spec, width, format = 'png') {
     URL.revokeObjectURL(url);
   }
 }
+
+// ---------- region picker ----------
+// Searchable multi-select for the regional views. Regions and groups come first (Global, then
+// A–Z), then countries, then provinces and states. Typing filters the list (accents ignored),
+// Enter selects the first match, Reset returns to Global, and the list closes on Escape or a
+// click anywhere outside it. Selection logic and the 10-region cap stay in the app's own handler.
+const normalizeName = (text) => String(text).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+let regionPickerWired = false;
+
+export function buildRegionOptions(geographies, countries = [], defaults = ['Global']) {
+  const box = document.getElementById('multi-geography-options');
+  const details = box?.closest('details');
+  if (!box || !details) return;
+  const countrySet = new Set(countries), byName = (a, b) => a.localeCompare(b);
+  const isSub = (g) => g.includes(' — ');
+  const top = geographies.includes('Global') ? ['Global'] : [];
+  const groups = countrySet.size
+    ? [
+        ['Regions and groups', [...top, ...geographies.filter((g) => g !== 'Global' && !countrySet.has(g) && !isSub(g)).sort(byName)]],
+        ['Countries and areas', geographies.filter((g) => countrySet.has(g)).sort(byName)],
+        ['Provinces and states', geographies.filter(isSub).sort(byName)],
+      ]
+    : [['', [...top, ...geographies.filter((g) => g !== 'Global').sort(byName)]]];
+
+  const head = document.createElement('div');
+  head.className = 'region-picker-head';
+  head.innerHTML = '<input type="search" class="region-search" placeholder="Type to search regions and countries" aria-label="Search regions and countries" autocomplete="off"><button type="button" class="region-reset" title="Clear the selection and return to Global">Reset</button>';
+  const status = document.createElement('div');
+  status.className = 'region-picker-status';
+  const list = document.createElement('div');
+  list.className = 'region-list';
+  groups.forEach(([title, items]) => {
+    if (!items.length) return;
+    const section = document.createElement('div');
+    section.className = 'region-group';
+    if (title) {
+      const heading = document.createElement('div');
+      heading.className = 'region-group-title';
+      heading.textContent = title;
+      section.append(heading);
+    }
+    items.forEach((geography) => {
+      const label = document.createElement('label'), input = document.createElement('input');
+      input.type = 'checkbox';
+      input.value = geography;
+      input.checked = defaults.includes(geography);
+      label.dataset.search = normalizeName(geography);
+      label.append(input, document.createTextNode(geography));
+      section.append(label);
+    });
+    list.append(section);
+  });
+  const empty = document.createElement('p');
+  empty.className = 'region-empty';
+  empty.textContent = 'No regions or countries match.';
+  empty.hidden = true;
+  box.replaceChildren(head, status, list, empty);
+
+  const search = head.querySelector('.region-search');
+  const updateStatus = () => {
+    const n = box.querySelectorAll('.region-list input:checked').length;
+    status.textContent = `${n} of 10 selected`;
+  };
+  const filter = () => {
+    const q = normalizeName(search.value.trim());
+    let any = false;
+    list.querySelectorAll('.region-group').forEach((section) => {
+      let shown = 0;
+      section.querySelectorAll('label').forEach((label) => {
+        const match = !q || label.dataset.search.includes(q);
+        label.hidden = !match;
+        if (match) shown++;
+      });
+      section.hidden = !shown;
+      if (shown) any = true;
+    });
+    empty.hidden = any;
+  };
+  // The search box sits inside the options container; keep its events away from the app's
+  // selection handler, which listens for 'change' on that container.
+  search.addEventListener('change', (event) => event.stopPropagation());
+  search.addEventListener('input', filter);
+  search.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    const first = [...list.querySelectorAll('label:not([hidden]) input')].find((input) => !input.checked);
+    if (first) { first.click(); search.select(); }
+  });
+  head.querySelector('.region-reset').addEventListener('click', () => {
+    const inputs = [...list.querySelectorAll('input')];
+    const keep = inputs.find((input) => input.value === 'Global') || inputs[0];
+    inputs.forEach((input) => { input.checked = input === keep; });
+    search.value = '';
+    filter();
+    keep?.dispatchEvent(new Event('change', { bubbles: true }));
+    updateStatus();
+    search.focus();
+  });
+  updateStatus();
+
+  if (regionPickerWired) return;
+  regionPickerWired = true;
+  const wrap = details.closest('.multi-region-picker') || details;
+  box.addEventListener('change', () => box.querySelector('.region-picker-status') && setTimeout(() => {
+    const n = box.querySelectorAll('.region-list input:checked').length;
+    box.querySelector('.region-picker-status').textContent = `${n} of 10 selected`;
+  }));
+  details.addEventListener('toggle', () => {
+    const input = box.querySelector('.region-search'), state = box.querySelector('.region-picker-status');
+    if (details.open) {
+      if (state) state.textContent = `${box.querySelectorAll('.region-list input:checked').length} of 10 selected`;
+      input?.focus();
+    } else if (input && input.value) {
+      input.value = '';
+      input.dispatchEvent(new Event('input'));
+    }
+  });
+  document.addEventListener('pointerdown', (event) => { if (details.open && !wrap.contains(event.target)) details.open = false; });
+  wrap.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && details.open) { details.open = false; details.querySelector('summary')?.focus(); }
+  });
+}

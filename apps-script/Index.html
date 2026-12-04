@@ -139,6 +139,28 @@ footer { color: var(--ink); }
 .chart-display-note { margin: 0 0 8px; color: #5d6c71; font: 400 .9rem "Barlow Semi Condensed", sans-serif; }
 .gem-tooltip .tip-note { margin-top: 4px; color: #c8d5d9; font-size: .88rem; }
 
+/* Searchable region picker (multi-select on status trends and status changes). */
+.multi-region-picker summary { position: relative; border-radius: 0; border-color: #cbcbcb; color: #3a4a50; }
+.multi-region-picker summary::after { content: ""; position: absolute; right: 12px; top: 50%; width: 7px; height: 7px; border-right: 2px solid #5d6c71; border-bottom: 2px solid #5d6c71; transform: translateY(-70%) rotate(45deg); }
+.multi-region-picker details[open] summary { border-color: #016b83; }
+.multi-region-picker details[open] summary::after { transform: translateY(-20%) rotate(-135deg); }
+.multi-region-picker .region-checkboxes { width: min(380px, 86vw); max-height: 420px; padding: 0 0 8px; border-color: #cbcbcb; }
+.region-picker-head { position: sticky; top: 0; z-index: 1; display: flex; gap: 6px; padding: 10px 10px 6px; background: #fff; }
+.region-search { flex: 1; min-width: 0; border: 1px solid #cbcbcb; border-radius: 0; padding: 8px 9px; color: #3a4a50; font: 400 .9rem "Plus Jakarta Sans", sans-serif; }
+.region-search:focus { outline: 2px solid #016b83; outline-offset: -1px; border-color: #016b83; }
+.region-reset { border: 1px solid #016b83; border-radius: 0; padding: 0 12px; background: #fff; color: #016b83; font: 700 .82rem "Plus Jakarta Sans", sans-serif; cursor: pointer; }
+.region-reset:hover { background: #a5e9e4; }
+.region-picker-status { padding: 0 12px 6px; color: #5d6c71; font: 400 .82rem "Barlow Semi Condensed", sans-serif; }
+.region-group[hidden], .region-group label[hidden] { display: none !important; }
+.region-group-title { padding: 8px 12px 4px; color: #016b83; font: 700 .72rem "Plus Jakarta Sans", sans-serif; letter-spacing: .08em; text-transform: uppercase; }
+.multi-region-picker .region-checkboxes label { padding: 5px 12px; }
+.multi-region-picker .region-checkboxes label:hover { background: #f2f2eb; }
+.region-empty { margin: 8px 12px; color: #5d6c71; font: 400 .9rem "Barlow Semi Condensed", sans-serif; }
+
+/* The setup form uses display:grid, which overrode its hidden attribute and left it on screen
+   above a built dashboard. */
+.hero[hidden] { display: none; }
+
 </style>
 <!-- END GENERATED CHART CSS -->
 </head>
@@ -807,6 +829,128 @@ async function exportChart(spec, width, format = 'png') {
   }
 }
 
+// ---------- region picker ----------
+// Searchable multi-select for the regional views. Regions and groups come first (Global, then
+// A–Z), then countries, then provinces and states. Typing filters the list (accents ignored),
+// Enter selects the first match, Reset returns to Global, and the list closes on Escape or a
+// click anywhere outside it. Selection logic and the 10-region cap stay in the app's own handler.
+const normalizeName = (text) => String(text).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+let regionPickerWired = false;
+
+function buildRegionOptions(geographies, countries = [], defaults = ['Global']) {
+  const box = document.getElementById('multi-geography-options');
+  const details = box?.closest('details');
+  if (!box || !details) return;
+  const countrySet = new Set(countries), byName = (a, b) => a.localeCompare(b);
+  const isSub = (g) => g.includes(' — ');
+  const top = geographies.includes('Global') ? ['Global'] : [];
+  const groups = countrySet.size
+    ? [
+        ['Regions and groups', [...top, ...geographies.filter((g) => g !== 'Global' && !countrySet.has(g) && !isSub(g)).sort(byName)]],
+        ['Countries and areas', geographies.filter((g) => countrySet.has(g)).sort(byName)],
+        ['Provinces and states', geographies.filter(isSub).sort(byName)],
+      ]
+    : [['', [...top, ...geographies.filter((g) => g !== 'Global').sort(byName)]]];
+
+  const head = document.createElement('div');
+  head.className = 'region-picker-head';
+  head.innerHTML = '<input type="search" class="region-search" placeholder="Type to search regions and countries" aria-label="Search regions and countries" autocomplete="off"><button type="button" class="region-reset" title="Clear the selection and return to Global">Reset</button>';
+  const status = document.createElement('div');
+  status.className = 'region-picker-status';
+  const list = document.createElement('div');
+  list.className = 'region-list';
+  groups.forEach(([title, items]) => {
+    if (!items.length) return;
+    const section = document.createElement('div');
+    section.className = 'region-group';
+    if (title) {
+      const heading = document.createElement('div');
+      heading.className = 'region-group-title';
+      heading.textContent = title;
+      section.append(heading);
+    }
+    items.forEach((geography) => {
+      const label = document.createElement('label'), input = document.createElement('input');
+      input.type = 'checkbox';
+      input.value = geography;
+      input.checked = defaults.includes(geography);
+      label.dataset.search = normalizeName(geography);
+      label.append(input, document.createTextNode(geography));
+      section.append(label);
+    });
+    list.append(section);
+  });
+  const empty = document.createElement('p');
+  empty.className = 'region-empty';
+  empty.textContent = 'No regions or countries match.';
+  empty.hidden = true;
+  box.replaceChildren(head, status, list, empty);
+
+  const search = head.querySelector('.region-search');
+  const updateStatus = () => {
+    const n = box.querySelectorAll('.region-list input:checked').length;
+    status.textContent = `${n} of 10 selected`;
+  };
+  const filter = () => {
+    const q = normalizeName(search.value.trim());
+    let any = false;
+    list.querySelectorAll('.region-group').forEach((section) => {
+      let shown = 0;
+      section.querySelectorAll('label').forEach((label) => {
+        const match = !q || label.dataset.search.includes(q);
+        label.hidden = !match;
+        if (match) shown++;
+      });
+      section.hidden = !shown;
+      if (shown) any = true;
+    });
+    empty.hidden = any;
+  };
+  // The search box sits inside the options container; keep its events away from the app's
+  // selection handler, which listens for 'change' on that container.
+  search.addEventListener('change', (event) => event.stopPropagation());
+  search.addEventListener('input', filter);
+  search.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    const first = [...list.querySelectorAll('label:not([hidden]) input')].find((input) => !input.checked);
+    if (first) { first.click(); search.select(); }
+  });
+  head.querySelector('.region-reset').addEventListener('click', () => {
+    const inputs = [...list.querySelectorAll('input')];
+    const keep = inputs.find((input) => input.value === 'Global') || inputs[0];
+    inputs.forEach((input) => { input.checked = input === keep; });
+    search.value = '';
+    filter();
+    keep?.dispatchEvent(new Event('change', { bubbles: true }));
+    updateStatus();
+    search.focus();
+  });
+  updateStatus();
+
+  if (regionPickerWired) return;
+  regionPickerWired = true;
+  const wrap = details.closest('.multi-region-picker') || details;
+  box.addEventListener('change', () => box.querySelector('.region-picker-status') && setTimeout(() => {
+    const n = box.querySelectorAll('.region-list input:checked').length;
+    box.querySelector('.region-picker-status').textContent = `${n} of 10 selected`;
+  }));
+  details.addEventListener('toggle', () => {
+    const input = box.querySelector('.region-search'), state = box.querySelector('.region-picker-status');
+    if (details.open) {
+      if (state) state.textContent = `${box.querySelectorAll('.region-list input:checked').length} of 10 selected`;
+      input?.focus();
+    } else if (input && input.value) {
+      input.value = '';
+      input.dispatchEvent(new Event('input'));
+    }
+  });
+  document.addEventListener('pointerdown', (event) => { if (details.open && !wrap.contains(event.target)) details.open = false; });
+  wrap.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && details.open) { details.open = false; details.querySelector('summary')?.focus(); }
+  });
+}
+
 /* END GENERATED CHART JS */
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
@@ -1039,7 +1183,7 @@ function initializeDashboard(){
   delete $('#filter-start-year').dataset.mode;
   $('#dashboard-title').textContent=`GCPT internal dashboard · ${metadata.latest_period}`;
   optionList($('#filter-geography'),metadata.geographies,'Global');
-  $('#multi-geography-options').replaceChildren(...metadata.geographies.map(geography=>{const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.value=geography;input.checked=geography==='Global';label.append(input,document.createTextNode(geography));return label;}));
+  buildRegionOptions(metadata.geographies,metadata.countries||[]);
   optionList($('#filter-period'),metadata.periods,metadata.periods.at(-2) || metadata.latest_period);
   optionList($('#filter-period2'),metadata.periods,metadata.latest_period);
   optionList($('#filter-activity-year'),metadata.activity_periods||metadata.annual_periods,(metadata.activity_periods||metadata.annual_periods).at(-1));
