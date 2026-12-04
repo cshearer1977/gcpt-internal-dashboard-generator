@@ -19,6 +19,12 @@ const embeddedAssets = new Map([
 for (const [source, embedded] of embeddedAssets) chartJs = chartJs.replaceAll(source, embedded);
 
 const app = read('app.js');
+const worker = read('worker.mjs');
+const coverageStartMarker = '# Which units each geography covers';
+const coverageStart = worker.indexOf(coverageStartMarker);
+const coverageEnd = worker.indexOf("if release_half=='H1'", coverageStart);
+if (coverageStart < 0 || coverageEnd < 0) throw new Error('Could not find geography coverage metadata.');
+const coverageCode = worker.slice(coverageStart, coverageEnd);
 const drawStart = app.indexOf('function draw(data){');
 const drawEnd = app.indexOf('function drawTable(', drawStart);
 if (drawStart < 0 || drawEnd < 0) throw new Error('Could not find the dashboard chart-rendering section.');
@@ -30,6 +36,18 @@ html = html
   .replace(/\n?<!-- BEGIN GENERATED CHART CSS -->[\s\S]*?<!-- END GENERATED CHART CSS -->\n?/g, '\n')
   .replace(/\n?\/\* BEGIN GENERATED CHART JS \*\/[\s\S]*?\/\* END GENERATED CHART JS \*\/\n?/g, '\n')
   .replace(/\n?\s*(?:let activityLegendSelection = null;|activityLegendSelection = null;)\n?/g, '\n');
+
+const assetsPattern = /(<script type="application\/json" id="gcpt-assets">)([\s\S]*?)(<\/script>)/;
+const assetsMatch = html.match(assetsPattern);
+if (!assetsMatch) throw new Error('Could not find embedded Apps Script assets.');
+const assets = JSON.parse(assetsMatch[2]);
+const hostedCoverageStart = assets.workerSource.indexOf('# Which places each geography covers');
+const currentCoverageStart = assets.workerSource.indexOf(coverageStartMarker);
+const replaceCoverageStart = hostedCoverageStart >= 0 ? hostedCoverageStart : currentCoverageStart;
+const hostedCoverageEnd = assets.workerSource.indexOf("if release_half=='H1'", replaceCoverageStart);
+if (replaceCoverageStart < 0 || hostedCoverageEnd < 0) throw new Error('Could not find hosted geography coverage metadata.');
+assets.workerSource = assets.workerSource.slice(0, replaceCoverageStart) + coverageCode + assets.workerSource.slice(hostedCoverageEnd);
+html = html.replace(assetsPattern, `$1${JSON.stringify(assets)}$3`);
 
 const inlineDrawStart = html.indexOf('function draw(data){');
 const inlineDrawEnd = html.indexOf('function drawTable(', inlineDrawStart);

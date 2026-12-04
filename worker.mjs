@@ -60,11 +60,10 @@ planned_year_values=pd.to_numeric(event_rows.loc[event_rows.category.eq('Planned
 commitment_year_values=pd.to_numeric(commitments['year'],errors='coerce').dropna().astype(int)
 planned_end=max([planned_start]+planned_year_values.tolist()+commitment_year_values.tolist())
 activity_periods=[str(x) for x in summary['annual_periods']]
-# Which places each geography covers (country, or province/state for China, India and the US),
-# so the charts can tell when two selected regions overlap and must not be stacked or summed.
-_m=units[['Country/Area','Subnational unit (province, state)',region_column]].dropna(subset=[region_column]).copy()
-_sub=_m['Subnational unit (province, state)'].fillna('').astype(str).str.strip()
-_m['atom']=_m['Country/Area'].astype(str)+_m['Country/Area'].astype(str).isin(['China','India','United States']).map({True:'|',False:''})+_sub.where(_m['Country/Area'].astype(str).isin(['China','India','United States']),'')
+# Which units each geography covers, so the charts can detect overlapping selections.
+# Published releases retain anonymized unit IDs, making this work in both generator and viewer mode.
+_m=units[['GEM unit/phase ID',region_column]].dropna(subset=['GEM unit/phase ID',region_column]).copy()
+_m['atom']=_m['GEM unit/phase ID'].astype(str)
 _m=_m.drop_duplicates(['atom',region_column])
 _atoms={a:i for i,a in enumerate(sorted(_m['atom'].unique()))}
 _members={}
