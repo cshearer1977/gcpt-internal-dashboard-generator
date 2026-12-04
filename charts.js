@@ -650,12 +650,14 @@ function retirementTargets(spec) {
 function applyFigureOptions(spec) {
   const o = figureOptions.get(spec.editKey) || {};
   const s = { ...spec, showValues: !!o.values, highlightLatest: !!o.highlight && !!spec.timeSeries };
-  const target = o.negative && retirementTargets(spec);
+  // Retirements are shown as positive by default whatever sign the data carries; the toggle
+  // draws them below zero.
+  const target = retirementTargets(spec), sign = o.negative ? -1 : 1;
   if (target === 'bar') {
-    s.rows = s.rows.map((r) => ({ ...r, value: -Math.abs(Number(r.value) || 0) }));
+    s.rows = s.rows.map((r) => ({ ...r, value: sign * Math.abs(Number(r.value) || 0) }));
     s.signed = true;
   } else if (target) {
-    const flip = (values) => Object.fromEntries(Object.entries(values).map(([key, v]) => [key, target === 'all' || target.includes(key) ? -Math.abs(Number(v) || 0) : v]));
+    const flip = (values) => Object.fromEntries(Object.entries(values).map(([key, v]) => [key, target === 'all' || target.includes(key) ? sign * Math.abs(Number(v) || 0) : v]));
     s.rows = s.rows.map((r) => ({ ...r, values: flip(r.values) }));
     if (s.stack) s.stack = { ...s.stack, rows: s.stack.rows.map((r) => ({ ...r, values: flip(r.values) })) };
   }

@@ -926,12 +926,14 @@ function retirementTargets(spec) {
 function applyFigureOptions(spec) {
   const o = figureOptions.get(spec.editKey) || {};
   const s = { ...spec, showValues: !!o.values, highlightLatest: !!o.highlight && !!spec.timeSeries };
-  const target = o.negative && retirementTargets(spec);
+  // Retirements are shown as positive by default whatever sign the data carries; the toggle
+  // draws them below zero.
+  const target = retirementTargets(spec), sign = o.negative ? -1 : 1;
   if (target === 'bar') {
-    s.rows = s.rows.map((r) => ({ ...r, value: -Math.abs(Number(r.value) || 0) }));
+    s.rows = s.rows.map((r) => ({ ...r, value: sign * Math.abs(Number(r.value) || 0) }));
     s.signed = true;
   } else if (target) {
-    const flip = (values) => Object.fromEntries(Object.entries(values).map(([key, v]) => [key, target === 'all' || target.includes(key) ? -Math.abs(Number(v) || 0) : v]));
+    const flip = (values) => Object.fromEntries(Object.entries(values).map(([key, v]) => [key, target === 'all' || target.includes(key) ? sign * Math.abs(Number(v) || 0) : v]));
     s.rows = s.rows.map((r) => ({ ...r, values: flip(r.values) }));
     if (s.stack) s.stack = { ...s.stack, rows: s.stack.rows.map((r) => ({ ...r, values: flip(r.values) })) };
   }
@@ -2044,7 +2046,8 @@ function chartSpec(data){
   if(type==='multi-line'){
     const isChange=view==='status_changes',byStatus=data.compare?.mode==='statuses';
     const structure=byStatus?partitionStructure(series,rows,statusMembers(data.compare),'statuses'):regionStructure(series,rows);
-    const retired=isChange?(byStatus?series.filter(s=>s==='Retired'):($('#filter-status').value==='Retired'?'all':null)):null;
+    // Retirements (the Retired change, or the retired status in Status trends) can be drawn below zero.
+    const retired=byStatus?series.filter(s=>s==='Retired'):($('#filter-status').value===(isChange?'Retired':'retired')?'all':null);
     spec={...base,kind:'lines',timeSeries:true,retirementSeries:retired,displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:byStatus?(isChange?'Changes':'Statuses'):'Regions',defaultMode:byStatus?'stacked':'line',editKey:`${view}:${byStatus?'statuses':'regions'}`,
       title:byStatus?(isChange?`Coal ${noun} by status change, by ${annual?'year':'half-year'}`:`Coal ${noun} by status`):(isChange?`${statusText} coal ${noun}, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun}`),
       subtitle:[byStatus?data.compare.geography:'{series}',plantText,span,annual&&!isChange?'Annual (H2) values':''],
