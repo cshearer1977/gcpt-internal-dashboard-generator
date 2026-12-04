@@ -1,4 +1,4 @@
-import {renderChart,formatValue} from './charts.js?v=20261204.1';
+import {renderChart,formatValue} from './charts.js?v=20261204.2';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -48,7 +48,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.1',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.2',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -158,6 +158,21 @@ function spanLabel(rows){if(!rows.length)return '';const a=String(rows[0].label)
 function tooltipTable(title,items,unit){return `<strong>${title}</strong>`+items.map(item=>`<div class="tip-row"><i style="background:${item.color}"></i><span>${item.name}</span><b>${formatValue(item.value)}${unit?` ${unit}`:''}</b></div>`).join('');}
 // GCPT releases are named by month: H1 data is the July release, H2 data the following January release.
 function releaseLabel(period){const m=/^H([12]) (\d{4})$/.exec(String(period));return m?(m[1]==='1'?`July ${m[2]}`:`January ${Number(m[2])+1}`):period;}
+// Regions overlap when they share any country or province (e.g. Global includes China), in which
+// case stacking or summing them would double count. Returns a reason, or '' when they are disjoint.
+function regionOverlap(geos){
+  if(geos.length<2)return '';
+  const members=metadata.geography_members;
+  if(!members)return 'Stacked and combined bars are unavailable because region coverage could not be checked for this data.';
+  const sets=geos.map(g=>new Set(members[g]||[]));
+  for(let a=0;a<geos.length;a++)for(let b=a+1;b<geos.length;b++){
+    let shared=0;for(const x of sets[b])if(sets[a].has(x))shared++;
+    if(!shared)continue;
+    const detail=shared===sets[b].size?`${geos[a]} includes ${geos[b]}`:shared===sets[a].size?`${geos[b]} includes ${geos[a]}`:`${geos[a]} and ${geos[b]} share countries`;
+    return `Stacked and combined bars are unavailable because the selected regions overlap (${detail}), so totals would double count.`;
+  }
+  return '';
+}
 function chartSpec(data){
   const type=data.chartType,rows=data.chart||[],series=data.series||[],view=activeView;
   const metric=$('#filter-metric').value,noun={capacity_mw:'capacity',units:'units',power_stations:'power stations'}[metric];
@@ -169,8 +184,8 @@ function chartSpec(data){
   let spec,note='';
   if(type==='multi-line'){
     const isChange=view==='status_changes';
-    spec={...base,kind:'lines',title:isChange?`${statusText} coal ${noun}, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun}`,subtitle:[geos.length===1?geos[0]:`${geos.length} regions`,plantText,span,annual&&!isChange?'Annual (H2) values':''],
-      tooltip:(i,p)=>tooltipTable(rows[i].label,series.map(s=>({name:s,value:rows[i].values[s],color:p.colors[s]})).sort((a,b)=>(Number(b.value)||0)-(Number(a.value)||0)),unit)};
+    spec={...base,kind:'lines',displayModes:true,stackBlocked:regionOverlap(series),title:isChange?`${statusText} coal ${noun}, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun}`,subtitle:[geos.length<=4?geos.join(', '):`${geos.length} regions`,plantText,span,annual&&!isChange?'Annual (H2) values':''],
+      tooltip:(i,p)=>{const items=series.map(s=>({name:s,value:rows[i].values[s],color:p.colors[s]})).sort((a,b)=>(Number(b.value)||0)-(Number(a.value)||0));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);return tooltipTable(rows[i].label,items,unit)+(['stacked','combined'].includes(p.displayMode)&&items.length>1?`<div class="tip-total">Total <b>${formatValue(total)} ${unit}</b></div>`:'');}};
     if(isChange)note=annual?'Annual values compare H2 status to the previous H2.':'Half-yearly values compare each period with the one before.';
   }else if(type==='line-zero'){
     const lineRows=rows.map(r=>({label:r.label,values:{Countries:r.value}}));

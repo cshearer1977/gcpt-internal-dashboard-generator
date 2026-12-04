@@ -60,6 +60,17 @@ planned_year_values=pd.to_numeric(event_rows.loc[event_rows.category.eq('Planned
 commitment_year_values=pd.to_numeric(commitments['year'],errors='coerce').dropna().astype(int)
 planned_end=max([planned_start]+planned_year_values.tolist()+commitment_year_values.tolist())
 activity_periods=[str(x) for x in summary['annual_periods']]
+# Which places each geography covers (country, or province/state for China, India and the US),
+# so the charts can tell when two selected regions overlap and must not be stacked or summed.
+_m=units[['Country/Area','Subnational unit (province, state)',region_column]].dropna(subset=[region_column]).copy()
+_sub=_m['Subnational unit (province, state)'].fillna('').astype(str).str.strip()
+_m['atom']=_m['Country/Area'].astype(str)+_m['Country/Area'].astype(str).isin(['China','India','United States']).map({True:'|',False:''})+_sub.where(_m['Country/Area'].astype(str).isin(['China','India','United States']),'')
+_m=_m.drop_duplicates(['atom',region_column])
+_atoms={a:i for i,a in enumerate(sorted(_m['atom'].unique()))}
+_members={}
+for _a,_regions in zip(_m['atom'],_m[region_column].astype(str)):
+    for _g in _regions.split(' | '):_members.setdefault(_g,set()).add(_atoms[_a])
+geography_members={g:sorted(v) for g,v in _members.items()}
 if release_half=='H1' and activity_periods and activity_periods[-1]==str(release_year):activity_periods[-1]=summary['latest_period']
 json.dumps({'latest_period':summary['latest_period'],'periods':summary['historical_periods']+[summary['latest_period']],
 'annual_periods':[str(x) for x in summary['annual_periods']],
@@ -69,7 +80,7 @@ json.dumps({'latest_period':summary['latest_period'],'periods':summary['historic
 'change_categories':sorted(agg.loc[(agg.analysis=='change')&(~agg.category.isin(['XXX','No change','[check]'])),'category'].dropna().astype(str).unique().tolist()),
 'addition_years':[str(y) for y in range(2000,actual_end+1)],
 'planned_years':[str(y) for y in range(planned_start,planned_end+1)],
-'countries':countries,'activity_entities':activity_entities,'qa':summary['qa'],'latest_rows':summary['latest_rows'],'geography_count':summary['geography_count'],
+'countries':countries,'activity_entities':activity_entities,'geography_members':geography_members,'qa':summary['qa'],'latest_rows':summary['latest_rows'],'geography_count':summary['geography_count'],
 'new_ids':summary['new_ids'],'missing_ids':summary['missing_ids'],'publish_ready':summary['publish_ready']})
 `);
     self.postMessage({type:'built',metadata:JSON.parse(metadataJson)});

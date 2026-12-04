@@ -159,8 +159,13 @@ function columnPlot(spec, x0, y0, w) {
   const stackSeries = spec.activeSeries || spec.series || [];
   let vals;
   if (kind === 'mixed') vals = rows.flatMap((r) => [Number(r.added) || 0, Number(r.retired) || 0, Number(r.net) || 0]);
-  else if (kind === 'stacked-v') vals = rows.map((r) => stackSeries.reduce((t, s) => t + (Number(r.values[s]) || 0), 0));
-  else vals = rows.map((r) => Math.abs(Number(r.value) || 0));
+  else if (kind === 'stacked-v') vals = rows.flatMap((r) => {
+    let pos = 0, neg = 0;
+    stackSeries.forEach((s) => { const v = Number(r.values[s]) || 0; if (v >= 0) pos += v; else neg += v; });
+    return [pos, neg];
+  });
+  else if (kind === 'grouped') vals = rows.flatMap((r) => stackSeries.map((s) => Number(r.values[s]) || 0));
+  else vals = rows.map((r) => (spec.signed ? Number(r.value) || 0 : Math.abs(Number(r.value) || 0)));
   const { ticks, step, lo, hi } = niceTicks(Math.min(0, ...vals), Math.max(0, ...vals), 5, spec.integer);
   const decimals = spec.integer ? 0 : decimalsFor(step);
   const axisW = Math.max(...ticks.map((t) => textWidth(formatValue(t, decimals), 16))) + 12;
@@ -168,10 +173,11 @@ function columnPlot(spec, x0, y0, w) {
   const band = pw / Math.max(n, 1), bw = Math.min(56, Math.max(2, band * (band > 14 ? 0.7 : 0.82)));
   const cx = (i) => left + band * (i + 0.5);
   const y = (v) => top + ((hi - v) / (hi - lo)) * h;
-  const rect = (i, v0, v1, color) => {
+  const rect = (i, v0, v1, color, xc = cx(i), ww = bw) => {
     const a = y(v0), b = y(v1), yy = Math.min(a, b), hh = Math.abs(a - b);
-    return hh > 0 ? `<rect x="${r1(cx(i) - bw / 2)}" y="${r1(yy)}" width="${r1(bw)}" height="${r1(Math.max(hh, 0.5))}" fill="${color}"/>` : '';
+    return hh > 0 ? `<rect x="${r1(xc - ww / 2)}" y="${r1(yy)}" width="${r1(ww)}" height="${r1(Math.max(hh, 0.5))}" fill="${color}"/>` : '';
   };
+  const k = Math.max(stackSeries.length, 1), groupW = Math.min(band * 0.84, Math.max(bw, 22 * k)), sub = groupW / k;
   let svg = `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
   svg += yAxis(x0, left, left + pw, y, ticks, decimals);
   (spec.markers || []).forEach((m) => {
@@ -185,9 +191,15 @@ function columnPlot(spec, x0, y0, w) {
   rows.forEach((r, i) => {
     if (kind === 'mixed') svg += rect(i, 0, Number(r.added) || 0, colors.Added) + rect(i, 0, Number(r.retired) || 0, colors.Retired);
     else if (kind === 'stacked-v') {
-      let base = 0;
-      stackSeries.forEach((s) => { const v = Number(r.values[s]) || 0; svg += rect(i, base, base + v, colors[s]); base += v; });
-    } else svg += rect(i, 0, Math.abs(Number(r.value) || 0), spec.barColor || colors.value || PALETTE[0]);
+      // Positive values stack upward from zero and negative values downward.
+      let pos = 0, neg = 0;
+      stackSeries.forEach((s) => {
+        const v = Number(r.values[s]) || 0;
+        if (v >= 0) { svg += rect(i, pos, pos + v, colors[s]); pos += v; } else { svg += rect(i, neg, neg + v, colors[s]); neg += v; }
+      });
+    } else if (kind === 'grouped') {
+      stackSeries.forEach((s, j) => { svg += rect(i, 0, Number(r.values[s]) || 0, colors[s], cx(i) - groupW / 2 + sub * (j + 0.5), Math.max(1, sub * (k > 1 ? 0.86 : 1))); });
+    } else svg += rect(i, 0, spec.signed ? Number(r.value) || 0 : Math.abs(Number(r.value) || 0), spec.barColor || colors.value || PALETTE[0]);
   });
   if (kind === 'mixed') {
     const pts = rows.map((r, i) => `${r1(cx(i))},${r1(y(Number(r.net) || 0))}`).join(' ');
@@ -236,7 +248,7 @@ function hbarPlot(spec, x0, y0, w) {
   return { height: rows.length * rowH + 10, svg, hover, unit };
 }
 
-const PLOTS = { lines: linePlot, bar: columnPlot, mixed: columnPlot, 'stacked-v': columnPlot, hbar: hbarPlot, 'stacked-h': hbarPlot };
+const PLOTS = { lines: linePlot, bar: columnPlot, mixed: columnPlot, 'stacked-v': columnPlot, grouped: columnPlot, hbar: hbarPlot, 'stacked-h': hbarPlot };
 
 // ---------- figure frame ----------
 
@@ -324,6 +336,42 @@ function withOverrides(spec) {
   const o = textOverrides.get(spec.editKey);
   return o ? { ...spec, ...o } : spec;
 }
+
+// Line / bar display for multi-series time charts, in the spirit of Ember's
+// combined / stacked / separated options. Chosen per view and kept across filter changes.
+const displayModes = new Map(); // editKey -> 'line' | 'separate' | 'stacked' | 'combined'
+function displayMode(spec) {
+  const chosen = displayModes.get(spec.editKey) || spec.defaultMode || 'line';
+  const several = (spec.series || []).length > 1;
+  if ((chosen === 'stacked' || chosen === 'combined') && (!several || spec.stackBlocked)) return 'separate';
+  return chosen;
+}
+function applyDisplayMode(spec) {
+  if (!spec.displayModes) return spec;
+  const mode = displayMode(spec), several = spec.series.length > 1;
+  if (mode === 'line') return { ...spec, displayMode: mode };
+  const base = { ...spec, displayMode: mode, legendFromSeries: several };
+  if (mode === 'separate') return { ...base, kind: 'grouped' };
+  if (mode === 'stacked') return { ...base, kind: 'stacked-v' };
+  const rows = spec.rows.map((r) => ({ ...r, value: spec.series.reduce((t, s) => t + (Number(r.values[s]) || 0), 0) }));
+  return { ...base, kind: 'bar', signed: true, barColor: PALETTE[0], rows, legendFromSeries: false, subtitle: spec.subtitle ? `${spec.subtitle} · Combined total` : 'Combined total' };
+}
+// Display mode first, then any text the user typed, so edited titles always win.
+function resolveSpec(spec) { return withOverrides(applyDisplayMode(spec)); }
+
+function displayControls(spec) {
+  if (!spec.displayModes) return '';
+  const mode = displayMode(spec), several = spec.series.length > 1, isBar = mode !== 'line';
+  const btn = (value, label, active, disabled = false, title = '') => `<button type="button" data-mode="${value}" class="${active ? 'active' : ''}"${disabled ? ' disabled' : ''}${title ? ` title="${esc(title)}"` : ''}>${label}</button>`;
+  let html = `<div class="chart-display"><span class="chart-display-label">Chart</span><div class="chart-seg">${btn('line', 'Line', !isBar)}${btn('bar', 'Bar', isBar)}</div>`;
+  if (isBar && several) {
+    const blocked = spec.stackBlocked;
+    html += `<span class="chart-display-label">Regions</span><div class="chart-seg">${btn('separate', 'Separate', mode === 'separate')}${btn('stacked', 'Stacked', mode === 'stacked', !!blocked, blocked)}${btn('combined', 'Combined', mode === 'combined', !!blocked, blocked)}</div>`;
+  }
+  html += '</div>';
+  if (isBar && several && spec.stackBlocked) html += `<p class="chart-display-note">${esc(spec.stackBlocked)}</p>`;
+  return html;
+}
 const observed = new WeakMap();
 
 function prepare(spec) {
@@ -335,7 +383,7 @@ function prepare(spec) {
       if (s.series.every((x) => hidden.has(x))) hidden.clear();
       s.activeSeries = s.series.filter((x) => !hidden.has(x));
       s.legend = s.series.map((name) => ({ name, label: name.charAt(0).toUpperCase() + name.slice(1), color: s.colors[name], inactive: hidden.has(name) }));
-    }
+    } else if (s.legendFromSeries) s.legend = s.series.map((name) => ({ name, color: s.colors[name] }));
   } else s.colors = { ...(s.colors || {}) };
   return s;
 }
@@ -350,15 +398,22 @@ export function renderChart(panel, spec) {
   panel.hidden = false;
   if (panel._chart && panel._chart.spec.editKey !== spec.editKey) textOverrides.clear();
   const edited = textOverrides.has(spec.editKey);
-  const prepared = prepare({ ...withOverrides(spec), editable: spec.editKey != null });
+  const prepared = prepare({ ...resolveSpec(spec), editable: spec.editKey != null });
   const width = chartWidth(panel);
   const fig = buildFigure(prepared, width);
   const hint = `${spec.hint || 'Hover over the chart to see values'} · Click the title or subtitle to edit it`;
-  panel.innerHTML = `<div class="chart-toolbar"><span class="chart-hint">${esc(hint)}</span>${edited ? '<button type="button" class="chart-reset">Reset text</button>' : ''}<button type="button" class="chart-export" data-format="png">Download PNG</button><button type="button" class="chart-export" data-format="svg">Download SVG</button></div><div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
+  panel.innerHTML = `<div class="chart-toolbar"><span class="chart-hint">${esc(hint)}</span>${edited ? '<button type="button" class="chart-reset">Reset text</button>' : ''}<button type="button" class="chart-export" data-format="png">Download PNG</button><button type="button" class="chart-export" data-format="svg">Download SVG</button></div>${displayControls(spec)}<div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
   panel._chart = { spec, width };
   const svg = panel.querySelector('svg'), layer = svg.querySelector('.hover-layer'), tooltip = panel.querySelector('.gem-tooltip');
   svg.querySelectorAll('.edit-target').forEach((target) => target.addEventListener('click', () => openTextEditor(panel, spec, target, prepared)));
   panel.querySelector('.chart-reset')?.addEventListener('click', () => { textOverrides.delete(spec.editKey); renderChart(panel, spec); });
+  panel.querySelectorAll('.chart-display button[data-mode]').forEach((button) => button.addEventListener('click', () => {
+    let mode = button.dataset.mode;
+    if (mode === 'bar') mode = displayModes.get(`${spec.editKey}:lastBar`) || 'separate';
+    else if (mode !== 'line') displayModes.set(`${spec.editKey}:lastBar`, mode);
+    displayModes.set(spec.editKey, mode);
+    renderChart(panel, spec);
+  }));
   svg.querySelectorAll('.hit').forEach((hit) => {
     const i = Number(hit.dataset.i);
     hit.addEventListener('pointerenter', () => {
@@ -396,7 +451,7 @@ export function renderChart(panel, spec) {
   }
   panel.querySelectorAll('.chart-export').forEach((button) => button.addEventListener('click', async () => {
     button.disabled = true;
-    try { await exportChart(withOverrides(spec), width, button.dataset.format); } finally { button.disabled = false; }
+    try { await exportChart(resolveSpec(spec), width, button.dataset.format); } finally { button.disabled = false; }
   }));
   if (!observed.has(panel)) {
     let timer;
@@ -440,7 +495,7 @@ function openTextEditor(panel, spec, target, prepared) {
     if (done) return;
     done = true;
     if (save) {
-      const value = input.value.trim(), auto = spec[field] || '';
+      const value = input.value.trim(), auto = applyDisplayMode(spec)[field] || '';
       const current = { ...(textOverrides.get(spec.editKey) || {}) };
       // An empty title falls back to the automatic one; an empty subtitle removes it.
       if ((field === 'title' && !value) || value === auto) delete current[field];

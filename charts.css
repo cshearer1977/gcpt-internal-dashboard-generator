@@ -36,3 +36,14 @@
 .chart-text-editor.title { font-weight: 700; }
 .chart-text-editor.subtitle { font-weight: 400; }
 .chart-reset { border: 0; padding: 7px 4px; background: none; color: #016b83; font: 700 .85rem "Plus Jakarta Sans", sans-serif; text-decoration: underline; cursor: pointer; }
+
+/* Line / bar display controls for multi-region time charts (Ember-style). */
+.chart-display { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 8px; font: 400 .95rem "Barlow Semi Condensed", sans-serif; color: #3a4a50; }
+.chart-display-label { font-weight: 600; }
+.chart-display-label + .chart-seg + .chart-display-label { margin-left: 14px; }
+.chart-seg { display: inline-flex; }
+.chart-seg button { border: 1px solid #cbcbcb; border-left-width: 0; padding: 5px 12px; background: #f2f2eb; color: #3a4a50; font: 600 .9rem "Barlow Semi Condensed", sans-serif; cursor: pointer; }
+.chart-seg button:first-child { border-left-width: 1px; }
+.chart-seg button.active { background: #016b83; border-color: #016b83; color: #fff; }
+.chart-seg button:disabled { opacity: .4; cursor: not-allowed; }
+.chart-display-note { margin: 0 0 8px; color: #5d6c71; font: 400 .9rem "Barlow Semi Condensed", sans-serif; }
