@@ -1301,7 +1301,10 @@ async function compareQuery(params, query) {
   if (!COMPARE_VIEWS.includes(params.view) || !state || state.mode !== 'statuses') return query(params);
   const geo = params.geography;
   const statuses = state.statuses.length ? state.statuses : [params.status];
-  const results = await Promise.all(statuses.map((status) => query({ ...params, status, geographies: [geo] })));
+  // The calculation worker stores each request in one shared Python global. Run these in order so
+  // a later status cannot overwrite an earlier request before Python has consumed it.
+  const results = [];
+  for (const status of statuses) results.push(await query({ ...params, status, geographies: [geo] }));
   const failed = results.find((r) => r && r.error);
   if (failed) return failed;
   if (results.some((r) => !r)) return null; // superseded by a newer request
