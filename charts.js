@@ -48,15 +48,10 @@ const CHANGE_COLORS = {
   'Mothballed': '#412e7a', 'Suspended construction': '#6c51bd', 'Shelved': '#9d88dd', 'Proposal regressed': '#cec3ee',
 };
 const SCHEMES = { statuses: STATUS_COLORS, changes: CHANGE_COLORS };
+const MEASURE_COLORS = { Added: '#016B83', Retired: '#FE4F2D', 'Net change': '#002430' };
 const MARKER_COLORS = { phaseout: '#7F142A', netzero: '#4A57A8' };
 
 // Lighter tint of a colour (for highlighting the latest period) and a readable text colour on it.
-function darken(hex, amount = 0.35) {
-  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex));
-  if (!m) return hex;
-  const n = parseInt(m[1], 16);
-  return `#${[n >> 16, (n >> 8) & 255, n & 255].map((c) => Math.round(c * (1 - amount)).toString(16).padStart(2, '0')).join('')}`;
-}
 function lighten(hex, amount = 0.42) {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(hex));
   if (!m) return hex;
@@ -268,10 +263,6 @@ function columnPlot(spec, x0, y0, w) {
   const overlay = spec.overlaySeries || [];
   const stackSeries = (spec.activeSeries || spec.series || []).filter((s) => !overlay.includes(s));
   const overlayShown = overlay.filter((s) => (spec.activeSeries || spec.series || []).includes(s));
-  // Separate bars with several measures per region: one slot per region, its measures stacked
-  // (added above zero, retired below). Otherwise one slot per series.
-  const slotOf = kind === 'grouped' && spec.measureOf ? (s) => spec.measureOf[s].geo : (s) => s;
-  const slots = [...new Set(stackSeries.map(slotOf))];
   let rows = spec.rows;
   // Shares: each period's shown series as a percentage of total magnitude (so negative
   // changes such as retirements remain represented, and hiding one category re-scales).
@@ -297,7 +288,7 @@ function columnPlot(spec, x0, y0, w) {
   const barValue = (r) => (spec.signed ? Number(r.value) || 0 : Math.abs(Number(r.value) || 0));
   const totalOf = (r) => stackSeries.reduce((t, s) => t + (Number(r.values[s]) || 0), 0);
   const fmtValue = (v, withSuffix) => fmtLabel(v, spec.percent ? '%' : withSuffix ? suffix : '');
-  const widths = (b) => { const bwx = Math.min(56, Math.max(2, b * (b > 14 ? 0.7 : 0.82))), kk = Math.max(slots.length, 1); return { bwx, subx: Math.min(b * 0.84, Math.max(bwx, 22 * kk)) / kk }; };
+  const widths = (b) => { const bwx = Math.min(56, Math.max(2, b * (b > 14 ? 0.7 : 0.82))), kk = Math.max(stackSeries.length, 1); return { bwx, subx: Math.min(b * 0.84, Math.max(bwx, 22 * kk)) / kk }; };
   // With values on, the axis is dropped when every bar can carry its own label (with its unit);
   // Shares always drop it. Otherwise the axis stays and only the latest period is labelled.
   // Stacks with segments on both sides of zero get two totals: one above, one below.
@@ -327,7 +318,7 @@ function columnPlot(spec, x0, y0, w) {
     const a = y(v0), b = y(v1), yy = Math.min(a, b), hh = Math.abs(a - b);
     return hh > 0 ? `<rect x="${r1(xc - ww / 2)}" y="${r1(yy)}" width="${r1(ww)}" height="${r1(Math.max(hh, 0.5))}" fill="${color}"/>` : '';
   };
-  const k = Math.max(slots.length, 1), groupW = Math.min(band * 0.84, Math.max(bw, 22 * k)), sub = groupW / k;
+  const k = Math.max(stackSeries.length, 1), groupW = Math.min(band * 0.84, Math.max(bw, 22 * k)), sub = groupW / k;
   let svg = spec.hideYTitle || suffix || axisOff ? '' : `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
   if (!axisOff) svg += yAxis(x0, left, left + pw, y, ticks, decimals, suffix) + axisHit(spec, 'y', x0, top - 12, axisW - 6, h + 24);
   (spec.markers || []).forEach((m) => {
@@ -350,14 +341,7 @@ function columnPlot(spec, x0, y0, w) {
         if (v >= 0) { svg += rect(i, pos, pos + v, shade(i, colors[s])); pos += v; } else { svg += rect(i, neg, neg + v, shade(i, colors[s])); neg += v; }
       });
     } else if (kind === 'grouped') {
-      slots.forEach((g, j) => {
-        let pos = 0, neg = 0;
-        stackSeries.filter((s) => slotOf(s) === g).forEach((s) => {
-          const v = Number(r.values[s]) || 0, a = v >= 0 ? pos : neg;
-          svg += rect(i, a, a + v, shade(i, colors[s]), cx(i) - groupW / 2 + sub * (j + 0.5), Math.max(1, sub * (k > 1 ? 0.86 : 1)));
-          if (v >= 0) pos += v; else neg += v;
-        });
-      });
+      stackSeries.forEach((s, j) => { svg += rect(i, 0, Number(r.values[s]) || 0, shade(i, colors[s]), cx(i) - groupW / 2 + sub * (j + 0.5), Math.max(1, sub * (k > 1 ? 0.86 : 1))); });
     } else svg += rect(i, 0, barValue(r), shade(i, spec.barColor || colors.value || PALETTE[0]));
   });
   if (kind === 'mixed') {
@@ -385,8 +369,7 @@ function columnPlot(spec, x0, y0, w) {
     const picked = pickBy(rows.map((r) => (kind === 'bar' ? barValue(r) : kind === 'grouped' ? 0 : totalOf(r))));
     const show = (i) => picked.has(i);
     if (kind === 'bar') rows.forEach((r, i) => { if (show(i)) svg += atEnd(cx(i), barValue(r)); });
-    else if (kind === 'grouped') stackSeries.forEach((s) => {
-      const j = slots.indexOf(slotOf(s));
+    else if (kind === 'grouped') stackSeries.forEach((s, j) => {
       // Min and max are found per series.
       const vals = rows.map((r) => Number(r.values[s]) || 0), each = which === 'minmax' ? pickIndices(which, vals) : picked;
       rows.forEach((r, i) => { if (each.has(i)) svg += atEnd(cx(i) - groupW / 2 + sub * (j + 0.5), vals[i]); });
@@ -692,12 +675,13 @@ function displayMode(spec) {
   const chosen = displayModes.get(spec.editKey) || spec.defaultMode || 'line';
   const several = (spec.series || []).length > 1;
   if (['stacked', 'combined', 'shares'].includes(chosen) && (!several || spec.stackBlocked)) return 'separate';
-  if (['combined', 'shares'].includes(chosen) && spec.noTotals) return 'separate';
   return chosen;
 }
 function applyDisplayMode(spec) {
   if (!spec.displayModes) return spec;
   const mode = displayMode(spec), several = spec.series.length > 1, layout = gridState(spec);
+  // A fixed grid (Additions & retirements with several regions): one bar panel per region.
+  if (spec.forceGrid) return { ...spec, kind: 'grid', displayMode: 'grid', gridChart: 'bar', gridScale: layout.scale };
   // Grid: one panel per series; separate/stacked/combined do not apply.
   if (layout.grid && several) return { ...spec, kind: 'grid', displayMode: 'grid', gridChart: mode === 'line' ? 'line' : 'bar', gridScale: layout.scale };
   if (mode === 'line') return { ...spec, displayMode: mode };
@@ -711,9 +695,8 @@ function applyDisplayMode(spec) {
     base = { ...base, series: st.series, rows: st.rows, colors, baseColors, stackInfo: st, ...(mode !== 'combined' ? { source } : {}) };
     spec = base;
   }
-  const overlaySeries = spec.measureOf ? base.series.filter((x) => spec.measureOf[x]?.measure === 'Net change') : undefined;
-  if (mode === 'separate') return { ...base, kind: 'grouped', overlaySeries };
-  if (mode === 'stacked') return { ...base, kind: 'stacked-v', overlaySeries };
+  if (mode === 'separate') return { ...base, kind: 'grouped' };
+  if (mode === 'stacked') return { ...base, kind: 'stacked-v' };
   if (mode === 'shares') {
     // 100% stacked: the subtitle's unit gives way to "Share of total (%)".
     const parts = String(spec.subtitle || '').split(' · ').filter((p) => p && p !== spec.unit);
@@ -823,7 +806,7 @@ function applyFigureOptions(spec) {
 }
 function figureControls(spec, prepared, figSvg = '') {
   const o = figureOptions.get(spec.editKey) || {}, items = [];
-  if (VALUE_KINDS.has(prepared.kind)) items.push(['values', 'Show values', o.values]);
+  if (VALUE_KINDS.has(prepared.kind) && !prepared.measureOf) items.push(['values', 'Show values', o.values]);
   if (spec.timeSeries && (VALUE_KINDS.has(prepared.kind) || prepared.kind === 'mixed')) items.push(['highlight', 'Highlight latest', o.highlight]);
   if (retirementTargets(spec)) items.push(['negative', 'Retirements as negative', o.negative]);
   const ax = axisPrefs.get(spec.editKey) || {};
@@ -869,6 +852,10 @@ function displayControls(spec) {
   const btn = (value, label, active, disabled = false, title = '') => `<button type="button" data-mode="${value}" class="${active ? 'active' : ''}"${disabled ? ' disabled' : ''}${title ? ` title="${esc(title)}"` : ''}>${label}</button>`;
   const opt = (attr, value, label, active) => `<button type="button" ${attr}="${value}" class="${active ? 'active' : ''}">${label}</button>`;
   let html = '<div class="chart-display">';
+  if (spec.forceGrid) {
+    const layout = gridState(spec);
+    return `${html}<span class="chart-display-label">Scale</span><div class="chart-seg">${opt('data-scale', 'same', 'Same', layout.scale !== 'independent')}${opt('data-scale', 'independent', 'Independent', layout.scale === 'independent')}</div></div>`;
+  }
   if (several) html += `<span class="chart-display-label">Layout</span><div class="chart-seg">${opt('data-layout', 'single', 'Single', !grid)}${opt('data-layout', 'grid', 'Grid', grid)}</div>`;
   html += `<span class="chart-display-label">Chart</span><div class="chart-seg">${btn('line', 'Line', !isBar)}${btn('bar', 'Bar', isBar)}</div>`;
   if (grid) {
@@ -877,7 +864,7 @@ function displayControls(spec) {
   }
   if (isBar && several) {
     const blocked = spec.stackBlocked;
-    html += `<span class="chart-display-label">${esc(spec.seriesNoun || 'Regions')}</span><div class="chart-seg">${btn('separate', 'Separate', mode === 'separate')}${btn('stacked', 'Stacked', mode === 'stacked', !!blocked, blocked)}${btn('shares', 'Shares', mode === 'shares', !!(blocked || spec.noTotals), blocked || spec.noTotals)}${btn('combined', 'Combined', mode === 'combined', !!(blocked || spec.noTotals), blocked || spec.noTotals)}</div>`;
+    html += `<span class="chart-display-label">${esc(spec.seriesNoun || 'Regions')}</span><div class="chart-seg">${btn('separate', 'Separate', mode === 'separate')}${btn('stacked', 'Stacked', mode === 'stacked', !!blocked, blocked)}${btn('shares', 'Shares', mode === 'shares', !!blocked, blocked)}${btn('combined', 'Combined', mode === 'combined', !!blocked, blocked)}</div>`;
   }
   html += '</div>';
   if (isBar && several && spec.stackBlocked) html += `<p class="chart-display-note">${esc(spec.stackBlocked)}</p>`;
@@ -899,11 +886,8 @@ function prepare(spec) {
   s.seriesLabels = labels;
   if (s.series?.length) {
     s.colors = { ...seriesColors(s.series, s.colorScheme), ...(s.colors || {}) };
-    if (s.measureOf) {
-      // Each region keeps one colour: full for Added, a light tint for Retired, a dark shade for Net change.
-      const regionColors = seriesColors([...new Set(s.series.map((x) => s.measureOf[x].geo))]);
-      s.colors = Object.fromEntries(s.series.map((x) => { const { geo, measure } = s.measureOf[x], c = regionColors[geo]; return [x, measure === 'Retired' ? lighten(c, 0.5) : measure === 'Net change' ? darken(c) : c]; }));
-    }
+    // Region panels use the single-region chart's colours for added, retired and net change.
+    if (s.measureOf) s.colors = Object.fromEntries(s.series.map((x) => [x, MEASURE_COLORS[s.measureOf[x].measure]]));
     if (s.kind === 'lines' || (s.kind === 'grid' && s.gridChart === 'line')) s.colors = { ...s.colors, ...(LINE_COLORS[s.colorScheme] || {}) };
     const hideable = s.toggle || (s.series.length > 1 && HIDEABLE_KINDS.has(s.kind));
     if (hideable) {
@@ -914,7 +898,7 @@ function prepare(spec) {
       s.hideable = true;
       s.legend = s.series.map((name) => {
         const base = s.toggle ? capitalize(name) : name;
-        return { name, defaultLabel: base, label: named(name, base), color: s.colors[name], inactive: hidden.has(name), ...(s.overlaySeries?.includes(name) || (s.kind === 'grid' && s.gridChart !== 'line' && s.measureOf?.[name]?.measure === 'Net change') ? { shape: 'line' } : {}) };
+        return { name, defaultLabel: base, label: named(name, base), color: s.colors[name], inactive: hidden.has(name) };
       });
       // Lines name themselves at their ends (up to six); the legend is then only an on-screen control.
       if (s.kind === 'lines') s.legendScreenOnly = s.activeSeries.length > 1 && s.activeSeries.length <= 6;
@@ -926,6 +910,8 @@ function prepare(spec) {
     const shown = (s.activeSeries || s.series || []).map((x) => named(x));
     s.subtitle = s.subtitle.replace('{series}', shown.length <= 4 ? shown.join(', ') : `${shown.length} regions`);
   }
+  // Figures explained in their note carry no legend.
+  if (s.noLegend) { s.legend = undefined; s.hideable = false; }
   if (s.legend && !s.hideable) s.legend = s.legend.map((item) => ({ ...item, defaultLabel: item.defaultLabel ?? item.label ?? item.name, label: named(item.name, item.label ?? item.name) }));
   return s;
 }

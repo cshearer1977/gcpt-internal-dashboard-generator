@@ -207,12 +207,6 @@ footer { color: var(--ink); }
 .value-format-actions button[data-act="done"] { background: #016b83; color: #fff; }
 .chart-select select { margin-left: 4px; border: 1px solid #cbcbcb; border-radius: 0; padding: 3px 6px; background: #fff; color: #3a4a50; font: 600 .85rem "Barlow Semi Condensed", sans-serif; cursor: pointer; }
 
-/* Additions & retirements: Show (one or more measures) when several regions are selected. */
-.measure-picker { display: grid; gap: 5px; color: #607482; font-size: .78rem; font-weight: 700; }
-.measure-picker[hidden] { display: none; }
-.measure-checks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 38px; }
-.measure-checks label { display: flex !important; align-items: center; gap: 6px; color: #172b3a; font-size: .88rem; font-weight: 600; cursor: pointer; }
-.measure-checks input { accent-color: #016b83; }
 
 </style>
 <!-- END GENERATED CHART CSS -->
@@ -269,7 +263,6 @@ footer { color: var(--ink); }
             <label id="period2-filter-wrap" hidden>Period 2<select id="filter-period2"></select></label>
             <label id="activity-year-filter-wrap" hidden>Year<select id="filter-activity-year"></select></label>
             <label id="activity-scope-filter-wrap" hidden>View by<select id="filter-activity-scope"><option value="all_regions">All regions</option><option value="countries">Countries only</option></select></label>
-            <div id="measure-filter-wrap" class="measure-picker" hidden><span>Show</span><div class="measure-checks"><label><input type="checkbox" value="Added"> Added</label><label><input type="checkbox" value="Retired"> Retired</label><label><input type="checkbox" value="Net change"> Net change</label></div><input type="hidden" id="filter-measure" value="Added"></div>
             <label id="frequency-filter-wrap" hidden>Time intervals<select id="filter-frequency"><option value="half_year">Half-yearly</option><option value="annual" selected>Annual (H2 only)</option></select></label>
             <label id="unit-filter-wrap" hidden>Capacity unit<select id="filter-capacity-unit"><option value="mw">MW</option><option value="gw" selected>GW</option></select></label>
             <label id="start-filter-wrap" hidden>Start period<select id="filter-start-period"></select></label>
@@ -347,15 +340,10 @@ const CHANGE_COLORS = {
   'Mothballed': '#412e7a', 'Suspended construction': '#6c51bd', 'Shelved': '#9d88dd', 'Proposal regressed': '#cec3ee',
 };
 const SCHEMES = { statuses: STATUS_COLORS, changes: CHANGE_COLORS };
+const MEASURE_COLORS = { Added: '#016B83', Retired: '#FE4F2D', 'Net change': '#002430' };
 const MARKER_COLORS = { phaseout: '#7F142A', netzero: '#4A57A8' };
 
 // Lighter tint of a colour (for highlighting the latest period) and a readable text colour on it.
-function darken(hex, amount = 0.35) {
-  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex));
-  if (!m) return hex;
-  const n = parseInt(m[1], 16);
-  return `#${[n >> 16, (n >> 8) & 255, n & 255].map((c) => Math.round(c * (1 - amount)).toString(16).padStart(2, '0')).join('')}`;
-}
 function lighten(hex, amount = 0.42) {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(hex));
   if (!m) return hex;
@@ -567,10 +555,6 @@ function columnPlot(spec, x0, y0, w) {
   const overlay = spec.overlaySeries || [];
   const stackSeries = (spec.activeSeries || spec.series || []).filter((s) => !overlay.includes(s));
   const overlayShown = overlay.filter((s) => (spec.activeSeries || spec.series || []).includes(s));
-  // Separate bars with several measures per region: one slot per region, its measures stacked
-  // (added above zero, retired below). Otherwise one slot per series.
-  const slotOf = kind === 'grouped' && spec.measureOf ? (s) => spec.measureOf[s].geo : (s) => s;
-  const slots = [...new Set(stackSeries.map(slotOf))];
   let rows = spec.rows;
   // Shares: each period's shown series as a percentage of total magnitude (so negative
   // changes such as retirements remain represented, and hiding one category re-scales).
@@ -596,7 +580,7 @@ function columnPlot(spec, x0, y0, w) {
   const barValue = (r) => (spec.signed ? Number(r.value) || 0 : Math.abs(Number(r.value) || 0));
   const totalOf = (r) => stackSeries.reduce((t, s) => t + (Number(r.values[s]) || 0), 0);
   const fmtValue = (v, withSuffix) => fmtLabel(v, spec.percent ? '%' : withSuffix ? suffix : '');
-  const widths = (b) => { const bwx = Math.min(56, Math.max(2, b * (b > 14 ? 0.7 : 0.82))), kk = Math.max(slots.length, 1); return { bwx, subx: Math.min(b * 0.84, Math.max(bwx, 22 * kk)) / kk }; };
+  const widths = (b) => { const bwx = Math.min(56, Math.max(2, b * (b > 14 ? 0.7 : 0.82))), kk = Math.max(stackSeries.length, 1); return { bwx, subx: Math.min(b * 0.84, Math.max(bwx, 22 * kk)) / kk }; };
   // With values on, the axis is dropped when every bar can carry its own label (with its unit);
   // Shares always drop it. Otherwise the axis stays and only the latest period is labelled.
   // Stacks with segments on both sides of zero get two totals: one above, one below.
@@ -626,7 +610,7 @@ function columnPlot(spec, x0, y0, w) {
     const a = y(v0), b = y(v1), yy = Math.min(a, b), hh = Math.abs(a - b);
     return hh > 0 ? `<rect x="${r1(xc - ww / 2)}" y="${r1(yy)}" width="${r1(ww)}" height="${r1(Math.max(hh, 0.5))}" fill="${color}"/>` : '';
   };
-  const k = Math.max(slots.length, 1), groupW = Math.min(band * 0.84, Math.max(bw, 22 * k)), sub = groupW / k;
+  const k = Math.max(stackSeries.length, 1), groupW = Math.min(band * 0.84, Math.max(bw, 22 * k)), sub = groupW / k;
   let svg = spec.hideYTitle || suffix || axisOff ? '' : `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
   if (!axisOff) svg += yAxis(x0, left, left + pw, y, ticks, decimals, suffix) + axisHit(spec, 'y', x0, top - 12, axisW - 6, h + 24);
   (spec.markers || []).forEach((m) => {
@@ -649,14 +633,7 @@ function columnPlot(spec, x0, y0, w) {
         if (v >= 0) { svg += rect(i, pos, pos + v, shade(i, colors[s])); pos += v; } else { svg += rect(i, neg, neg + v, shade(i, colors[s])); neg += v; }
       });
     } else if (kind === 'grouped') {
-      slots.forEach((g, j) => {
-        let pos = 0, neg = 0;
-        stackSeries.filter((s) => slotOf(s) === g).forEach((s) => {
-          const v = Number(r.values[s]) || 0, a = v >= 0 ? pos : neg;
-          svg += rect(i, a, a + v, shade(i, colors[s]), cx(i) - groupW / 2 + sub * (j + 0.5), Math.max(1, sub * (k > 1 ? 0.86 : 1)));
-          if (v >= 0) pos += v; else neg += v;
-        });
-      });
+      stackSeries.forEach((s, j) => { svg += rect(i, 0, Number(r.values[s]) || 0, shade(i, colors[s]), cx(i) - groupW / 2 + sub * (j + 0.5), Math.max(1, sub * (k > 1 ? 0.86 : 1))); });
     } else svg += rect(i, 0, barValue(r), shade(i, spec.barColor || colors.value || PALETTE[0]));
   });
   if (kind === 'mixed') {
@@ -684,8 +661,7 @@ function columnPlot(spec, x0, y0, w) {
     const picked = pickBy(rows.map((r) => (kind === 'bar' ? barValue(r) : kind === 'grouped' ? 0 : totalOf(r))));
     const show = (i) => picked.has(i);
     if (kind === 'bar') rows.forEach((r, i) => { if (show(i)) svg += atEnd(cx(i), barValue(r)); });
-    else if (kind === 'grouped') stackSeries.forEach((s) => {
-      const j = slots.indexOf(slotOf(s));
+    else if (kind === 'grouped') stackSeries.forEach((s, j) => {
       // Min and max are found per series.
       const vals = rows.map((r) => Number(r.values[s]) || 0), each = which === 'minmax' ? pickIndices(which, vals) : picked;
       rows.forEach((r, i) => { if (each.has(i)) svg += atEnd(cx(i) - groupW / 2 + sub * (j + 0.5), vals[i]); });
@@ -991,12 +967,13 @@ function displayMode(spec) {
   const chosen = displayModes.get(spec.editKey) || spec.defaultMode || 'line';
   const several = (spec.series || []).length > 1;
   if (['stacked', 'combined', 'shares'].includes(chosen) && (!several || spec.stackBlocked)) return 'separate';
-  if (['combined', 'shares'].includes(chosen) && spec.noTotals) return 'separate';
   return chosen;
 }
 function applyDisplayMode(spec) {
   if (!spec.displayModes) return spec;
   const mode = displayMode(spec), several = spec.series.length > 1, layout = gridState(spec);
+  // A fixed grid (Additions & retirements with several regions): one bar panel per region.
+  if (spec.forceGrid) return { ...spec, kind: 'grid', displayMode: 'grid', gridChart: 'bar', gridScale: layout.scale };
   // Grid: one panel per series; separate/stacked/combined do not apply.
   if (layout.grid && several) return { ...spec, kind: 'grid', displayMode: 'grid', gridChart: mode === 'line' ? 'line' : 'bar', gridScale: layout.scale };
   if (mode === 'line') return { ...spec, displayMode: mode };
@@ -1010,9 +987,8 @@ function applyDisplayMode(spec) {
     base = { ...base, series: st.series, rows: st.rows, colors, baseColors, stackInfo: st, ...(mode !== 'combined' ? { source } : {}) };
     spec = base;
   }
-  const overlaySeries = spec.measureOf ? base.series.filter((x) => spec.measureOf[x]?.measure === 'Net change') : undefined;
-  if (mode === 'separate') return { ...base, kind: 'grouped', overlaySeries };
-  if (mode === 'stacked') return { ...base, kind: 'stacked-v', overlaySeries };
+  if (mode === 'separate') return { ...base, kind: 'grouped' };
+  if (mode === 'stacked') return { ...base, kind: 'stacked-v' };
   if (mode === 'shares') {
     // 100% stacked: the subtitle's unit gives way to "Share of total (%)".
     const parts = String(spec.subtitle || '').split(' · ').filter((p) => p && p !== spec.unit);
@@ -1122,7 +1098,7 @@ function applyFigureOptions(spec) {
 }
 function figureControls(spec, prepared, figSvg = '') {
   const o = figureOptions.get(spec.editKey) || {}, items = [];
-  if (VALUE_KINDS.has(prepared.kind)) items.push(['values', 'Show values', o.values]);
+  if (VALUE_KINDS.has(prepared.kind) && !prepared.measureOf) items.push(['values', 'Show values', o.values]);
   if (spec.timeSeries && (VALUE_KINDS.has(prepared.kind) || prepared.kind === 'mixed')) items.push(['highlight', 'Highlight latest', o.highlight]);
   if (retirementTargets(spec)) items.push(['negative', 'Retirements as negative', o.negative]);
   const ax = axisPrefs.get(spec.editKey) || {};
@@ -1168,6 +1144,10 @@ function displayControls(spec) {
   const btn = (value, label, active, disabled = false, title = '') => `<button type="button" data-mode="${value}" class="${active ? 'active' : ''}"${disabled ? ' disabled' : ''}${title ? ` title="${esc(title)}"` : ''}>${label}</button>`;
   const opt = (attr, value, label, active) => `<button type="button" ${attr}="${value}" class="${active ? 'active' : ''}">${label}</button>`;
   let html = '<div class="chart-display">';
+  if (spec.forceGrid) {
+    const layout = gridState(spec);
+    return `${html}<span class="chart-display-label">Scale</span><div class="chart-seg">${opt('data-scale', 'same', 'Same', layout.scale !== 'independent')}${opt('data-scale', 'independent', 'Independent', layout.scale === 'independent')}</div></div>`;
+  }
   if (several) html += `<span class="chart-display-label">Layout</span><div class="chart-seg">${opt('data-layout', 'single', 'Single', !grid)}${opt('data-layout', 'grid', 'Grid', grid)}</div>`;
   html += `<span class="chart-display-label">Chart</span><div class="chart-seg">${btn('line', 'Line', !isBar)}${btn('bar', 'Bar', isBar)}</div>`;
   if (grid) {
@@ -1176,7 +1156,7 @@ function displayControls(spec) {
   }
   if (isBar && several) {
     const blocked = spec.stackBlocked;
-    html += `<span class="chart-display-label">${esc(spec.seriesNoun || 'Regions')}</span><div class="chart-seg">${btn('separate', 'Separate', mode === 'separate')}${btn('stacked', 'Stacked', mode === 'stacked', !!blocked, blocked)}${btn('shares', 'Shares', mode === 'shares', !!(blocked || spec.noTotals), blocked || spec.noTotals)}${btn('combined', 'Combined', mode === 'combined', !!(blocked || spec.noTotals), blocked || spec.noTotals)}</div>`;
+    html += `<span class="chart-display-label">${esc(spec.seriesNoun || 'Regions')}</span><div class="chart-seg">${btn('separate', 'Separate', mode === 'separate')}${btn('stacked', 'Stacked', mode === 'stacked', !!blocked, blocked)}${btn('shares', 'Shares', mode === 'shares', !!blocked, blocked)}${btn('combined', 'Combined', mode === 'combined', !!blocked, blocked)}</div>`;
   }
   html += '</div>';
   if (isBar && several && spec.stackBlocked) html += `<p class="chart-display-note">${esc(spec.stackBlocked)}</p>`;
@@ -1198,11 +1178,8 @@ function prepare(spec) {
   s.seriesLabels = labels;
   if (s.series?.length) {
     s.colors = { ...seriesColors(s.series, s.colorScheme), ...(s.colors || {}) };
-    if (s.measureOf) {
-      // Each region keeps one colour: full for Added, a light tint for Retired, a dark shade for Net change.
-      const regionColors = seriesColors([...new Set(s.series.map((x) => s.measureOf[x].geo))]);
-      s.colors = Object.fromEntries(s.series.map((x) => { const { geo, measure } = s.measureOf[x], c = regionColors[geo]; return [x, measure === 'Retired' ? lighten(c, 0.5) : measure === 'Net change' ? darken(c) : c]; }));
-    }
+    // Region panels use the single-region chart's colours for added, retired and net change.
+    if (s.measureOf) s.colors = Object.fromEntries(s.series.map((x) => [x, MEASURE_COLORS[s.measureOf[x].measure]]));
     if (s.kind === 'lines' || (s.kind === 'grid' && s.gridChart === 'line')) s.colors = { ...s.colors, ...(LINE_COLORS[s.colorScheme] || {}) };
     const hideable = s.toggle || (s.series.length > 1 && HIDEABLE_KINDS.has(s.kind));
     if (hideable) {
@@ -1213,7 +1190,7 @@ function prepare(spec) {
       s.hideable = true;
       s.legend = s.series.map((name) => {
         const base = s.toggle ? capitalize(name) : name;
-        return { name, defaultLabel: base, label: named(name, base), color: s.colors[name], inactive: hidden.has(name), ...(s.overlaySeries?.includes(name) || (s.kind === 'grid' && s.gridChart !== 'line' && s.measureOf?.[name]?.measure === 'Net change') ? { shape: 'line' } : {}) };
+        return { name, defaultLabel: base, label: named(name, base), color: s.colors[name], inactive: hidden.has(name) };
       });
       // Lines name themselves at their ends (up to six); the legend is then only an on-screen control.
       if (s.kind === 'lines') s.legendScreenOnly = s.activeSeries.length > 1 && s.activeSeries.length <= 6;
@@ -1225,6 +1202,8 @@ function prepare(spec) {
     const shown = (s.activeSeries || s.series || []).map((x) => named(x));
     s.subtitle = s.subtitle.replace('{series}', shown.length <= 4 ? shown.join(', ') : `${shown.length} regions`);
   }
+  // Figures explained in their note carry no legend.
+  if (s.noLegend) { s.legend = undefined; s.hideable = false; }
   if (s.legend && !s.hideable) s.legend = s.legend.map((item) => ({ ...item, defaultLabel: item.defaultLabel ?? item.label ?? item.name, label: named(item.name, item.label ?? item.name) }));
   return s;
 }
@@ -2177,14 +2156,12 @@ function initializeDashboard(){
   setView('overview');
 }
 
-const filterIds=['filter-geography','filter-metric','filter-plant-type','filter-period','filter-period2','filter-activity-year','filter-activity-scope','filter-measure','filter-status','filter-frequency','filter-capacity-unit','filter-start-period','filter-end-period','filter-start-year','filter-end-year'];
+const filterIds=['filter-geography','filter-metric','filter-plant-type','filter-period','filter-period2','filter-activity-year','filter-activity-scope','filter-status','filter-frequency','filter-capacity-unit','filter-start-period','filter-end-period','filter-start-year','filter-end-year'];
 function selectedGeographies(){return [...document.querySelectorAll('#multi-geography-options input:checked')].map(input=>input.value);}
 function updateGeographySummary(){const selected=selectedGeographies();$('#multi-geography-summary').textContent=selected.length===1?selected[0]:`${selected.length} regions selected`;}
 function captureViewFilters(view){if(!metadata||!view)return;viewFilterState[view]=Object.fromEntries(filterIds.map(id=>[id,$(`#${id}`).value]));if(['half_totals','status_changes','additions_retirements','planned_retirements'].includes(view))viewGeographyState[view]=selectedGeographies();}
 function defaultViewFilters(view){return {'filter-geography':'Global','filter-metric':'capacity_mw','filter-plant-type':'All','filter-period':metadata.periods.at(-2)||metadata.latest_period,'filter-period2':metadata.latest_period,'filter-activity-year':(metadata.activity_periods||metadata.annual_periods).at(-1),'filter-activity-scope':'countries','filter-status':['status_changes','changes_all'].includes(view)?'Retired':view==='status_all'?'All development':'operating','filter-frequency':'annual','filter-capacity-unit':'gw','filter-start-period':['status_changes','changes_all'].includes(view)&&metadata.periods.includes('H1 2015')?'H1 2015':metadata.periods[0],'filter-end-period':metadata.latest_period,'filter-start-year':metadata.addition_years[0],'filter-end-year':metadata.addition_years.at(-1)};}
 function restoreViewFilters(view){const state=viewFilterState[view]||defaultViewFilters(view);filterIds.forEach(id=>{const select=$(`#${id}`),value=state[id];if(select&&(select.options?[...select.options].some(option=>option.value===value):value!=null))select.value=value;});}
-// Additions & retirements with several regions compares one measure at a time.
-function updateMeasureControl(){$('#measure-filter-wrap').hidden=!(activeView==='additions_retirements'&&selectedGeographies().length>1);const on=$('#filter-measure').value.split(',');document.querySelectorAll('#measure-filter-wrap input[type=checkbox]').forEach(c=>c.checked=on.includes(c.value));}
 function restoreGeographies(view){const selected=new Set(viewGeographyState[view]||['Global']);document.querySelectorAll('#multi-geography-options input').forEach(input=>input.checked=selected.has(input.value));updateGeographySummary();}
 
 function setView(view){
@@ -2207,6 +2184,8 @@ function setView(view){
   }
   $('#period2-filter-wrap').hidden=!['country_compare','status_rank'].includes(view);
   const isMultiRegion=['half_totals','status_changes','additions_retirements','planned_retirements'].includes(view);
+  // Additions & retirements compares regions as a grid of up to nine panels.
+  document.querySelector('#multi-geography-wrap > span').textContent=`Regions (up to ${view==='additions_retirements'?9:10})`;
   $('#multi-geography-wrap').hidden=!isMultiRegion;
   $('#geography-filter-wrap').hidden=isMultiRegion||['country_compare','status_rank','activity','status_all','changes_all'].includes(view);
   $('#period-filter-label').textContent=['country_compare','status_rank'].includes(view)?'Period 1':'Period';
@@ -2216,7 +2195,6 @@ function setView(view){
   $('#activity-scope-filter-wrap').hidden=view!=='activity';
   restoreViewFilters(view);
   if(isMultiRegion)restoreGeographies(view);
-  updateMeasureControl();
   document.querySelector('.visual-grid').classList.toggle('time-series-layout',isTimeSeries||['additions_retirements','planned_retirements','age'].includes(view));
   document.querySelector('.visual-grid').classList.toggle('country-compare-layout',view==='country_compare');
   document.querySelector('.visual-grid').classList.toggle('status-rank-layout',view==='status_rank');
@@ -2228,12 +2206,11 @@ function setView(view){
 function updateTimeSeriesControls(){
   $('#unit-filter-wrap').hidden=!['half_totals','status_changes','additions_retirements','planned_retirements','country_compare','status_rank','activity','age','status_all','changes_all'].includes(activeView)||$('#filter-metric').value!=='capacity_mw';
 }
-['#filter-geography','#filter-metric','#filter-plant-type','#filter-period','#filter-period2','#filter-activity-year','#filter-activity-scope','#filter-measure','#filter-status','#filter-frequency','#filter-capacity-unit','#filter-start-period','#filter-end-period','#filter-start-year','#filter-end-year'].forEach(id=>$(id).addEventListener('change',()=>{updateTimeSeriesControls();renderView();}));
-$('#multi-geography-options').addEventListener('change',event=>{const selected=selectedGeographies();if(selected.length>10){event.target.checked=false;alert('Choose up to 10 regions.');return;}if(!selected.length){event.target.checked=true;return;}updateGeographySummary();updateMeasureControl();renderView();});
-document.querySelectorAll('#measure-filter-wrap input[type=checkbox]').forEach(c=>c.addEventListener('change',()=>{const on=[...document.querySelectorAll('#measure-filter-wrap input[type=checkbox]:checked')].map(x=>x.value);if(!on.length){c.checked=true;return;}$('#filter-measure').value=on.join(',');renderView();}));
+['#filter-geography','#filter-metric','#filter-plant-type','#filter-period','#filter-period2','#filter-activity-year','#filter-activity-scope','#filter-status','#filter-frequency','#filter-capacity-unit','#filter-start-period','#filter-end-period','#filter-start-year','#filter-end-year'].forEach(id=>$(id).addEventListener('change',()=>{updateTimeSeriesControls();renderView();}));
+$('#multi-geography-options').addEventListener('change',event=>{const selected=selectedGeographies();const max=activeView==='additions_retirements'?9:10;if(selected.length>max){event.target.checked=false;alert(`Choose up to ${max} regions.`);return;}if(!selected.length){event.target.checked=true;return;}updateGeographySummary();renderView();});
 
 async function renderView(){
-  if(!metadata)return;const token=++latestRender;const params={view:activeView,geography:['additions_retirements','planned_retirements'].includes(activeView)?selectedGeographies()[0]:$('#filter-geography').value,geographies:['half_totals','status_changes','additions_retirements','planned_retirements'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],measure:$('#filter-measure').value.split(',')[0],measures:$('#filter-measure').value.split(','),metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
+  if(!metadata)return;const token=++latestRender;const params={view:activeView,geography:['additions_retirements','planned_retirements'].includes(activeView)?selectedGeographies()[0]:$('#filter-geography').value,geographies:['half_totals','status_changes','additions_retirements','planned_retirements'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],measures:['Added','Retired','Net change'],metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
   lastViewData = null;
   $('#download-view').disabled = true;
   $('#summary-cards').replaceChildren();
@@ -2312,12 +2289,7 @@ function chartSpec(data){
   let spec,note='';
   if(type==='multi-line'){
     const isChange=view==='status_changes',byStatus=data.compare?.mode==='statuses',yearView=['additions_retirements','planned_retirements'].includes(view),measure=data.measure||'',measures=data.measures||[measure],measureOf=data.measureOf||null;
-    let structure;
-    if(measureOf){
-      // Several measures per region: stacking is allowed only when the regions don't overlap.
-      const geosM=[...new Set(series.map(s=>measureOf[s].geo))],st=regionStructure(geosM,rows.map(r=>({...r,values:Object.fromEntries(geosM.map(g=>[g,r.values[`${g} · ${measures[0]}`]]))})));
-      structure={blocked:st.blocked||(st.stack?'Stacked bars are unavailable because the selected regions overlap, so their additions and retirements would be counted twice.':''),stack:null};
-    }else structure=byStatus?partitionStructure(series,rows,statusMembers(data.compare),'statuses'):regionStructure(series,rows);
+    const structure=measureOf?{blocked:'',stack:null}:byStatus?partitionStructure(series,rows,statusMembers(data.compare),'statuses'):regionStructure(series,rows);
     // Retirement changes and cumulative retired capacity can optionally be drawn below zero in
     // the figure. This display choice never changes the underlying table values.
     const retired=yearView?(!measureOf&&['Retired','Planned retirement'].includes(measure)?'all':null):byStatus?series.filter(s=>s==='Retired'):($('#filter-status').value===(isChange?'Retired':'retired')?'all':null);
@@ -2326,18 +2298,17 @@ function chartSpec(data){
       subtitle:[byStatus?data.compare.geography:'{series}',plantText,span,annual&&!isChange?'Annual (H2) values':''],
       tooltip:(i,p)=>{const summed=['stacked','combined','shares'].includes(p.displayMode),st=summed&&p.stackInfo,raw=p.rows?.[i]?.values||rows[i].values,names=(st?st.series:series).filter(s=>!p.activeSeries||p.activeSeries.includes(s));
         const magnitude=names.reduce((t,s)=>t+Math.abs(Number(raw[s])||0),0),src=p.percent?Object.fromEntries(names.map(s=>[s,magnitude?Math.abs(Number(raw[s])||0)/magnitude*100:0])):raw,tipUnit=p.percent?'%':unit;
-        const items=names.map((s,j)=>({name:s,value:src[s],color:p.colors[s]||(st&&p.baseColors?.[st.base[j]])||'#016B83'})).sort((a,b)=>(Number(b.value)||0)-(Number(a.value)||0));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);
+        const items=names.map((s,j)=>({name:measureOf?measureOf[s].measure:s,value:src[s],color:p.colors[s]||(st&&p.baseColors?.[st.base[j]])||'#016B83'})).sort((a,b)=>measureOf?0:(Number(b.value)||0)-(Number(a.value)||0));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);
         return tooltipTable(rows[i].label,items,tipUnit)+(summed&&items.length>1?`<div class="tip-total">Total <b>${formatValue(total)} ${tipUnit}</b></div>`:'')+(st&&!p.percent?st.parents.map(g=>`<div class="tip-note">${g} in full: ${formatValue(rows[i].values[g])} ${unit}</div>`).join(''):'');}};
     if(isChange)note=annual?'Annual values compare H2 status to the previous H2.':'Half-yearly values compare each period with the one before.';
     if(yearView){
       // Additions & retirements and Planned retirements with several regions: one measure, regions as series.
-      const flows=measures.filter(m=>m!=='Net change').map(m=>m.toLowerCase()),withNet=measures.includes('Net change');
-      const what=measure==='Planned retirement'?'Planned coal retirements':measureOf?`Coal ${noun} ${flows.join(' and ')}${withNet?', with net change':''}`:measure==='Net change'?`Net change in coal ${noun}`:`Coal ${noun} ${measure.toLowerCase()}`;
+      const what=measure==='Planned retirement'?'Planned coal retirements':measureOf?`Coal ${noun} added and retired`:measure==='Net change'?`Net change in coal ${noun}`:`Coal ${noun} ${measure.toLowerCase()}`;
       spec={...spec,timeSeries:view==='additions_retirements',defaultMode:'line',title:`${what}, ${span}`,subtitle:['{series}',plantText]};
-      // With several measures, series are "Region · Measure": colour by region, retirements below zero,
-      // net change as a line over bars, and one Grid panel per region.
-      if(measureOf){const geosM=[...new Set(series.map(s=>measureOf[s].geo))];spec={...spec,measureOf,seriesNoun:'Series',subtitle:[geosM.length<=4?geosM.join(', '):`${geosM.length} regions`,plantText],noTotals:'Shares and Combined are unavailable when comparing several measures, because added, retired and net values can’t be summed together.'};}
-      note=view==='planned_retirements'?'Based on the planned retirement year field in the latest GCPT.':`Years are taken from the latest GCPT ${measures.length===1&&measure==='Added'?'start':measures.length===1&&measure==='Retired'?'retirement':'start and retirement'} year fields.`;
+      // Additions & retirements with several regions: one panel per region (added and retired bars,
+      // net change line), explained in the note instead of a legend.
+      if(measureOf){const geosM=[...new Set(series.map(s=>measureOf[s].geo))];spec={...spec,measureOf,forceGrid:true,noLegend:true,subtitle:[geosM.length<=4?geosM.join(', '):`${geosM.length} regions`,plantText]};}
+      note=view==='planned_retirements'?'Based on the planned retirement year field in the latest GCPT.':measureOf?'Bars above zero show capacity added and bars below zero show capacity retired; the line shows the net change. Years are taken from the latest GCPT start and retirement year fields.':`Years are taken from the latest GCPT ${measure==='Added'?'start':measure==='Retired'?'retirement':'start and retirement'} year fields.`;
     }
   }else if(type==='line-zero'){
     const lineRows=rows.map(r=>({label:r.label,values:{Countries:r.value}}));
