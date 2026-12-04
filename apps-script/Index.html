@@ -339,10 +339,15 @@ const CHANGE_COLORS = {
   'Mothballed': '#412e7a', 'Suspended construction': '#6c51bd', 'Shelved': '#9d88dd', 'Proposal regressed': '#cec3ee',
 };
 const SCHEMES = { statuses: STATUS_COLORS, changes: CHANGE_COLORS };
-const MEASURE_COLORS = { Added: '#016B83', Retired: '#FE4F2D', 'Net change': '#002430' };
 const MARKER_COLORS = { phaseout: '#7F142A', netzero: '#4A57A8' };
 
 // Lighter tint of a colour (for highlighting the latest period) and a readable text colour on it.
+function darken(hex, amount = 0.35) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex));
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  return `#${[n >> 16, (n >> 8) & 255, n & 255].map((c) => Math.round(c * (1 - amount)).toString(16).padStart(2, '0')).join('')}`;
+}
 function lighten(hex, amount = 0.42) {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(hex));
   if (!m) return hex;
@@ -645,6 +650,18 @@ function columnPlot(spec, x0, y0, w) {
     svg += `<polyline fill="none" stroke="${colors[s]}" stroke-width="2.5" stroke-linejoin="round" points="${pts}"/>`;
     if (n <= 40) svg += rows.map((r, i) => `<circle cx="${r1(cx(i))}" cy="${r1(y(Number(r.values[s]) || 0))}" r="3" fill="${colors[s]}"/>`).join('');
   });
+  // Direct labels in place of a legend: what the bars above and below zero are, and the line.
+  if (spec.annotate && n) {
+    const note = (x, yy, text, fill, anchor = 'start') => `<text class="t-annot" x="${r1(x)}" y="${r1(yy)}" text-anchor="${anchor}" style="fill:${fill}">${esc(text)}</text>`;
+    const name = (m) => spec.seriesLabels?.[stackSeries.concat(overlayShown).find((x) => spec.measureOf?.[x]?.measure === m)] ?? m;
+    const zero = y(0), x0a = left + 4;
+    if (hi > 0) svg += note(x0a, Math.max(top + 14, (top + zero) / 2 + 5), `↑ ${name('Added')}`, INK);
+    if (lo < 0 && rows.some((r) => stackSeries.some((s) => (Number(r.values[s]) || 0) < 0))) svg += note(x0a, Math.min(top + h - 4, (zero + top + h) / 2 + 5), `↓ ${name('Retired')}`, INK);
+    overlayShown.forEach((s) => {
+      const v = Number(rows[n - 1].values[s]) || 0, above = y(v) - 9 > top + 12;
+      svg += note(cx(n - 1) + 4, above ? y(v) - 9 : y(v) + 20, name('Net change'), colors[s], 'end');
+    });
+  }
   // Redraw the zero line on top of the bars so the baseline stays crisp.
   if (lo <= 0 && hi >= 0) svg += `<line class="axis-zero" x1="${left}" x2="${left + pw}" y1="${r1(y(0))}" y2="${r1(y(0))}"/>`;
   // Value labels: every bar (with its unit) when the axis is dropped, otherwise just the latest
@@ -833,6 +850,7 @@ function gridPlot(spec, x0, y0, w) {
         ...spec, kind: line ? 'lines' : 'stacked-v', series: members, activeSeries: members, markers: [], seriesLabels,
         overlaySeries: line ? [] : members.filter((m) => spec.measureOf[m].measure === 'Net change'),
         plotHeight: spec.cellPlotHeight || (cols === 3 ? 150 : 180), yDomain: domain, hideYTitle: true, tickCount: 4, showValues: false,
+        annotate: !line && k === 0, // the first panel explains the bars and the line; the rest follow it
       };
       const plot = (line ? linePlot : columnPlot)(sub, cx, y, cw);
       svg += plot.svg;
@@ -875,6 +893,7 @@ function svgStyle(fontCss = '') {
 .t-label{font-family:'${BODY}',sans-serif;font-size:16px;font-weight:600;fill:${INK}}
 .t-legend{font-family:'${BODY}',sans-serif;font-size:16px;font-weight:400;fill:${INK}}
 .t-value{font-family:'${BODY}',sans-serif;font-size:13px;font-weight:600;fill:${INK}}
+.t-annot{font-family:'${BODY}',sans-serif;font-size:15px;font-weight:600;fill:${INK};paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}
 .grid{stroke:${GRID};stroke-width:.5}
 .axis-zero{stroke:${INK};stroke-width:1}
 .legend-item.inactive{opacity:.3}
@@ -1177,8 +1196,12 @@ function prepare(spec) {
   s.seriesLabels = labels;
   if (s.series?.length) {
     s.colors = { ...seriesColors(s.series, s.colorScheme), ...(s.colors || {}) };
-    // Region panels use the single-region chart's colours for added, retired and net change.
-    if (s.measureOf) s.colors = Object.fromEntries(s.series.map((x) => [x, MEASURE_COLORS[s.measureOf[x].measure]]));
+    // Region panels: each region keeps its colour, full for added, a light tint for retired and a
+    // dark shade for the net change line.
+    if (s.measureOf) {
+      const regionColors = seriesColors([...new Set(s.series.map((x) => s.measureOf[x].geo))]);
+      s.colors = Object.fromEntries(s.series.map((x) => { const { geo, measure } = s.measureOf[x], c = regionColors[geo]; return [x, measure === 'Retired' ? lighten(c, 0.5) : measure === 'Net change' ? darken(c) : c]; }));
+    }
     if (s.kind === 'lines' || (s.kind === 'grid' && s.gridChart === 'line')) s.colors = { ...s.colors, ...(LINE_COLORS[s.colorScheme] || {}) };
     const hideable = s.toggle || (s.series.length > 1 && HIDEABLE_KINDS.has(s.kind));
     if (hideable) {
@@ -2305,9 +2328,9 @@ function chartSpec(data){
       const what=measure==='Planned retirement'?'Planned coal retirements':measureOf?`Coal ${noun} added and retired`:measure==='Net change'?`Net change in coal ${noun}`:`Coal ${noun} ${measure.toLowerCase()}`;
       spec={...spec,timeSeries:view==='additions_retirements',defaultMode:'line',title:`${what}, ${span}`,subtitle:['{series}',plantText]};
       // Additions & retirements with several regions: one panel per region (added and retired bars,
-      // net change line), explained in the note instead of a legend.
+      // net change line), labelled directly in the first panel instead of a legend.
       if(measureOf){const geosM=[...new Set(series.map(s=>measureOf[s].geo))];spec={...spec,measureOf,forceGrid:true,noLegend:true,subtitle:[geosM.length<=4?geosM.join(', '):`${geosM.length} regions`,plantText]};}
-      note=view==='planned_retirements'?'Based on the planned retirement year field in the latest GCPT.':measureOf?'Bars above zero show capacity added and bars below zero show capacity retired; the line shows the net change. Years are taken from the latest GCPT start and retirement year fields.':`Years are taken from the latest GCPT ${measure==='Added'?'start':measure==='Retired'?'retirement':'start and retirement'} year fields.`;
+      note=view==='planned_retirements'?'Based on the planned retirement year field in the latest GCPT.':measureOf?'Years are taken from the latest GCPT start and retirement year fields.':`Years are taken from the latest GCPT ${measure==='Added'?'start':measure==='Retired'?'retirement':'start and retirement'} year fields.`;
     }
   }else if(type==='line-zero'){
     const lineRows=rows.map(r=>({label:r.label,values:{Countries:r.value}}));
