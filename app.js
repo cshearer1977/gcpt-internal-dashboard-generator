@@ -1,4 +1,4 @@
-import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.8';
+import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.9';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -48,7 +48,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.8',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.9',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -224,6 +224,14 @@ function chartSpec(data){
       tooltip:(i,p)=>{const r=p.rows[i],items=p.activeSeries.filter(s=>Number(r.values[s])).map(s=>({name:s,value:r.values[s],color:p.colors[s]}));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);return tooltipTable(`${r.label}${isAge?' years':''}`,items,unit)+`<div class="tip-total">Total <b>${formatValue(total)} ${unit}</b></div>`;}};
     if(isAge){spec.title=`Age profile of ${statusText.toLowerCase()} coal ${noun}`;spec.subtitle=[geo,plantText,'By plant age (years) and combustion technology'];spec.yTitle=unit;}
     else{const scope=$('#filter-activity-scope').value==='countries'?'countries':'regions';spec.title=`Coal status-change activity by ${scope==='countries'?'country':'region'}, ${$('#filter-activity-year').value}`;spec.subtitle=[plantText,unit];spec.limit=20;spec.limitNoun=scope;spec.sortByActive=true;spec.exclude={names:['China','India'],label:'Hide China and India'};}
+  }else if(view==='status_rank'){
+    const valueUnit=metric==='capacity_mw'?($('#filter-capacity-unit').value==='gw'?'GW':'MW'):noun;
+    const side=prefix=>(data.rows||[]).filter(r=>r[`${prefix}_country`]).map(r=>({rank:r[`${prefix}_rank`],country:r[`${prefix}_country`],value:Number(r[`${prefix}_value`])||0,share:r[`${prefix}_share`],cumulative:r[`${prefix}_cumulative_share`]}));
+    spec={...base,kind:'rank-table',rows:[],unit:valueUnit,valueLabel:metric==='capacity_mw'?`Capacity (${valueUnit})`:sentence(noun),
+      ranking:{periods:(p1===p2?[p1]:[p1,p2]).map((label,i)=>({label,items:side(i===0?'p1':'p2')}))},topOptions:[5,10,15,20,25],defaultTop:10,
+      hint:'Choose how many countries to show; the table below lists all of them',
+      title:`Top {n} countries by ${statusText.toLowerCase()} coal ${noun}`,subtitle:[p1===p2?p1:`${p1} and ${p2}`,plantText]};
+    note='Shares are of the global total in each period.';
   }else if(type==='country-summary'){
     const colored=rows.map(r=>({...r,color:{increased:'#016B83',decreased:'#FE4F2D',unchanged:'#8A9599'}[r.kind]}));
     spec={...base,kind:'hbar',rows:colored,integer:true,unit:'countries',rowHeight:40,title:`Countries by change in ${statusText.toLowerCase()} coal ${noun}`,subtitle:[`${p1} to ${p2}`,plantText],
@@ -232,7 +240,7 @@ function chartSpec(data){
     spec={...base,kind:'hbar',colors:{value:'#016B83'},title:`Coal ${noun} by status, ${metadata.latest_period}`,subtitle:[geo,plantText,unit],
       tooltip:i=>tooltipTable(rows[i].label,[{name:sentence(noun),value:rows[i].value,color:'#016B83'}],unit)};
   }
-  if(!['line-zero','country-summary'].includes(type)&&Array.isArray(spec.subtitle)&&!spec.subtitle.includes(unit)&&spec.kind!=='hbar')spec.subtitle.push(unit);
+  if(!['line-zero','country-summary'].includes(type)&&Array.isArray(spec.subtitle)&&!spec.subtitle.includes(unit)&&!['hbar','rank-table'].includes(spec.kind))spec.subtitle.push(unit);
   spec.subtitle=(spec.subtitle||[]).filter(Boolean).join(' · ');
   spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${note?`. ${note}`:''}`;
   spec.editKey=view;
@@ -240,9 +248,10 @@ function chartSpec(data){
 }
 function drawBars(data){
   const panel=$('#chart-panel'),type=data.chartType;
-  if(type==='none'){panel.hidden=true;panel.innerHTML='';return;}
+  const ranking=activeView==='status_rank';
+  if(type==='none'&&!ranking){panel.hidden=true;panel.innerHTML='';return;}
   panel.hidden=false;
-  if(!(data.chart||[]).length){panel.innerHTML='<div class="empty-state">No chart data for this selection.</div>';return;}
+  if(ranking?!(data.rows||[]).length:!(data.chart||[]).length){panel.innerHTML='<div class="empty-state">No chart data for this selection.</div>';return;}
   renderChart(panel,chartSpec(data));
 }
 function drawTable(columns,rows){const panel=$('#table-panel');if(!rows.length){panel.innerHTML='<div class="empty-state">No rows match this selection.</div>';return;}const heading=activeView==='status_rank'?'Country rankings':'Data table';panel.innerHTML=`<h3>${heading}</h3><table><thead><tr>`+columns.map(c=>`<th>${c.label}</th>`).join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+columns.map(c=>{const value=row[c.key],display=activeView==='status_all'&&c.key==='category'?statusLabel(value):(value??'');return `<td>${c.numeric?(value==null||value===''?'':formatNumber(value)):display}</td>`;}).join('')+'</tr>').join('')+'</tbody></table>';}

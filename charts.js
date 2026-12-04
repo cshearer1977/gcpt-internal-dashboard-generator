@@ -249,7 +249,61 @@ function hbarPlot(spec, x0, y0, w) {
   return { height: rows.length * rowH + 10, svg, hover, unit };
 }
 
-const PLOTS = { lines: linePlot, bar: columnPlot, mixed: columnPlot, 'stacked-v': columnPlot, grouped: columnPlot, hbar: hbarPlot, 'stacked-h': hbarPlot };
+// Ranking table drawn as part of the figure: periods side by side, top N rows each, then a
+// "Remaining k countries" row giving the value and global share of everyone not shown.
+function rankTablePlot(spec, x0, y0, w) {
+  const periods = spec.ranking.periods, n = spec.topN, gap = 36;
+  const bw = periods.length > 1 ? (w - gap * (periods.length - 1)) / periods.length : w;
+  const valueLabel = spec.valueLabel || spec.unit;
+  const valueW = Math.max(84, textWidth(valueLabel, 16, 600) + 14);
+  const cols = [
+    { key: 'rank', label: 'Rank', w: 46, align: 'start' },
+    { key: 'country', label: 'Country', w: 0, align: 'start' },
+    { key: 'value', label: valueLabel, w: valueW, align: 'end' },
+    { key: 'share', label: 'Share', w: 68, align: 'end' },
+  ];
+  if (bw - 46 - valueW - 68 - 96 >= 150) cols.push({ key: 'cumulative', label: 'Cumulative', w: 96, align: 'end' });
+  cols[1].w = bw - cols.reduce((t, c) => t + c.w, 0);
+  const rowH = 30, headTop = y0, colHeadY = y0 + 52, bodyTop = y0 + 62;
+  const shown = Math.max(...periods.map((p) => Math.min(n, p.items.length)), 0);
+  const hasRest = periods.some((p) => p.items.length > n);
+  let svg = '';
+  periods.forEach((period, pi) => {
+    const bx = x0 + pi * (bw + gap);
+    let cx = bx;
+    const colX = cols.map((c) => { const x = cx; cx += c.w; return x; });
+    const tx = (ci) => (cols[ci].align === 'end' ? colX[ci] + cols[ci].w - 6 : colX[ci] + (ci === 0 ? 0 : 6));
+    svg += `<text class="t-label" x="${bx}" y="${headTop + 20}" style="font-family:'${HEAD}',sans-serif;font-size:18px;font-weight:700">${esc(period.label)}</text>`;
+    cols.forEach((c, ci) => { svg += `<text class="t-axis-title" x="${r1(tx(ci))}" y="${colHeadY}" text-anchor="${c.align}">${esc(c.label)}</text>`; });
+    svg += `<line class="axis-zero" x1="${bx}" x2="${r1(bx + bw)}" y1="${colHeadY + 10}" y2="${colHeadY + 10}"/>`;
+    const items = period.items.slice(0, n);
+    items.forEach((item, ri) => {
+      const yy = bodyTop + ri * rowH + 20;
+      const cells = { rank: String(Math.round(Number(item.rank)) || ri + 1), country: item.country, value: formatValue(item.value), share: item.share ?? '', cumulative: item.cumulative ?? '' };
+      cols.forEach((c, ci) => {
+        const text = c.key === 'country' ? truncate(cells.country, 16, 400, BODY, c.w - 12) : cells[c.key];
+        svg += `<text class="${c.key === 'value' ? 't-label' : 't-axis'}" x="${r1(tx(ci))}" y="${yy}" text-anchor="${c.align}">${esc(text)}</text>`;
+      });
+      svg += `<line class="grid" x1="${bx}" x2="${r1(bx + bw)}" y1="${bodyTop + (ri + 1) * rowH}" y2="${bodyTop + (ri + 1) * rowH}"/>`;
+    });
+    const rest = period.items.slice(n);
+    if (rest.length) {
+      const yy = bodyTop + shown * rowH + 26;
+      const restValue = rest.reduce((t, item) => t + (Number(item.value) || 0), 0);
+      const cum = parseFloat(String(items.at(-1)?.cumulative ?? '').replace('%', ''));
+      const restShare = Number.isFinite(cum) ? `${Math.max(0, 100 - cum).toFixed(1)}%` : '';
+      const label = `Remaining ${rest.length} ${rest.length === 1 ? 'country' : 'countries'}`;
+      svg += `<line class="axis-zero" x1="${bx}" x2="${r1(bx + bw)}" y1="${bodyTop + shown * rowH + 4}" y2="${bodyTop + shown * rowH + 4}" style="stroke-width:.75"/>`;
+      svg += `<text class="t-axis" x="${bx}" y="${yy}" style="font-style:italic">${esc(truncate(label, 16, 400, BODY, cols[0].w + cols[1].w - 6))}</text>`;
+      svg += `<text class="t-label" x="${r1(tx(2))}" y="${yy}" text-anchor="end">${esc(formatValue(restValue))}</text>`;
+      svg += `<text class="t-axis" x="${r1(tx(3))}" y="${yy}" text-anchor="end">${esc(restShare)}</text>`;
+    }
+  });
+  const height = 62 + shown * rowH + (hasRest ? 40 : 6);
+  return { height, svg, hover: { regions: [] } };
+}
+
+const PLOTS = { 'rank-table': rankTablePlot, lines: linePlot, bar: columnPlot, mixed: columnPlot, 'stacked-v': columnPlot, grouped: columnPlot, hbar: hbarPlot, 'stacked-h': hbarPlot };
 
 // ---------- figure frame ----------
 
@@ -406,8 +460,24 @@ function rowOptionControls(spec) {
   return `<div class="chart-display"><label class="chart-check"><input type="checkbox" data-exclude${hiddenPlaces.get(spec.editKey) ? ' checked' : ''}> ${esc(spec.exclude.label)}</label></div>`;
 }
 
-// Row options, then display mode, then any text the user typed, so edited titles always win.
-function resolveSpec(spec) { return withOverrides(applyDisplayMode(applyRowOptions(spec))); }
+// Country rankings figure: how many countries to show (title template uses {n}).
+const rankTopN = new Map(); // editKey -> n
+function applyRanking(spec) {
+  if (spec.kind !== 'rank-table') return spec;
+  const longest = Math.max(1, ...spec.ranking.periods.map((p) => p.items.length));
+  const n = Math.min(rankTopN.get(spec.editKey) || spec.defaultTop || 10, longest);
+  return { ...spec, topN: n, title: String(spec.title).replaceAll('{n}', n), filename: `${spec.filename || 'gem-chart'}-top-${n}` };
+}
+function rankControls(spec) {
+  if (spec.kind !== 'rank-table') return '';
+  const n = rankTopN.get(spec.editKey) || spec.defaultTop || 10;
+  return `<div class="chart-display"><span class="chart-display-label">Show top</span><div class="chart-seg">${(spec.topOptions || [5, 10, 15, 20, 25]).map((k) => `<button type="button" data-top="${k}" class="${k === n ? 'active' : ''}">${k}</button>`).join('')}</div></div>`;
+}
+
+// Automatic text and layout for a view, before any text the user typed.
+function autoSpec(spec) { return applyDisplayMode(applyRowOptions(applyRanking(spec))); }
+// Edited titles always win over the automatic ones.
+function resolveSpec(spec) { return withOverrides(autoSpec(spec)); }
 
 function displayControls(spec) {
   if (!spec.displayModes) return '';
@@ -452,11 +522,15 @@ export function renderChart(panel, spec) {
   const width = chartWidth(panel);
   const fig = buildFigure(prepared, width);
   const hint = `${spec.hint || 'Hover over the chart to see values'} · Click the title or subtitle to edit it`;
-  panel.innerHTML = `<div class="chart-toolbar"><span class="chart-hint">${esc(hint)}</span>${edited ? '<button type="button" class="chart-reset">Reset text</button>' : ''}<button type="button" class="chart-export" data-format="png">Download PNG</button><button type="button" class="chart-export" data-format="svg">Download SVG</button></div>${displayControls(spec)}${rowOptionControls(spec)}<div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
+  panel.innerHTML = `<div class="chart-toolbar"><span class="chart-hint">${esc(hint)}</span>${edited ? '<button type="button" class="chart-reset">Reset text</button>' : ''}<button type="button" class="chart-export" data-format="png">Download PNG</button><button type="button" class="chart-export" data-format="svg">Download SVG</button></div>${displayControls(spec)}${rowOptionControls(spec)}${rankControls(spec)}<div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
   panel._chart = { spec, width };
   const svg = panel.querySelector('svg'), layer = svg.querySelector('.hover-layer'), tooltip = panel.querySelector('.gem-tooltip');
   svg.querySelectorAll('.edit-target').forEach((target) => target.addEventListener('click', () => openTextEditor(panel, spec, target, prepared)));
   panel.querySelector('.chart-reset')?.addEventListener('click', () => { textOverrides.delete(spec.editKey); renderChart(panel, spec); });
+  panel.querySelectorAll('.chart-display button[data-top]').forEach((button) => button.addEventListener('click', () => {
+    rankTopN.set(spec.editKey, Number(button.dataset.top));
+    renderChart(panel, spec);
+  }));
   panel.querySelector('.chart-display input[data-exclude]')?.addEventListener('change', (event) => {
     hiddenPlaces.set(spec.editKey, event.target.checked);
     renderChart(panel, spec);
@@ -549,7 +623,7 @@ function openTextEditor(panel, spec, target, prepared) {
     if (done) return;
     done = true;
     if (save) {
-      const value = input.value.trim(), auto = applyDisplayMode(applyRowOptions(spec))[field] || '';
+      const value = input.value.trim(), auto = autoSpec(spec)[field] || '';
       const current = { ...(textOverrides.get(spec.editKey) || {}) };
       // An empty title falls back to the automatic one; an empty subtitle removes it.
       if ((field === 'title' && !value) || value === auto) delete current[field];
