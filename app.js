@@ -1,4 +1,4 @@
-import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.6';
+import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.7';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -48,7 +48,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.6',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.7',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -223,7 +223,7 @@ function chartSpec(data){
     spec={...base,kind:isAge?'stacked-v':'stacked-h',rows,toggle:true,toggleKey:view,hint:'Click legend items to show or hide categories',
       tooltip:(i,p)=>{const r=p.rows[i],items=p.activeSeries.filter(s=>Number(r.values[s])).map(s=>({name:s,value:r.values[s],color:p.colors[s]}));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);return tooltipTable(`${r.label}${isAge?' years':''}`,items,unit)+`<div class="tip-total">Total <b>${formatValue(total)} ${unit}</b></div>`;}};
     if(isAge){spec.title=`Age profile of ${statusText.toLowerCase()} coal ${noun}`;spec.subtitle=[geo,plantText,'By plant age (years) and combustion technology'];spec.yTitle=unit;}
-    else{const scope=$('#filter-activity-scope').value==='countries'?'countries':'regions';spec.title=`Coal status-change activity by ${scope==='countries'?'country':'region'}, ${$('#filter-activity-year').value}`;spec.subtitle=[plantText,unit];spec.limit=20;spec.limitNoun=scope;spec.exclude={names:['China','India'],label:'Hide China and India'};}
+    else{const scope=$('#filter-activity-scope').value==='countries'?'countries':'regions';spec.title=`Coal status-change activity by ${scope==='countries'?'country':'region'}, ${$('#filter-activity-year').value}`;spec.subtitle=[plantText,unit];spec.limit=20;spec.limitNoun=scope;spec.sortByActive=true;spec.exclude={names:['China','India'],label:'Hide China and India'};}
   }else if(type==='country-summary'){
     const colored=rows.map(r=>({...r,color:{increased:'#016B83',decreased:'#FE4F2D',unchanged:'#8A9599'}[r.kind]}));
     spec={...base,kind:'hbar',rows:colored,integer:true,unit:'countries',rowHeight:40,title:`Countries by change in ${statusText.toLowerCase()} coal ${noun}`,subtitle:[`${p1} to ${p2}`,plantText],

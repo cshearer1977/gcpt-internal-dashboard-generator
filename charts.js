@@ -216,6 +216,7 @@ function columnPlot(spec, x0, y0, w) {
 
 function hbarPlot(spec, x0, y0, w) {
   const { rows, colors, unit } = spec;
+  if (!rows.length) return { height: 40, svg: `<text class="t-axis" x="${x0}" y="${y0 + 24}">No activity in the categories shown.</text>`, hover: { regions: [], band: () => ({ x: 0, y: 0, w: 0, h: 0 }) } };
   const stackSeries = spec.activeSeries || spec.series || [];
   const stacked = spec.kind === 'stacked-h';
   const totals = rows.map((r) => (stacked ? stackSeries.reduce((t, s) => t + (Number(r.values[s]) || 0), 0) : Math.abs(Number(r.value) || 0)));
@@ -376,13 +377,24 @@ function applyRowOptions(spec) {
   let rows = spec.rows;
   const s = { ...spec };
   const hide = spec.exclude && hiddenPlaces.get(spec.editKey), names = spec.exclude ? joinNames(spec.exclude.names) : '';
+  // When legend categories are switched off, rank by what is still shown and drop rows with none of it.
+  let filtered = false;
+  if (spec.sortByActive && spec.toggle && spec.series?.length) {
+    const hidden = hiddenSeries.get(spec.toggleKey) || new Set();
+    const active = spec.series.filter((x) => !hidden.has(x));
+    if (active.length && active.length < spec.series.length) {
+      filtered = true;
+      const total = (r) => active.reduce((t, x) => t + (Number(r.values[x]) || 0), 0);
+      rows = rows.map((r) => [r, total(r)]).filter(([, t]) => t > 0).sort((a, b) => b[1] - a[1]).map(([r]) => r);
+    }
+  }
   if (hide) {
     rows = rows.filter((r) => !spec.exclude.names.some((n) => isPlace(r.label, n)));
     s.subtitle = [spec.subtitle, `Excluding ${names}`].filter(Boolean).join(' · ');
   }
   let note = '';
   if (spec.limit && rows.length > spec.limit) {
-    note = `Showing the top ${spec.limit} of ${rows.length} ${spec.limitNoun || 'rows'} by total activity${hide ? `, excluding ${names}` : ''}; the table lists all.`;
+    note = `Showing the top ${spec.limit} of ${rows.length} ${spec.limitNoun || 'rows'} by ${filtered ? 'activity in the categories shown' : 'total activity'}${hide ? `, excluding ${names}` : ''}; the table lists all.`;
     rows = rows.slice(0, spec.limit);
   } else if (hide) note = `${names} are excluded from the chart; the table lists all.`;
   s.rows = rows;
