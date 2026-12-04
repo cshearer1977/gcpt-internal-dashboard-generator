@@ -150,40 +150,57 @@ elif view=='status_changes':
 elif view in ['additions_retirements','planned_retirements']:
     years=([str(y) for y in range(2000,release_year+1)] if view=='additions_retirements' else [str(y) for y in range(release_year+(1 if summary['latest_period'].startswith('H2') else 0),2101)])
     start=q.get('start_year',years[0]);end=q.get('end_year',years[-1]);low,high=sorted([int(start),int(end)]);visible_years=[str(y) for y in range(low,high+1)]
-    d=selected('year_event').copy();d['period']=d.period.astype(int).astype(str)
-    p=d.pivot_table(index='period',columns='category',values='value',aggfunc='sum',fill_value=0).reindex(visible_years,fill_value=0).rename_axis('year').reset_index()
-    for c in ['Start year','Retired year','Planned retirement']:
-        if c not in p:p[c]=0
-    p=p.rename(columns={'Start year':'Added','Retired year':'Retired'});p['Retired']=-p['Retired'];p['Planned retirement']=-p['Planned retirement'];p['Net change']=p['Added']+p['Retired']
-    series_metric_name=metric_name;series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
-    if metric=='capacity_mw' and q.get('capacity_unit','mw')=='gw':
-        for c in ['Added','Retired','Planned retirement','Net change']:p[c]=p[c]/1000
-        series_metric_name='Capacity (GW)';series_unit='GW'
-    if view=='additions_retirements':
-        added=float(p['Added'].sum());retired=float(p['Retired'].sum());net=float(p['Net change'].sum())
-        result['cards']=[card(f'Added ({series_unit})',fmt(added)),card(f'Retired ({series_unit})',fmt(retired)),card(f'Net change ({series_unit})',fmt(net)),card('Years',f'{low}–{high}')]
-        result['chartType']='mixed';result['chart']=[{'label':str(r['year']),'added':r['Added'],'retired':r['Retired'],'net':r['Net change'],'unit':series_unit} for _,r in p.iterrows()]
-        result['columns']=[{'key':'year','label':'Year'},{'key':'Added','label':'Added','numeric':True},{'key':'Retired','label':'Retired','numeric':True},{'key':'Net change','label':'Net change','numeric':True}];result['rows']=records(p[['year','Added','Retired','Net change']])
+    geos=q.get('geographies') or [geo]
+    if len(geos)>1:
+        # Several regions: one measure, one series per region (Added, Retired, Net change or Planned retirement).
+        measure='Planned retirement' if view=='planned_retirements' else q.get('measure','Added')
+        if measure not in ['Added','Retired','Net change','Planned retirement']:measure='Added'
+        sources={'Added':['Start year'],'Retired':['Retired year'],'Net change':['Start year','Retired year'],'Planned retirement':['Planned retirement']}[measure]
+        d=agg[(agg.analysis=='year_event')&(agg.geography.isin(geos))&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category.isin(sources))].copy();d['period']=d.period.astype(int).astype(str)
+        d['value']=d['value']*d['category'].map({'Start year':1,'Retired year':-1,'Planned retirement':-1})
+        p=d.pivot_table(index='period',columns='geography',values='value',aggfunc='sum',fill_value=0).reindex(index=visible_years,columns=geos,fill_value=0)
+        series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
+        if metric=='capacity_mw' and q.get('capacity_unit','mw')=='gw':p=p/1000;series_unit='GW'
+        p.index=p.index.astype(str);p.index.name='year';table=p.reset_index()
+        result['measure']=measure
+        result['cards']=[card(f'{g} · {measure.lower()} ({series_unit})',fmt(p[g].sum())) for g in geos]
+        result['chartType']='multi-line';result['series']=geos;result['chart']=[{'label':str(idx),'values':{g:row[g] for g in geos},'unit':series_unit} for idx,row in p.iterrows()]
+        result['columns']=[{'key':'year','label':'Year'}]+[{'key':g,'label':g,'numeric':True} for g in geos];result['rows']=records(table[['year']+geos])
     else:
-        planned=float(p['Planned retirement'].sum())
-        current_status=selected('status')
-        operating_capacity=float(current_status[(current_status.period==summary['latest_period'])&(current_status.category.isin(['operating','mothballed']))].value.sum())
-        if metric=='capacity_mw' and q.get('capacity_unit','mw')=='gw':operating_capacity/=1000
-        c=commitments[commitments.geography.eq(geo)]
-        def commitment_value(name):
-            values=sorted(c.loc[c.commitment.eq(name),'year'].dropna().astype(int).unique().tolist())
-            return ('—' if not values else str(values[0]) if len(values)==1 else 'Varies by country'),values
-        phaseout_label,phaseout_years=commitment_value('Coal phaseout commitment')
-        netzero_label,netzero_years=commitment_value('Net-zero commitment')
-        markers=[]
-        if len(phaseout_years)==1 and low<=phaseout_years[0]<=high:markers.append({'year':str(phaseout_years[0]),'label':'Coal phaseout','kind':'phaseout'})
-        if len(netzero_years)==1 and low<=netzero_years[0]<=high:markers.append({'year':str(netzero_years[0]),'label':'Net zero','kind':'netzero'})
-        remaining=max(0,operating_capacity+planned);active_years=p.loc[p['Planned retirement'].ne(0),'year'].astype(str).tolist()
-        result['cards']=[card(f'Planned retirement ({series_unit})',fmt(planned)),card(f'Currently operating + mothballed ({series_unit})',fmt(operating_capacity)),card(f'Capacity remaining ({series_unit})',fmt(remaining)),card('Coal phaseout',phaseout_label),card('Net zero',netzero_label)]
-        if active_years:result['cards'].append(card('Planned retirement years',f'{active_years[0]}–{active_years[-1]}'))
-        result['markers']=markers
-        result['chartType']='bar';result['chart']=[{'label':str(r['year']),'value':r['Planned retirement'],'unit':series_unit} for _,r in p.iterrows()]
-        result['columns']=[{'key':'year','label':'Year'},{'key':'Planned retirement','label':series_metric_name,'numeric':True}];result['rows']=records(p[['year','Planned retirement']])
+        d=selected('year_event').copy();d['period']=d.period.astype(int).astype(str)
+        p=d.pivot_table(index='period',columns='category',values='value',aggfunc='sum',fill_value=0).reindex(visible_years,fill_value=0).rename_axis('year').reset_index()
+        for c in ['Start year','Retired year','Planned retirement']:
+            if c not in p:p[c]=0
+        p=p.rename(columns={'Start year':'Added','Retired year':'Retired'});p['Retired']=-p['Retired'];p['Planned retirement']=-p['Planned retirement'];p['Net change']=p['Added']+p['Retired']
+        series_metric_name=metric_name;series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
+        if metric=='capacity_mw' and q.get('capacity_unit','mw')=='gw':
+            for c in ['Added','Retired','Planned retirement','Net change']:p[c]=p[c]/1000
+            series_metric_name='Capacity (GW)';series_unit='GW'
+        if view=='additions_retirements':
+            added=float(p['Added'].sum());retired=float(p['Retired'].sum());net=float(p['Net change'].sum())
+            result['cards']=[card(f'Added ({series_unit})',fmt(added)),card(f'Retired ({series_unit})',fmt(retired)),card(f'Net change ({series_unit})',fmt(net)),card('Years',f'{low}–{high}')]
+            result['chartType']='mixed';result['chart']=[{'label':str(r['year']),'added':r['Added'],'retired':r['Retired'],'net':r['Net change'],'unit':series_unit} for _,r in p.iterrows()]
+            result['columns']=[{'key':'year','label':'Year'},{'key':'Added','label':'Added','numeric':True},{'key':'Retired','label':'Retired','numeric':True},{'key':'Net change','label':'Net change','numeric':True}];result['rows']=records(p[['year','Added','Retired','Net change']])
+        else:
+            planned=float(p['Planned retirement'].sum())
+            current_status=selected('status')
+            operating_capacity=float(current_status[(current_status.period==summary['latest_period'])&(current_status.category.isin(['operating','mothballed']))].value.sum())
+            if metric=='capacity_mw' and q.get('capacity_unit','mw')=='gw':operating_capacity/=1000
+            c=commitments[commitments.geography.eq(geo)]
+            def commitment_value(name):
+                values=sorted(c.loc[c.commitment.eq(name),'year'].dropna().astype(int).unique().tolist())
+                return ('—' if not values else str(values[0]) if len(values)==1 else 'Varies by country'),values
+            phaseout_label,phaseout_years=commitment_value('Coal phaseout commitment')
+            netzero_label,netzero_years=commitment_value('Net-zero commitment')
+            markers=[]
+            if len(phaseout_years)==1 and low<=phaseout_years[0]<=high:markers.append({'year':str(phaseout_years[0]),'label':'Coal phaseout','kind':'phaseout'})
+            if len(netzero_years)==1 and low<=netzero_years[0]<=high:markers.append({'year':str(netzero_years[0]),'label':'Net zero','kind':'netzero'})
+            remaining=max(0,operating_capacity+planned);active_years=p.loc[p['Planned retirement'].ne(0),'year'].astype(str).tolist()
+            result['cards']=[card(f'Planned retirement ({series_unit})',fmt(planned)),card(f'Currently operating + mothballed ({series_unit})',fmt(operating_capacity)),card(f'Capacity remaining ({series_unit})',fmt(remaining)),card('Coal phaseout',phaseout_label),card('Net zero',netzero_label)]
+            if active_years:result['cards'].append(card('Planned retirement years',f'{active_years[0]}–{active_years[-1]}'))
+            result['markers']=markers
+            result['chartType']='bar';result['chart']=[{'label':str(r['year']),'value':r['Planned retirement'],'unit':series_unit} for _,r in p.iterrows()]
+            result['columns']=[{'key':'year','label':'Year'},{'key':'Planned retirement','label':series_metric_name,'numeric':True}];result['rows']=records(p[['year','Planned retirement']])
 elif view=='country_compare':
     status=q['status'];p2=q['period2'];d=agg[(agg.analysis=='status')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==status)&(agg.geography.isin(countries))&(agg.period.isin([period,p2]))]
     p=d.pivot_table(index='geography',columns='period',values='value',aggfunc='sum',fill_value=0).reset_index().rename(columns={'geography':'country'})
