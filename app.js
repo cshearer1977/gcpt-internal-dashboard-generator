@@ -210,8 +210,9 @@ function chartSpec(data){
   if(type==='multi-line'){
     const isChange=view==='status_changes',byStatus=data.compare?.mode==='statuses';
     const structure=byStatus?partitionStructure(series,rows,statusMembers(data.compare),'statuses'):regionStructure(series,rows);
-    // Retirements (the Retired change, or the retired status in Status trends) can be drawn below zero.
-    const retired=byStatus?series.filter(s=>s==='Retired'):($('#filter-status').value===(isChange?'Retired':'retired')?'all':null);
+    // Only retirement changes can optionally be drawn below zero; retired capacity in Status
+    // trends is a cumulative total and should remain positive.
+    const retired=isChange?(byStatus?series.filter(s=>s==='Retired'):($('#filter-status').value==='Retired'?'all':null)):null;
     spec={...base,kind:'lines',timeSeries:true,retirementSeries:retired,displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:byStatus?(isChange?'Changes':'Statuses'):'Regions',defaultMode:byStatus?'stacked':'line',editKey:`${view}:${byStatus?'statuses':'regions'}`,
       title:byStatus?(isChange?`Coal ${noun} by status change, by ${annual?'year':'half-year'}`:`Coal ${noun} by status`):(isChange?`${statusText} coal ${noun}, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun}`),
       subtitle:[byStatus?data.compare.geography:'{series}',plantText,span,annual&&!isChange?'Annual (H2) values':''],
