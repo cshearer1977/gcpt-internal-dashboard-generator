@@ -1092,7 +1092,14 @@ function orderByScheme(spec) {
   const order = SCHEME_ORDER[spec.colorScheme];
   if (!order || !spec.series?.length) return spec;
   const rank = (x) => { const i = order.indexOf(x); return i < 0 ? order.length : i; };
-  return { ...spec, series: [...spec.series].sort((a, b) => rank(a) - rank(b)) };
+  const out = { ...spec, series: [...spec.series].sort((a, b) => rank(a) - rank(b)) };
+  // Stacked and Shares views draw from the precomputed stack, so reorder its series and base names
+  // together (row values are keyed by name). A remainder ranks by the status it was derived from.
+  if (spec.stack?.series?.length) {
+    const st = spec.stack, idx = st.series.map((_, j) => j).sort((a, b) => rank(st.base[a]) - rank(st.base[b]));
+    out.stack = { ...st, series: idx.map((j) => st.series[j]), base: idx.map((j) => st.base[j]) };
+  }
+  return out;
 }
 function autoSpec(spec) { return applyDisplayMode(applyRowOptions(applyRanking(applyFigureOptions(orderByScheme(spec))))); }
 // Edited titles always win over the automatic ones.
