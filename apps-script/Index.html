@@ -1113,7 +1113,7 @@ function renderChart(panel, spec) {
   // Axes: click to hide; "Show x-axis" / "Show y-axis" brings them back.
   const setAxis = (axis, value) => { axisPrefs.set(spec.editKey, { ...(axisPrefs.get(spec.editKey) || {}), [axis]: value }); renderChart(panel, spec); };
   svg.querySelectorAll('.axis-toggle').forEach((t) => t.addEventListener('click', () => setAxis(t.dataset.axis, 'hide')));
-  panel.querySelectorAll('.axis-restore').forEach((b) => b.addEventListener('click', () => setAxis(b.dataset.axis, b.dataset.axis === 'y' && (axisPrefs.get(spec.editKey) || {}).y !== 'hide' ? 'show' : undefined)));
+  panel.querySelectorAll('.axis-restore').forEach((b) => b.addEventListener('click', () => setAxis(b.dataset.axis, b.dataset.axis === 'y' ? 'show' : undefined)));
   svg.querySelectorAll('[data-v]').forEach((t) => t.addEventListener('click', (event) => openFormatEditor(panel, spec, event)));
   panel.querySelectorAll('.chart-options input[data-option]').forEach((input) => input.addEventListener('change', () => {
     figureOptions.set(spec.editKey, { ...(figureOptions.get(spec.editKey) || {}), [input.dataset.option]: input.checked });
