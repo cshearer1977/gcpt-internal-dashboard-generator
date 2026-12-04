@@ -535,7 +535,9 @@ function rankTablePlot(spec, x0, y0, w) {
   ];
   if (bw - 46 - valueW - 68 - 96 >= 150) cols.push({ key: 'cumulative', label: 'Cumulative', w: 96, align: 'end' });
   cols[1].w = bw - cols.reduce((t, c) => t + c.w, 0);
-  const rowH = 30, headTop = y0, colHeadY = y0 + 52, bodyTop = y0 + 62;
+  // A single-period figure carries its period in the subtitle, so the period heading is dropped.
+  const head = periods.length > 1 ? 32 : 0;
+  const rowH = 30, headTop = y0, colHeadY = y0 + 20 + head, bodyTop = y0 + 30 + head;
   const shown = Math.max(...periods.map((p) => Math.min(n, p.items.length)), 0);
   const hasRest = periods.some((p) => p.items.length > n);
   let svg = '';
@@ -544,7 +546,7 @@ function rankTablePlot(spec, x0, y0, w) {
     let cx = bx;
     const colX = cols.map((c) => { const x = cx; cx += c.w; return x; });
     const tx = (ci) => (cols[ci].align === 'end' ? colX[ci] + cols[ci].w - 6 : colX[ci] + (ci === 0 ? 0 : 6));
-    svg += `<text class="t-label" x="${bx}" y="${headTop + 20}" style="font-family:'${HEAD}',sans-serif;font-size:18px;font-weight:700">${esc(period.label)}</text>`;
+    if (head) svg += `<text class="t-label" x="${bx}" y="${headTop + 20}" style="font-family:'${HEAD}',sans-serif;font-size:18px;font-weight:700">${esc(period.label)}</text>`;
     cols.forEach((c, ci) => { svg += `<text class="t-axis-title" x="${r1(tx(ci))}" y="${colHeadY}" text-anchor="${c.align}">${esc(c.label)}</text>`; });
     svg += `<line class="axis-zero" x1="${bx}" x2="${r1(bx + bw)}" y1="${colHeadY + 10}" y2="${colHeadY + 10}"/>`;
     const items = period.items.slice(0, n);
@@ -570,7 +572,7 @@ function rankTablePlot(spec, x0, y0, w) {
       svg += `<text class="t-axis" x="${r1(tx(3))}" y="${yy}" text-anchor="end">${esc(restShare)}</text>`;
     }
   });
-  const height = 62 + shown * rowH + (hasRest ? 40 : 6);
+  const height = 30 + head + shown * rowH + (hasRest ? 40 : 6);
   return { height, svg, hover: { regions: [] } };
 }
 
@@ -733,16 +735,35 @@ function rowOptionControls(spec) {
 
 // Country rankings figure: how many countries to show (title template uses {n}).
 const rankTopN = new Map(); // editKey -> n
+const rankPeriod = new Map(); // editKey -> 'both' or the index of the one period to show
+function chosenPeriod(spec) {
+  const choice = rankPeriod.get(spec.editKey);
+  return spec.ranking.periods.length > 1 && Number.isInteger(choice) && spec.ranking.periods[choice] ? choice : 'both';
+}
 function applyRanking(spec) {
   if (spec.kind !== 'rank-table') return spec;
-  const longest = Math.max(1, ...spec.ranking.periods.map((p) => p.items.length));
+  const choice = chosenPeriod(spec);
+  const periods = choice === 'both' ? spec.ranking.periods : [spec.ranking.periods[choice]];
+  const longest = Math.max(1, ...periods.map((p) => p.items.length));
   const n = Math.min(rankTopN.get(spec.editKey) || spec.defaultTop || 10, longest);
-  return { ...spec, topN: n, title: String(spec.title).replaceAll('{n}', n), filename: `${spec.filename || 'gem-chart'}-top-${n}` };
+  const out = { ...spec, ranking: { ...spec.ranking, periods }, topN: n, title: String(spec.title).replaceAll('{n}', n), filename: `${spec.filename || 'gem-chart'}-top-${n}` };
+  if (choice !== 'both') {
+    const label = periods[0].label;
+    out.subtitle = [label, spec.ranking.subtitleTail].filter(Boolean).join(' · ');
+    out.filename += `-${String(label).toLowerCase().replace(/\s+/g, '-')}`;
+    out.maxWidth = 760; // one table reads better compact than stretched across the page
+    if (out.source) out.source = out.source.replace('Shares are of the global total in each period.', 'Shares are of the global total.');
+  }
+  return out;
 }
 function rankControls(spec) {
   if (spec.kind !== 'rank-table') return '';
-  const n = rankTopN.get(spec.editKey) || spec.defaultTop || 10;
-  return `<div class="chart-display"><span class="chart-display-label">Show top</span><div class="chart-seg">${(spec.topOptions || [5, 10, 15, 20, 25]).map((k) => `<button type="button" data-top="${k}" class="${k === n ? 'active' : ''}">${k}</button>`).join('')}</div></div>`;
+  const n = rankTopN.get(spec.editKey) || spec.defaultTop || 10, choice = chosenPeriod(spec), periods = spec.ranking.periods;
+  let html = `<div class="chart-display"><span class="chart-display-label">Show top</span><div class="chart-seg">${(spec.topOptions || [5, 10, 15, 20, 25]).map((k) => `<button type="button" data-top="${k}" class="${k === n ? 'active' : ''}">${k}</button>`).join('')}</div>`;
+  if (periods.length > 1) {
+    html += `<span class="chart-display-label">Periods</span><div class="chart-seg"><button type="button" data-period="both" class="${choice === 'both' ? 'active' : ''}">Both</button>${periods.map((p, i) => `<button type="button" data-period="${i}" class="${choice === i ? 'active' : ''}">${esc(p.label)}</button>`).join('')}</div>`;
+  }
+  return `${html}</div>`;
 }
 
 // Automatic text and layout for a view, before any text the user typed.
@@ -790,16 +811,21 @@ function renderChart(panel, spec) {
   if (panel._chart && panel._chart.spec.editKey !== spec.editKey) textOverrides.clear();
   const edited = textOverrides.has(spec.editKey);
   const prepared = prepare({ ...resolveSpec(spec), editable: spec.editKey != null });
-  const width = chartWidth(panel);
+  const width = Math.min(chartWidth(panel), prepared.maxWidth || Infinity);
   const fig = buildFigure(prepared, width);
   const hint = `${spec.hint || 'Hover over the chart to see values'} · Click the title or subtitle to edit it`;
   panel.innerHTML = `<div class="chart-toolbar"><span class="chart-hint">${esc(hint)}</span>${edited ? '<button type="button" class="chart-reset">Reset text</button>' : ''}<button type="button" class="chart-export" data-format="png">Download PNG</button><button type="button" class="chart-export" data-format="svg">Download SVG</button></div>${displayControls(spec)}${rowOptionControls(spec)}${rankControls(spec)}<div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
-  panel._chart = { spec, width };
+  panel._chart = { spec, width, avail: chartWidth(panel) };
   const svg = panel.querySelector('svg'), layer = svg.querySelector('.hover-layer'), tooltip = panel.querySelector('.gem-tooltip');
+  if (prepared.maxWidth) svg.style.maxWidth = `${width}px`;
   svg.querySelectorAll('.edit-target').forEach((target) => target.addEventListener('click', () => openTextEditor(panel, spec, target, prepared)));
   panel.querySelector('.chart-reset')?.addEventListener('click', () => { textOverrides.delete(spec.editKey); renderChart(panel, spec); });
   panel.querySelectorAll('.chart-display button[data-top]').forEach((button) => button.addEventListener('click', () => {
     rankTopN.set(spec.editKey, Number(button.dataset.top));
+    renderChart(panel, spec);
+  }));
+  panel.querySelectorAll('.chart-display button[data-period]').forEach((button) => button.addEventListener('click', () => {
+    rankPeriod.set(spec.editKey, button.dataset.period === 'both' ? 'both' : Number(button.dataset.period));
     renderChart(panel, spec);
   }));
   panel.querySelector('.chart-display input[data-exclude]')?.addEventListener('change', (event) => {
@@ -857,7 +883,7 @@ function renderChart(panel, spec) {
     const ro = new ResizeObserver(() => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        if (panel._chart && !panel.hidden && Math.abs(chartWidth(panel) - panel._chart.width) > 24) renderChart(panel, panel._chart.spec);
+        if (panel._chart && !panel.hidden && Math.abs(chartWidth(panel) - panel._chart.avail) > 24) renderChart(panel, panel._chart.spec);
       }, 150);
     });
     ro.observe(panel);
@@ -1815,9 +1841,10 @@ function chartSpec(data){
     const valueUnit=metric==='capacity_mw'?($('#filter-capacity-unit').value==='gw'?'GW':'MW'):noun;
     const side=prefix=>(data.rows||[]).filter(r=>r[`${prefix}_country`]).map(r=>({rank:r[`${prefix}_rank`],country:r[`${prefix}_country`],value:Number(r[`${prefix}_value`])||0,share:r[`${prefix}_share`],cumulative:r[`${prefix}_cumulative_share`]}));
     spec={...base,kind:'rank-table',rows:[],unit:valueUnit,valueLabel:metric==='capacity_mw'?`Capacity (${valueUnit})`:sentence(noun),
-      ranking:{periods:(p1===p2?[p1]:[p1,p2]).map((label,i)=>({label,items:side(i===0?'p1':'p2')}))},topOptions:[5,10,15,20,25],defaultTop:10,
-      hint:'Choose how many countries to show; the table below lists all of them',
-      title:`Top {n} countries by ${statusText.toLowerCase()} coal ${noun}`,subtitle:[p1===p2?p1:`${p1} and ${p2}`,plantText]};
+      // Periods are named by GCPT release (H1 2026 = July 2026, H2 2026 = January 2027).
+      ranking:{periods:(p1===p2?[p1]:[p1,p2]).map((p,i)=>({label:releaseLabel(p),items:side(i===0?'p1':'p2')})),subtitleTail:plantText},topOptions:[5,10,15,20,25],defaultTop:10,
+      hint:'Choose how many countries and which periods to show; the table below lists all of them',
+      title:`Top {n} countries by ${statusText.toLowerCase()} coal ${noun}`,subtitle:[p1===p2?releaseLabel(p1):`${releaseLabel(p1)} and ${releaseLabel(p2)}`,plantText]};
     note='Shares are of the global total in each period.';
   }else if(type==='country-summary'){
     const colored=rows.map(r=>({...r,color:{increased:'#016B83',decreased:'#FE4F2D',unchanged:'#8A9599'}[r.kind]}));

@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.12';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.12';
+import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.13';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.13';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.12',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.13',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -243,9 +243,10 @@ function chartSpec(data){
     const valueUnit=metric==='capacity_mw'?($('#filter-capacity-unit').value==='gw'?'GW':'MW'):noun;
     const side=prefix=>(data.rows||[]).filter(r=>r[`${prefix}_country`]).map(r=>({rank:r[`${prefix}_rank`],country:r[`${prefix}_country`],value:Number(r[`${prefix}_value`])||0,share:r[`${prefix}_share`],cumulative:r[`${prefix}_cumulative_share`]}));
     spec={...base,kind:'rank-table',rows:[],unit:valueUnit,valueLabel:metric==='capacity_mw'?`Capacity (${valueUnit})`:sentence(noun),
-      ranking:{periods:(p1===p2?[p1]:[p1,p2]).map((label,i)=>({label,items:side(i===0?'p1':'p2')}))},topOptions:[5,10,15,20,25],defaultTop:10,
-      hint:'Choose how many countries to show; the table below lists all of them',
-      title:`Top {n} countries by ${statusText.toLowerCase()} coal ${noun}`,subtitle:[p1===p2?p1:`${p1} and ${p2}`,plantText]};
+      // Periods are named by GCPT release (H1 2026 = July 2026, H2 2026 = January 2027).
+      ranking:{periods:(p1===p2?[p1]:[p1,p2]).map((p,i)=>({label:releaseLabel(p),items:side(i===0?'p1':'p2')})),subtitleTail:plantText},topOptions:[5,10,15,20,25],defaultTop:10,
+      hint:'Choose how many countries and which periods to show; the table below lists all of them',
+      title:`Top {n} countries by ${statusText.toLowerCase()} coal ${noun}`,subtitle:[p1===p2?releaseLabel(p1):`${releaseLabel(p1)} and ${releaseLabel(p2)}`,plantText]};
     note='Shares are of the global total in each period.';
   }else if(type==='country-summary'){
     const colored=rows.map(r=>({...r,color:{increased:'#016B83',decreased:'#FE4F2D',unchanged:'#8A9599'}[r.kind]}));
