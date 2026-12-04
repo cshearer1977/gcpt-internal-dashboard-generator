@@ -93,3 +93,4 @@
 .compare-switch .chart-seg button { padding: 9px 14px; }
 .multi-status-picker .region-picker-head { justify-content: flex-end; }
 .status-list label { display: flex !important; align-items: center; gap: 8px; padding: 5px 12px; color: #3a4a50; font-size: .9rem; }
+.chart-text-editor.source { font-weight: 400; }

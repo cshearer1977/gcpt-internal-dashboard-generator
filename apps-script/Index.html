@@ -183,6 +183,7 @@ footer { color: var(--ink); }
 .compare-switch .chart-seg button { padding: 9px 14px; }
 .multi-status-picker .region-picker-head { justify-content: flex-end; }
 .status-list label { display: flex !important; align-items: center; gap: 8px; padding: 5px 12px; color: #3a4a50; font-size: .9rem; }
+.chart-text-editor.source { font-weight: 400; }
 
 </style>
 <!-- END GENERATED CHART CSS -->
@@ -643,12 +644,13 @@ function buildFigure(spec, width, { exportMode = false, logoHref = LOGO_URL, fon
   const logoH = 40, logoW = logoH * LOGO_RATIO;
   const sourceLines = wrapText(spec.source, 14, 400, HEAD, inner - logoW - 28);
   sourceLines.forEach((line, i) => { body += `<text class="t-source" x="${P}" y="${y + 14 + i * 20}">${esc(line)}</text>`; });
+  editTargets.push({ field: 'source', y: y - 2, h: sourceLines.length * 20 + 6, w: inner - logoW - 16 });
   const footerH = Math.max(sourceLines.length * 20, logoH);
   body += `<image href="${logoHref}" x="${r1(P + inner - logoW)}" y="${y + footerH - logoH}" width="${r1(logoW)}" height="${logoH}"/>`;
   y += footerH + P;
   const height = Math.ceil(y);
   const hoverLayer = exportMode ? '' : `<g class="hover-layer" pointer-events="none"></g><g class="hit-layer">${plot.hover.regions.map((r, i) => `<rect class="hit" data-i="${i}" x="${r1(r.x)}" y="${r1(r.y)}" width="${r1(Math.max(r.w, 1))}" height="${r1(r.h)}" fill="transparent"/>`).join('')}</g>`;
-  const editLayer = editable ? editTargets.map((t) => `<rect class="edit-target" data-field="${t.field}" x="${P - 6}" y="${r1(t.y)}" width="${inner + 12}" height="${r1(t.h)}"><title>Click to edit the ${t.field}</title></rect>`).join('') : '';
+  const editLayer = editable ? editTargets.map((t) => `<rect class="edit-target" data-field="${t.field}" x="${P - 6}" y="${r1(t.y)}" width="${r1(t.w ?? inner + 12)}" height="${r1(t.h)}"><title>Click to edit the ${t.field === 'source' ? 'source line' : t.field}</title></rect>`).join('') : '';
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="gem-chart" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc(spec.title)}">${svgStyle(fontCss)}<rect width="${width}" height="${height}" fill="#FFFFFF"/>${body}${hoverLayer}${editLayer}</svg>`;
   return { svg, width, height, hover: plot.hover };
 }
@@ -813,7 +815,7 @@ function renderChart(panel, spec) {
   const prepared = prepare({ ...resolveSpec(spec), editable: spec.editKey != null });
   const width = Math.min(chartWidth(panel), prepared.maxWidth || Infinity);
   const fig = buildFigure(prepared, width);
-  const hint = `${spec.hint || 'Hover over the chart to see values'} · Click the title or subtitle to edit it`;
+  const hint = `${spec.hint || 'Hover over the chart to see values'} · Click the title, subtitle or source line to edit it`;
   panel.innerHTML = `<div class="chart-toolbar"><span class="chart-hint">${esc(hint)}</span>${edited ? '<button type="button" class="chart-reset">Reset text</button>' : ''}<button type="button" class="chart-export" data-format="png">Download PNG</button><button type="button" class="chart-export" data-format="svg">Download SVG</button></div>${displayControls(spec)}${rowOptionControls(spec)}${rankControls(spec)}<div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
   panel._chart = { spec, width, avail: chartWidth(panel) };
   const svg = panel.querySelector('svg'), layer = svg.querySelector('.hover-layer'), tooltip = panel.querySelector('.gem-tooltip');
@@ -899,18 +901,21 @@ function openTextEditor(panel, spec, target, prepared) {
   const svg = panel.querySelector('svg');
   const box = target.getBoundingClientRect(), host = panel.getBoundingClientRect();
   const scale = svg.getBoundingClientRect().width / Number(svg.getAttribute('width'));
-  const input = document.createElement('input');
-  input.type = 'text';
+  // The source line is often long, so it gets a wrapping box; Enter still saves.
+  const input = document.createElement(field === 'source' ? 'textarea' : 'input');
+  if (field === 'source') input.rows = 2; else input.type = 'text';
   input.className = `chart-text-editor ${field}`;
   input.value = prepared[field] || '';
-  input.placeholder = field === 'title' ? 'Chart title' : 'Subtitle (leave empty to remove)';
-  input.setAttribute('aria-label', field === 'title' ? 'Chart title' : 'Chart subtitle');
+  const sizes = { title: [28, 40], subtitle: [18, 30], source: [14, 24] }, [fontPx, minH] = sizes[field] || sizes.subtitle;
+  input.placeholder = { title: 'Chart title', subtitle: 'Subtitle (leave empty to remove)', source: 'Source line (leave empty for the standard one)' }[field];
+  input.setAttribute('aria-label', { title: 'Chart title', subtitle: 'Chart subtitle', source: 'Chart source line' }[field]);
   Object.assign(input.style, {
     left: `${box.left - host.left + panel.scrollLeft}px`,
     top: `${box.top - host.top + panel.scrollTop}px`,
     width: `${box.width}px`,
-    height: `${Math.max(box.height, (field === 'title' ? 40 : 30) * scale)}px`,
-    fontSize: `${(field === 'title' ? 28 : 18) * scale}px`,
+    height: `${Math.max(box.height, minH * scale)}px`,
+    fontSize: `${fontPx * scale}px`,
+    ...(field === 'source' ? { lineHeight: `${20 * scale}px`, resize: 'none', padding: '2px 4px', height: `${Math.max(box.height, 2 * 20 * scale + 8)}px` } : {}),
   });
   panel.append(input);
   input.focus();
@@ -922,8 +927,8 @@ function openTextEditor(panel, spec, target, prepared) {
     if (save) {
       const value = input.value.trim(), auto = autoSpec(spec)[field] || '';
       const current = { ...(textOverrides.get(spec.editKey) || {}) };
-      // An empty title falls back to the automatic one; an empty subtitle removes it.
-      if ((field === 'title' && !value) || value === auto) delete current[field];
+      // An empty title or source line falls back to the automatic one; an empty subtitle removes it.
+      if ((field !== 'subtitle' && !value) || value === auto) delete current[field];
       else current[field] = value;
       if (Object.keys(current).length) textOverrides.set(spec.editKey, current);
       else textOverrides.delete(spec.editKey);
