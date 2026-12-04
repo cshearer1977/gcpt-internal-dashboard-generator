@@ -101,3 +101,17 @@
 .gem-chart .legend-toggle { fill: transparent; cursor: pointer; }
 .gem-chart .legend-toggle:hover { stroke: #016b83; stroke-width: 1; }
 .chart-text-editor.legend { font-family: "Barlow Semi Condensed", sans-serif; font-weight: 400; }
+
+/* Click an axis to hide it; click a value label to set its format (screen only). */
+.gem-chart .axis-toggle { fill: transparent; cursor: pointer; }
+.gem-chart .axis-toggle:hover { fill: rgba(1, 107, 131, .06); stroke: #016b83; stroke-width: 1; stroke-dasharray: 4 3; }
+.gem-chart [data-v] { cursor: pointer; }
+.gem-chart [data-v]:hover { text-decoration: underline; }
+.axis-restore { border: 0; padding: 0 4px; background: none; color: #016b83; font: 700 .85rem "Plus Jakarta Sans", sans-serif; text-decoration: underline; cursor: pointer; }
+.value-format { position: absolute; z-index: 14; display: grid; gap: 8px; width: 230px; padding: 12px; background: #fff; border: 1px solid #cbcbcb; box-shadow: 0 8px 24px rgba(0, 36, 48, .2); font: 400 .9rem "Barlow Semi Condensed", sans-serif; color: #3a4a50; }
+.value-format strong { font: 700 .9rem "Plus Jakarta Sans", sans-serif; }
+.value-format label { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 8px; }
+.value-format input, .value-format select { min-width: 0; border: 1px solid #cbcbcb; border-radius: 0; padding: 5px 6px; font: inherit; color: inherit; }
+.value-format-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.value-format-actions button { border: 1px solid #016b83; border-radius: 0; padding: 5px 12px; background: #fff; color: #016b83; font: 700 .82rem "Plus Jakarta Sans", sans-serif; cursor: pointer; }
+.value-format-actions button[data-act="done"] { background: #016b83; color: #fff; }

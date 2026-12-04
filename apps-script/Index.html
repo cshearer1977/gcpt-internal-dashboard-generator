@@ -192,6 +192,20 @@ footer { color: var(--ink); }
 .gem-chart .legend-toggle:hover { stroke: #016b83; stroke-width: 1; }
 .chart-text-editor.legend { font-family: "Barlow Semi Condensed", sans-serif; font-weight: 400; }
 
+/* Click an axis to hide it; click a value label to set its format (screen only). */
+.gem-chart .axis-toggle { fill: transparent; cursor: pointer; }
+.gem-chart .axis-toggle:hover { fill: rgba(1, 107, 131, .06); stroke: #016b83; stroke-width: 1; stroke-dasharray: 4 3; }
+.gem-chart [data-v] { cursor: pointer; }
+.gem-chart [data-v]:hover { text-decoration: underline; }
+.axis-restore { border: 0; padding: 0 4px; background: none; color: #016b83; font: 700 .85rem "Plus Jakarta Sans", sans-serif; text-decoration: underline; cursor: pointer; }
+.value-format { position: absolute; z-index: 14; display: grid; gap: 8px; width: 230px; padding: 12px; background: #fff; border: 1px solid #cbcbcb; box-shadow: 0 8px 24px rgba(0, 36, 48, .2); font: 400 .9rem "Barlow Semi Condensed", sans-serif; color: #3a4a50; }
+.value-format strong { font: 700 .9rem "Plus Jakarta Sans", sans-serif; }
+.value-format label { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 8px; }
+.value-format input, .value-format select { min-width: 0; border: 1px solid #cbcbcb; border-radius: 0; padding: 5px 6px; font: inherit; color: inherit; }
+.value-format-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.value-format-actions button { border: 1px solid #016b83; border-radius: 0; padding: 5px 12px; background: #fff; color: #016b83; font: 700 .82rem "Plus Jakarta Sans", sans-serif; cursor: pointer; }
+.value-format-actions button[data-act="done"] { background: #016b83; color: #fff; }
+
 </style>
 <!-- END GENERATED CHART CSS -->
 </head>
@@ -391,7 +405,28 @@ function unitSuffix(spec) {
   const unit = String(spec.percent ? '%' : spec.unit || '');
   return unit === '%' || (unit && unit.length <= 3) ? unit : '';
 }
-const withUnit = (text, suffix) => (!suffix ? text : suffix === '%' ? `${text}%` : `${text} ${suffix}`);
+// Words and units get a space ("50 GW"); symbols attach ("40%", "5×").
+function withUnit(text, suffix) {
+  const s = String(suffix ?? '').trim();
+  return !s ? text : /^[A-Za-z0-9]/.test(s) ? `${text} ${s}` : `${text}${s}`;
+}
+// Value labels follow the prefix / suffix / decimals the user chose (click any value label);
+// anything left blank stays automatic. A chosen suffix also replaces the unit on the axis.
+function labelFormatter(spec) {
+  const f = spec.valueFormat || {};
+  const dec = f.decimals === '' || f.decimals == null ? (spec.integer ? 0 : null) : Number(f.decimals);
+  return (v, autoSuffix = '') => {
+    const fixed = f.decimals !== '' && f.decimals != null;
+    const num = fixed ? new Intl.NumberFormat('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(Number(v) || 0)
+      : spec.percent ? String(Math.round(v)) : formatValue(v, dec ?? undefined);
+    return `${f.prefix || ''}${withUnit(num, f.suffix ? f.suffix : autoSuffix)}`;
+  };
+}
+function axisSuffix(spec) { return spec.valueFormat?.suffix ? spec.valueFormat.suffix.trim() : unitSuffix(spec); }
+// Click targets for hiding an axis (screen only).
+function axisHit(spec, axis, x, y, w, h) {
+  return spec._editable && w > 0 ? `<rect class="axis-toggle" data-axis="${axis}" x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}"><title>Click to hide the ${axis}-axis</title></rect>` : '';
+}
 
 function yAxis(x0, plotLeft, plotRight, y, ticks, decimals, suffix = '') {
   return ticks.map((t) => {
@@ -411,22 +446,24 @@ function linePlot(spec, x0, y0, w) {
   const vals = rows.flatMap((r) => series.map((s) => Number(r.values[s]) || 0));
   const [dMin, dMax] = spec.yDomain || [Math.min(0, ...vals), Math.max(0, ...vals)];
   const { ticks, step, lo, hi } = niceTicks(dMin, dMax, spec.tickCount || 5, spec.integer);
-  const decimals = spec.integer ? 0 : decimalsFor(step), suffix = unitSuffix(spec);
-  const axisW = Math.max(...ticks.map((t) => textWidth(withUnit(formatValue(t, decimals), suffix), 16))) + 12;
+  const decimals = spec.integer ? 0 : decimalsFor(step), suffix = axisSuffix(spec), fmtLabel = labelFormatter(spec);
+  const yOff = spec.axisPrefs?.y === 'hide', xOff = spec.axisPrefs?.x === 'hide';
+  const axisW = yOff ? 0 : Math.max(...ticks.map((t) => textWidth(withUnit(formatValue(t, decimals), suffix), 16))) + 12;
   const last = (s) => Number(rows.at(-1)?.values[s]) || 0;
   const direct = series.length > 1 && series.length <= 6;
+  const endText = (s) => fmtLabel(last(s), unit);
   const endW = direct
     ? Math.max(...series.map((s) => textWidth(name(s), 16, 600))) + 30
-    : series.length === 1 ? textWidth(`${formatValue(last(series[0]))} ${unit}`, 16, 600) + 16 : 12;
+    : series.length === 1 ? textWidth(endText(series[0]), 16, 600) + 16 : 12;
   const top = y0 + 30, left = x0 + axisW, pw = Math.max(80, w - axisW - endW);
   const x = (i) => r1(n === 1 ? left + pw / 2 : left + (i * pw) / (n - 1));
   const y = (v) => top + ((hi - v) / (hi - lo)) * h;
   const slot = n > 1 ? pw / (n - 1) : pw;
-  let svg = spec.hideYTitle || suffix ? '' : `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
-  svg += yAxis(x0, left, left + pw, y, ticks, decimals, suffix);
-  if (lo !== 0 && hi !== 0 && !ticks.includes(0)) svg += `<line class="axis-zero" x1="${left}" x2="${left + pw}" y1="${r1(y(0))}" y2="${r1(y(0))}"/>`;
+  let svg = spec.hideYTitle || suffix || yOff ? '' : `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
+  if (!yOff) svg += yAxis(x0, left, left + pw, y, ticks, decimals, suffix) + axisHit(spec, 'y', x0, top - 12, axisW - 6, h + 24);
+  if (!yOff && lo !== 0 && hi !== 0 && !ticks.includes(0)) svg += `<line class="axis-zero" x1="${left}" x2="${left + pw}" y1="${r1(y(0))}" y2="${r1(y(0))}"/>`;
   const labels = rows.map((r) => String(r.label));
-  svg += labelIndices(labels, slot).map((i) => `<text class="t-axis" x="${x(i)}" y="${top + h + 26}" text-anchor="middle">${esc(labels[i])}</text>`).join('');
+  if (!xOff) svg += labelIndices(labels, slot).map((i) => `<text class="t-axis" x="${x(i)}" y="${top + h + 26}" text-anchor="middle">${esc(labels[i])}</text>`).join('') + axisHit(spec, 'x', left - 12, top + h + 8, pw + 24, 26);
   if (spec.highlightLatest && n > 1) svg += `<rect x="${r1(x(n - 1) - slot / 2)}" y="${top}" width="${r1(slot / 2 + 6)}" height="${h}" fill="#E7EEF0"/>`;
   series.forEach((s) => {
     const pts = rows.map((r, i) => `${x(i)},${r1(y(Number(r.values[s]) || 0))}`).join(' ');
@@ -435,7 +472,7 @@ function linePlot(spec, x0, y0, w) {
   if (n === 1) series.forEach((s) => { svg += `<circle cx="${x(0)}" cy="${r1(y(last(s)))}" r="4" fill="${colors[s]}"/>`; });
   if (series.length === 1 && n) {
     const s = series[0], yy = r1(y(last(s)));
-    svg += `<circle cx="${x(n - 1)}" cy="${yy}" r="4.5" fill="${colors[s]}" stroke="#fff" stroke-width="1.5"/><text class="t-label" x="${x(n - 1) + 10}" y="${yy + 5}">${esc(`${formatValue(last(s))} ${unit}`)}</text>`;
+    svg += `<circle cx="${x(n - 1)}" cy="${yy}" r="4.5" fill="${colors[s]}" stroke="#fff" stroke-width="1.5"/><text class="t-label" data-v="1" x="${x(n - 1) + 10}" y="${yy + 5}">${esc(endText(s))}</text>`;
   } else if (direct && n) {
     // Direct labels at line ends, nudged apart so they never collide.
     const items = series.map((s) => ({ s, y: y(last(s)) })).sort((a, b) => a.y - b.y);
@@ -451,11 +488,12 @@ function linePlot(spec, x0, y0, w) {
   // Value labels at the first point of each line, and at the last where the end label doesn't already give it.
   if (spec.showValues && n > 1) series.forEach((s) => {
     const first = Number(rows[0].values[s]) || 0, lastV = last(s);
-    svg += `<circle cx="${x(0)}" cy="${r1(y(first))}" r="3.5" fill="${colors[s]}"/><text class="t-value" x="${x(0) + 6}" y="${r1(y(first) - 8)}">${esc(formatValue(first))}</text>`;
-    if (series.length > 1) svg += `<text class="t-value" x="${x(n - 1) - 6}" y="${r1(y(lastV) - 8)}" text-anchor="end">${esc(formatValue(lastV))}</text>`;
+    svg += `<circle cx="${x(0)}" cy="${r1(y(first))}" r="3.5" fill="${colors[s]}"/><text class="t-value" data-v="1" x="${x(0) + 6}" y="${r1(y(first) - 8)}">${esc(fmtLabel(first, yOff ? suffix : ''))}</text>`;
+    if (series.length > 1) svg += `<text class="t-value" data-v="1" x="${x(n - 1) - 6}" y="${r1(y(lastV) - 8)}" text-anchor="end">${esc(fmtLabel(lastV, yOff ? suffix : ''))}</text>`;
   });
   const hover = {
-    regions: rows.map((_, i) => ({ x: x(i) - slot / 2, y: top, w: slot, h })),
+    // Hover zones stay inside the plot so the axes remain clickable.
+    regions: rows.map((_, i) => { const a = Math.max(left, x(i) - slot / 2), b = Math.min(left + pw, x(i) + slot / 2); return { x: a, y: top, w: Math.max(b - a, 1), h }; }),
     guide: (i) => ({ x: x(i), y1: top, y2: top + h }),
     dots: (i) => series.map((s) => ({ x: x(i), y: y(Number(rows[i].values[s]) || 0), color: colors[s] })),
   };
@@ -485,23 +523,26 @@ function columnPlot(spec, x0, y0, w) {
   else vals = rows.map((r) => (spec.signed ? Number(r.value) || 0 : Math.abs(Number(r.value) || 0)));
   const [dMin, dMax] = spec.yDomain || [Math.min(0, ...vals), Math.max(0, ...vals)];
   const { ticks, step, lo, hi } = niceTicks(dMin, dMax, spec.tickCount || 5, spec.integer);
-  const decimals = spec.integer ? 0 : decimalsFor(step), suffix = unitSuffix(spec);
+  const decimals = spec.integer ? 0 : decimalsFor(step), suffix = axisSuffix(spec), fmtLabel = labelFormatter(spec);
   const barValue = (r) => (spec.signed ? Number(r.value) || 0 : Math.abs(Number(r.value) || 0));
   const totalOf = (r) => stackSeries.reduce((t, s) => t + (Number(r.values[s]) || 0), 0);
-  const fmtValue = (v) => (spec.percent ? `${Math.round(v)}%` : formatValue(v));
+  const fmtValue = (v, withSuffix) => fmtLabel(v, spec.percent ? '%' : withSuffix ? suffix : '');
   const widths = (b) => { const bwx = Math.min(56, Math.max(2, b * (b > 14 ? 0.7 : 0.82))), kk = Math.max(stackSeries.length, 1); return { bwx, subx: Math.min(b * 0.84, Math.max(bwx, 22 * kk)) / kk }; };
   // With values on, the axis is dropped when every bar can carry its own label (with its unit);
   // Shares always drop it. Otherwise the axis stays and only the latest period is labelled.
-  let axisOff = false;
+  const labelled = () => (kind === 'grouped' ? rows.flatMap((r) => stackSeries.map((s) => Number(r.values[s]) || 0)) : rows.map((r) => (kind === 'bar' ? barValue(r) : totalOf(r))));
+  let autoOff = false;
   if (spec.showValues && kind !== 'mixed') {
-    if (spec.percent) axisOff = true;
+    if (spec.percent) autoOff = true;
     else {
       const band0 = Math.max(80, w - 16) / Math.max(n, 1), { subx } = widths(band0);
-      const texts = kind === 'grouped' ? rows.flatMap((r) => stackSeries.map((s) => Number(r.values[s]) || 0)) : rows.map((r) => (kind === 'bar' ? barValue(r) : totalOf(r)));
       const room = kind === 'grouped' ? subx : band0 - 2;
-      axisOff = Math.max(0, ...texts.map((v) => textWidth(withUnit(fmtValue(v), suffix), 13, 600))) <= room;
+      autoOff = Math.max(0, ...labelled().map((v) => textWidth(fmtValue(v, true), 13, 600))) <= room;
     }
   }
+  // A click on an axis overrides the automatic choice for this view.
+  const yPref = spec.axisPrefs?.y, xOff = spec.axisPrefs?.x === 'hide';
+  const axisOff = yPref === 'hide' || (yPref !== 'show' && autoOff);
   const axisW = axisOff ? 0 : Math.max(...ticks.map((t) => textWidth(withUnit(formatValue(t, decimals), suffix), 16))) + 12;
   const top = y0 + 30, left = x0 + axisW, pw = Math.max(80, w - axisW - 8);
   const band = pw / Math.max(n, 1), bw = widths(band).bwx;
@@ -513,7 +554,7 @@ function columnPlot(spec, x0, y0, w) {
   };
   const k = Math.max(stackSeries.length, 1), groupW = Math.min(band * 0.84, Math.max(bw, 22 * k)), sub = groupW / k;
   let svg = spec.hideYTitle || suffix || axisOff ? '' : `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
-  if (!axisOff) svg += yAxis(x0, left, left + pw, y, ticks, decimals, suffix);
+  if (!axisOff) svg += yAxis(x0, left, left + pw, y, ticks, decimals, suffix) + axisHit(spec, 'y', x0, top - 12, axisW - 6, h + 24);
   (spec.markers || []).forEach((m) => {
     const i = rows.findIndex((r) => String(r.label) === String(m.year));
     if (i < 0) return;
@@ -547,10 +588,13 @@ function columnPlot(spec, x0, y0, w) {
   // Value labels: every bar (with its unit) when the axis is dropped, otherwise just the latest
   // period. Stacked bars carry totals; Shares carry the percentage inside each segment.
   if (spec.showValues && kind !== 'mixed') {
-    const text = (v) => (axisOff ? withUnit(fmtValue(v), spec.percent ? '' : suffix) : fmtValue(v));
-    const label = (x, yy, t, fill = INK) => `<text class="t-value" x="${r1(x)}" y="${r1(yy)}" text-anchor="middle" style="fill:${fill}">${esc(t)}</text>`;
+    const text = (v) => fmtValue(v, axisOff);
+    const label = (x, yy, t, fill = INK) => `<text class="t-value" data-v="1" x="${r1(x)}" y="${r1(yy)}" text-anchor="middle" style="fill:${fill}">${esc(t)}</text>`;
     const atEnd = (x, v) => (v >= 0 ? label(x, y(v) - 5, text(v)) : label(x, y(v) + 14, text(v)));
-    const show = (i) => axisOff || i === n - 1;
+    // Every bar is labelled when the labels fit; otherwise just the latest period.
+    const room = kind === 'grouped' ? sub : band - 2;
+    const fitAll = Math.max(0, ...labelled().map((v) => textWidth(text(v), 13, 600))) <= room;
+    const show = (i) => fitAll || i === n - 1;
     if (kind === 'bar') rows.forEach((r, i) => { if (show(i)) svg += atEnd(cx(i), barValue(r)); });
     else if (kind === 'grouped') rows.forEach((r, i) => {
       if (show(i)) stackSeries.forEach((s, j) => { svg += atEnd(cx(i) - groupW / 2 + sub * (j + 0.5), Number(r.values[s]) || 0); });
@@ -558,7 +602,7 @@ function columnPlot(spec, x0, y0, w) {
     else if (kind === 'stacked-v' && spec.percent) rows.forEach((r, i) => {
       let base = 0;
       stackSeries.forEach((s) => {
-        const v = Number(r.values[s]) || 0, t = fmtValue(v), hh = Math.abs(y(base) - y(base + v));
+        const v = Number(r.values[s]) || 0, t = fmtValue(v, false), hh = Math.abs(y(base) - y(base + v));
         if (v > 0 && hh >= 16 && textWidth(t, 13, 600) <= bw - 4) svg += label(cx(i), (y(base) + y(base + v)) / 2 + 4.5, t, textOn(shade(i, colors[s])));
         base += Math.max(0, v);
       });
@@ -572,7 +616,7 @@ function columnPlot(spec, x0, y0, w) {
     });
   }
   const labels = rows.map((r) => String(r.label));
-  svg += labelIndices(labels, band).map((i) => `<text class="t-axis" x="${r1(cx(i))}" y="${top + h + 26}" text-anchor="middle">${esc(labels[i])}</text>`).join('');
+  if (!xOff) svg += labelIndices(labels, band).map((i) => `<text class="t-axis" x="${r1(cx(i))}" y="${top + h + 26}" text-anchor="middle">${esc(labels[i])}</text>`).join('') + axisHit(spec, 'x', left, top + h + 8, pw, 26);
   const hover = { regions: rows.map((_, i) => ({ x: left + band * i, y: top, w: band, h })), band: (i) => ({ x: left + band * i, y: top, w: band, h }) };
   return { height: 30 + h + 36, svg, hover };
 }
@@ -584,7 +628,7 @@ function hbarPlot(spec, x0, y0, w) {
   const stacked = spec.kind === 'stacked-h';
   const totals = rows.map((r) => (stacked ? stackSeries.reduce((t, s) => t + (Number(r.values[s]) || 0), 0) : Math.abs(Number(r.value) || 0)));
   const max = Math.max(...totals, 0) || 1;
-  const valueText = (v) => (spec.integer ? formatValue(v, 0) : formatValue(v));
+  const valueText = labelFormatter(spec);
   const labelW = Math.min(230, Math.max(...rows.map((r) => textWidth(r.label, 16))) + 14);
   const valueW = Math.max(...totals.map((t) => textWidth(valueText(t), 16, 600))) + 12;
   const left = x0 + labelW, pw = Math.max(80, w - labelW - valueW);
@@ -605,7 +649,7 @@ function hbarPlot(spec, x0, y0, w) {
       svg += `<rect x="${left}" y="${r1(cy - barH / 2)}" width="${r1(Math.max(ww, totals[i] ? 1 : 0))}" height="${barH}" fill="${r.color || colors.value || PALETTE[0]}"/>`;
       xx += ww;
     }
-    svg += `<text class="t-label" x="${r1(xx + 6)}" y="${r1(cy + 5)}">${esc(valueText(totals[i]))}</text>`;
+    svg += `<text class="t-label" data-v="1" x="${r1(xx + 6)}" y="${r1(cy + 5)}">${esc(valueText(totals[i]))}</text>`;
   });
   svg += `<line class="axis-zero" x1="${left}" x2="${left}" y1="${top}" y2="${top + rows.length * rowH}"/>`;
   const hover = { regions: rows.map((_, i) => ({ x: x0, y: top + i * rowH, w, h: rowH })), band: (i) => ({ x: x0, y: top + i * rowH, w, h: rowH }) };
@@ -918,6 +962,9 @@ function rankControls(spec) {
 
 // Figure options per view: value labels, a lighter latest period, and retirements drawn below zero.
 const figureOptions = new Map(); // editKey -> { values, highlight, negative }
+const axisPrefs = new Map(); // editKey -> { y: 'show' | 'hide', x: 'hide' }
+const valueFormats = new Map(); // editKey -> { prefix, suffix, decimals }
+const AXIS_KINDS = new Set(['lines', 'bar', 'grouped', 'stacked-v', 'mixed', 'grid']);
 const VALUE_KINDS = new Set(['lines', 'bar', 'grouped', 'stacked-v', 'grid']);
 function retirementTargets(spec) {
   const r = spec.retirementSeries;
@@ -925,7 +972,7 @@ function retirementTargets(spec) {
 }
 function applyFigureOptions(spec) {
   const o = figureOptions.get(spec.editKey) || {};
-  const s = { ...spec, showValues: !!o.values, highlightLatest: !!o.highlight && !!spec.timeSeries };
+  const s = { ...spec, showValues: !!o.values, highlightLatest: !!o.highlight && !!spec.timeSeries, axisPrefs: axisPrefs.get(spec.editKey) || {}, valueFormat: valueFormats.get(spec.editKey) || {} };
   // Retirements are shown as positive by default whatever sign the data carries; the toggle
   // draws them below zero.
   const target = retirementTargets(spec), sign = o.negative ? -1 : 1;
@@ -939,13 +986,16 @@ function applyFigureOptions(spec) {
   }
   return s;
 }
-function figureControls(spec, prepared) {
+function figureControls(spec, prepared, figSvg = '') {
   const o = figureOptions.get(spec.editKey) || {}, items = [];
   if (VALUE_KINDS.has(prepared.kind)) items.push(['values', 'Show values', o.values]);
   if (spec.timeSeries && (VALUE_KINDS.has(prepared.kind) || prepared.kind === 'mixed')) items.push(['highlight', 'Highlight latest', o.highlight]);
   if (retirementTargets(spec)) items.push(['negative', 'Retirements as negative', o.negative]);
-  if (!items.length) return '';
-  return `<div class="chart-display chart-options">${items.map(([key, label, on]) => `<label class="chart-check"><input type="checkbox" data-option="${key}"${on ? ' checked' : ''}> ${label}</label>`).join('')}</div>`;
+  const ax = axisPrefs.get(spec.editKey) || {};
+  // Offer "Show …-axis" whenever an axis is missing, whether hidden by a click or by "Show values".
+  const restore = AXIS_KINDS.has(prepared.kind) && prepared.rows?.length !== 0 ? ['y', 'x'].filter((a) => ax[a] === 'hide' || !figSvg.includes(`data-axis="${a}"`)).map((a) => `<button type="button" class="axis-restore" data-axis="${a}">Show ${a}-axis</button>`).join('') : '';
+  if (!items.length && !restore) return '';
+  return `<div class="chart-display chart-options">${items.map(([key, label, on]) => `<label class="chart-check"><input type="checkbox" data-option="${key}"${on ? ' checked' : ''}> ${label}</label>`).join('')}${restore}</div>`;
 }
 
 // Automatic text and layout for a view, before any text the user typed.
@@ -1028,8 +1078,9 @@ function renderChart(panel, spec) {
   const width = Math.min(chartWidth(panel), prepared.maxWidth || Infinity);
   const fig = buildFigure(prepared, width);
   const legendHint = prepared.legend?.length ? ` · Click a legend name to rename it${prepared.hideable ? ', or its colour box to hide or show it' : ''}` : '';
-  const hint = `${spec.hint || 'Hover over the chart to see values'} · Click the title, subtitle or source line to edit it${legendHint}`;
-  panel.innerHTML = `<div class="chart-toolbar"><span class="chart-hint">${esc(hint)}</span>${edited ? '<button type="button" class="chart-reset">Reset text</button>' : ''}<button type="button" class="chart-export" data-format="png">Download PNG</button><button type="button" class="chart-export" data-format="svg">Download SVG</button></div>${displayControls(spec)}${rowOptionControls(spec)}${rankControls(spec)}${figureControls(spec, prepared)}<div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
+  const extraHint = `${AXIS_KINDS.has(prepared.kind) ? ' · Click an axis to hide it' : ''}${/data-v="1"/.test(fig.svg) ? ' · Click a value label to change its format' : ''}`;
+  const hint = `${spec.hint || 'Hover over the chart to see values'} · Click the title, subtitle or source line to edit it${legendHint}${extraHint}`;
+  panel.innerHTML = `<div class="chart-toolbar"><span class="chart-hint">${esc(hint)}</span>${edited ? '<button type="button" class="chart-reset">Reset text</button>' : ''}<button type="button" class="chart-export" data-format="png">Download PNG</button><button type="button" class="chart-export" data-format="svg">Download SVG</button></div>${displayControls(spec)}${rowOptionControls(spec)}${rankControls(spec)}${figureControls(spec, prepared, fig.svg)}<div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
   panel._chart = { spec, width, avail: chartWidth(panel) };
   const svg = panel.querySelector('svg'), layer = svg.querySelector('.hover-layer'), tooltip = panel.querySelector('.gem-tooltip');
   if (prepared.maxWidth) svg.style.maxWidth = `${width}px`;
@@ -1052,6 +1103,18 @@ function renderChart(panel, spec) {
     rankPeriod.set(spec.editKey, button.dataset.period === 'both' ? 'both' : Number(button.dataset.period));
     renderChart(panel, spec);
   }));
+  // Clickable labels and axis zones sit above the hover layer so clicks reach them.
+  const top = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  svg.querySelectorAll('[data-v], .axis-toggle').forEach((el) => {
+    const g = el.closest('g[transform]'), t = g && g !== svg ? g.getAttribute('transform') : null;
+    if (t) { const w = document.createElementNS('http://www.w3.org/2000/svg', 'g'); w.setAttribute('transform', t); w.append(el); top.append(w); } else top.append(el);
+  });
+  svg.append(top);
+  // Axes: click to hide; "Show x-axis" / "Show y-axis" brings them back.
+  const setAxis = (axis, value) => { axisPrefs.set(spec.editKey, { ...(axisPrefs.get(spec.editKey) || {}), [axis]: value }); renderChart(panel, spec); };
+  svg.querySelectorAll('.axis-toggle').forEach((t) => t.addEventListener('click', () => setAxis(t.dataset.axis, 'hide')));
+  panel.querySelectorAll('.axis-restore').forEach((b) => b.addEventListener('click', () => setAxis(b.dataset.axis, b.dataset.axis === 'y' && (axisPrefs.get(spec.editKey) || {}).y !== 'hide' ? 'show' : undefined)));
+  svg.querySelectorAll('[data-v]').forEach((t) => t.addEventListener('click', (event) => openFormatEditor(panel, spec, event)));
   panel.querySelectorAll('.chart-options input[data-option]').forEach((input) => input.addEventListener('change', () => {
     figureOptions.set(spec.editKey, { ...(figureOptions.get(spec.editKey) || {}), [input.dataset.option]: input.checked });
     renderChart(panel, spec);
@@ -1174,6 +1237,37 @@ function openTextEditor(panel, spec, target, prepared) {
     if (event.key === 'Escape') { event.preventDefault(); finish(false); }
   });
   input.addEventListener('blur', () => finish(true));
+}
+
+// ---------- value label format ----------
+
+function openFormatEditor(panel, spec, event) {
+  panel.querySelector('.value-format')?.remove();
+  const f = valueFormats.get(spec.editKey) || {};
+  const box = document.createElement('div');
+  box.className = 'value-format';
+  box.innerHTML = `<strong>Value labels</strong>
+    <label>Prefix <input type="text" data-f="prefix" placeholder="e.g. ~ or +" value="${esc(f.prefix || '')}"></label>
+    <label>Suffix <input type="text" data-f="suffix" placeholder="Automatic" value="${esc(f.suffix || '')}"></label>
+    <label>Decimals <select data-f="decimals"><option value="">Automatic</option>${[0, 1, 2].map((d) => `<option value="${d}"${String(f.decimals) === String(d) ? ' selected' : ''}>${d}</option>`).join('')}</select></label>
+    <div class="value-format-actions"><button type="button" data-act="reset">Reset</button><button type="button" data-act="done">Apply</button></div>`;
+  const host = panel.getBoundingClientRect();
+  const left = Math.min(event.clientX - host.left + panel.scrollLeft, panel.clientWidth - 250);
+  Object.assign(box.style, { left: `${Math.max(8, left)}px`, top: `${event.clientY - host.top + panel.scrollTop + 12}px` });
+  panel.append(box);
+  box.querySelector('input').focus();
+  const close = () => { box.remove(); document.removeEventListener('pointerdown', outside, true); };
+  const outside = (e) => { if (!box.contains(e.target)) close(); };
+  const apply = () => {
+    const next = Object.fromEntries([...box.querySelectorAll('[data-f]')].map((el) => [el.dataset.f, el.value.trim()]).filter(([, v]) => v !== ''));
+    if (Object.keys(next).length) valueFormats.set(spec.editKey, next); else valueFormats.delete(spec.editKey);
+    close();
+    renderChart(panel, spec);
+  };
+  box.querySelector('[data-act="done"]').addEventListener('click', apply);
+  box.querySelector('[data-act="reset"]').addEventListener('click', () => { valueFormats.delete(spec.editKey); close(); renderChart(panel, spec); });
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } if (e.key === 'Escape') close(); });
+  setTimeout(() => document.addEventListener('pointerdown', outside, true));
 }
 
 // ---------- export ----------
