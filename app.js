@@ -214,9 +214,10 @@ function chartSpec(data){
     spec={...base,kind:'lines',timeSeries:true,retirementSeries:retired,displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:byStatus?(isChange?'Changes':'Statuses'):'Regions',defaultMode:byStatus?'stacked':'line',editKey:`${view}:${byStatus?'statuses':'regions'}`,
       title:byStatus?(isChange?`Coal ${noun} by status change, by ${annual?'year':'half-year'}`:`Coal ${noun} by status`):(isChange?`${statusText} coal ${noun}, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun}`),
       subtitle:[byStatus?data.compare.geography:'{series}',plantText,span,annual&&!isChange?'Annual (H2) values':''],
-      tooltip:(i,p)=>{const summed=['stacked','combined'].includes(p.displayMode),st=summed&&p.stackInfo,src=st?st.rows[i].values:rows[i].values,names=(st?st.series:series).filter(s=>!p.activeSeries||p.activeSeries.includes(s));
+      tooltip:(i,p)=>{const summed=['stacked','combined','shares'].includes(p.displayMode),st=summed&&p.stackInfo,raw=p.rows?.[i]?.values||rows[i].values,names=(st?st.series:series).filter(s=>!p.activeSeries||p.activeSeries.includes(s));
+        const magnitude=names.reduce((t,s)=>t+Math.abs(Number(raw[s])||0),0),src=p.percent?Object.fromEntries(names.map(s=>[s,magnitude?Math.abs(Number(raw[s])||0)/magnitude*100:0])):raw,tipUnit=p.percent?'%':unit;
         const items=names.map((s,j)=>({name:s,value:src[s],color:p.colors[s]||(st&&p.baseColors?.[st.base[j]])||'#016B83'})).sort((a,b)=>(Number(b.value)||0)-(Number(a.value)||0));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);
-        return tooltipTable(rows[i].label,items,unit)+(summed&&items.length>1?`<div class="tip-total">Total <b>${formatValue(total)} ${unit}</b></div>`:'')+(st?st.parents.map(g=>`<div class="tip-note">${g} in full: ${formatValue(rows[i].values[g])} ${unit}</div>`).join(''):'');}};
+        return tooltipTable(rows[i].label,items,tipUnit)+(summed&&items.length>1?`<div class="tip-total">Total <b>${formatValue(total)} ${tipUnit}</b></div>`:'')+(st&&!p.percent?st.parents.map(g=>`<div class="tip-note">${g} in full: ${formatValue(rows[i].values[g])} ${unit}</div>`).join(''):'');}};
     if(isChange)note=annual?'Annual values compare H2 status to the previous H2.':'Half-yearly values compare each period with the one before.';
   }else if(type==='line-zero'){
     const lineRows=rows.map(r=>({label:r.label,values:{Countries:r.value}}));
@@ -231,7 +232,7 @@ function chartSpec(data){
   }else if(type==='bar'){
     const barRows=rows.map(r=>({...r,value:Math.abs(Number(r.value)||0)}));
     spec={...base,kind:'bar',rows:barRows,retirementSeries:'bar',barColor:'#FE4F2D',title:`Planned coal retirements, ${span}`,subtitle:[geo,plantText],
-      tooltip:i=>tooltipTable(rows[i].label,[{name:'Planned retirement',value:barRows[i].value,color:'#FE4F2D'}],unit)};
+      tooltip:(i,p)=>tooltipTable(rows[i].label,[{name:'Planned retirement',value:p.rows?.[i]?.value??barRows[i].value,color:'#FE4F2D'}],unit)};
     if(base.markers.length)spec.legend=base.markers.map(m=>({name:m.label==='Net zero'?'Net-zero target':'Coal phaseout commitment',color:m.kind==='netzero'?'#4A57A8':'#7F142A',shape:'line'}));
     note='Based on the planned retirement year field in the latest GCPT.';
   }else if(type==='stacked'){

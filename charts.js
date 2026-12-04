@@ -182,10 +182,11 @@ function columnPlot(spec, x0, y0, w) {
   const { unit, colors, kind } = spec;
   const stackSeries = spec.activeSeries || spec.series || [];
   let rows = spec.rows;
-  // Shares: each period's shown series as a percentage of their total (so hiding one re-scales).
+  // Shares: each period's shown series as a percentage of total magnitude (so negative
+  // changes such as retirements remain represented, and hiding one category re-scales).
   if (spec.percent) rows = rows.map((r) => {
-    const total = stackSeries.reduce((t, s) => t + Math.max(0, Number(r.values[s]) || 0), 0);
-    return { ...r, values: Object.fromEntries(stackSeries.map((s) => [s, total ? (Math.max(0, Number(r.values[s]) || 0) / total) * 100 : 0])) };
+    const total = stackSeries.reduce((t, s) => t + Math.abs(Number(r.values[s]) || 0), 0);
+    return { ...r, values: Object.fromEntries(stackSeries.map((s) => [s, total ? (Math.abs(Number(r.values[s]) || 0) / total) * 100 : 0])) };
   });
   const n = rows.length, h = spec.plotHeight || 340;
   const shade = (i, color) => (spec.highlightLatest && i === n - 1 ? lighten(color) : color);
