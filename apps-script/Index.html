@@ -631,14 +631,18 @@ function columnPlot(spec, x0, y0, w) {
       const vals = rows.map((r) => Number(r.values[s]) || 0), each = which === 'minmax' ? pickIndices(which, vals) : picked;
       rows.forEach((r, i) => { if (each.has(i)) svg += atEnd(cx(i) - groupW / 2 + sub * (j + 0.5), vals[i]); });
     });
-    else if (kind === 'stacked-v' && spec.percent) rows.forEach((r, i) => {
+    else if (kind === 'stacked-v' && spec.percent) {
+      // Automatic labels every segment that fits; otherwise the chosen periods, with min and max per series.
+      const per = Object.fromEntries(stackSeries.map((s) => [s, which === 'auto' ? new Set(rows.keys()) : which === 'minmax' ? pickIndices(which, rows.map((r) => Number(r.values[s]) || 0)) : picked]));
+      rows.forEach((r, i) => {
       let base = 0;
       stackSeries.forEach((s) => {
         const v = Number(r.values[s]) || 0, t = fmtValue(v, false), hh = Math.abs(y(base) - y(base + v));
-        if (v > 0 && hh >= 16 && textWidth(t, 13, 600) <= bw - 4) svg += label(cx(i), (y(base) + y(base + v)) / 2 + 4.5, t, textOn(shade(i, colors[s])));
+        if (per[s].has(i) && v > 0 && hh >= 16 && textWidth(t, 13, 600) <= bw - 4) svg += label(cx(i), (y(base) + y(base + v)) / 2 + 4.5, t, textOn(shade(i, colors[s])));
         base += Math.max(0, v);
       });
-    });
+      });
+    }
     else if (segments) {
       // Min and max are found per series.
       const per = Object.fromEntries(stackSeries.map((s) => [s, which === 'minmax' ? pickIndices(which, rows.map((r) => Number(r.values[s]) || 0)) : picked]));
