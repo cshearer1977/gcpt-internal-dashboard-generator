@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.60';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.60';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.61';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.61';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.60',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.61',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -320,7 +320,9 @@ function chartSpec(data){
     note='Based on the planned retirement year field in the latest GCPT.';
   }else if(type==='stacked'){
     const isAge=view==='age';
-    spec={...base,kind:isAge?'stacked-v':'stacked-h',rows,toggle:true,toggleKey:view,
+    // Colours: the GEM red ramp, by efficiency for technologies and by pipeline stage for activity
+    // (the same colours as Status changes).
+    spec={...base,kind:isAge?'stacked-v':'stacked-h',rows,toggle:true,toggleKey:view,colorScheme:isAge?'tech':'changes',
       tooltip:(i,p)=>{const r=p.rows[i],items=p.activeSeries.filter(s=>Number(r.values[s])).map(s=>({name:s,value:r.values[s],color:p.colors[s]}));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);
         // With retirements drawn as negative there is no single total: each category is listed on its own.
         return tooltipTable(`${r.label}${isAge?' years':''}`,items,unit)+(items.some(x=>Number(x.value)<0)?'':`<div class="tip-total">Total <b>${formatValue(total)} ${unit}</b></div>`);}};

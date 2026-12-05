@@ -45,11 +45,15 @@ const STATUS_COLORS = {
 const CHANGE_COLORS = {
   'Newly operating': '#5d0e1e', 'Revived operation': '#7F142A',
   'Started construction': '#a93841', 'Resumed construction': '#CA4A50',
-  'Proposal advanced': '#df8182', 'Revived proposed': '#eaa5a3', 'Newly proposed': '#f6c9c6', 'New + Revived Proposed': '#f6c9c6',
+  'Proposal advanced': '#df8182', 'Permitted': '#df8182', 'Revived proposed': '#eaa5a3', 'Newly proposed': '#f6c9c6', 'New + Revived Proposed': '#f6c9c6',
   'Retired': '#016B83', 'Cancelled': '#099ED8',
   'Mothballed': '#412e7a', 'Suspended construction': '#6c51bd', 'Shelved': '#9d88dd', 'Proposal regressed': '#cec3ee',
 };
-const SCHEMES = { statuses: STATUS_COLORS, changes: CHANGE_COLORS };
+// Combustion technology (age profiles): the fossil red ramp by efficiency, darkest for the least
+// efficient (subcritical); unknown and any other technology in greys.
+const TECH_COLORS = { 'subcritical': '#5d0e1e', 'supercritical': '#a93841', 'ultra-supercritical': '#df8182', 'IGCC': '#f6c9c6', 'unknown': '#BECCCF' };
+const SCHEMES = { statuses: STATUS_COLORS, changes: CHANGE_COLORS, tech: TECH_COLORS };
+const SCHEME_FALLBACK = { tech: ['#6e8c91', '#4c6267', '#dce3e5'] };
 const MARKER_COLORS = { phaseout: '#7F142A', netzero: '#4A57A8' };
 
 // Lighter tint of a colour (for highlighting the latest period) and a readable text colour on it.
@@ -105,7 +109,7 @@ function truncate(text, size, weight, family, maxWidth) {
 export function seriesColors(series, scheme) {
   const map = { ...SEMANTIC, ...(SCHEMES[scheme] || {}) };
   const taken = new Set(series.map((s) => map[s]).filter(Boolean));
-  const free = PALETTE.filter((c) => !taken.has(c));
+  const free = (SCHEME_FALLBACK[scheme] || PALETTE).filter((c) => !taken.has(c));
   let k = 0;
   return Object.fromEntries(series.map((s) => [s, map[s] || free[k++ % free.length]]));
 }
@@ -1015,7 +1019,8 @@ function figureControls(spec, prepared, figSvg = '') {
 // Statuses and changes stack in pipeline order (operating at the base), so the colour ramp reads as a pipeline.
 const SCHEME_ORDER = {
   statuses: ['Operating', 'Operating + Mothballed', 'Mothballed', 'Construction', 'All development', 'Permitted', 'Pre-permit', 'All proposed', 'Announced', 'Shelved', 'Shelved + Cancelled', 'Cancelled', 'Retired'],
-  changes: ['Newly operating', 'Revived operation', 'Started construction', 'Resumed construction', 'Proposal advanced', 'Revived proposed', 'New + Revived Proposed', 'Newly proposed', 'Suspended construction', 'Mothballed', 'Shelved', 'Proposal regressed', 'Cancelled', 'Retired'],
+  tech: ['subcritical', 'supercritical', 'ultra-supercritical', 'IGCC', 'unknown'],
+  changes: ['Newly operating', 'Revived operation', 'Started construction', 'Resumed construction', 'Proposal advanced', 'Permitted', 'Revived proposed', 'New + Revived Proposed', 'Newly proposed', 'Suspended construction', 'Mothballed', 'Shelved', 'Proposal regressed', 'Cancelled', 'Retired'],
 };
 function orderByScheme(spec) {
   const order = SCHEME_ORDER[spec.colorScheme];
