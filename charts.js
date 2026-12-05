@@ -440,24 +440,35 @@ function hbarPlot(spec, x0, y0, w) {
   if (!rows.length) return { height: 40, svg: `<text class="t-axis" x="${x0}" y="${y0 + 24}">No activity in the categories shown.</text>`, hover: { regions: [], band: () => ({ x: 0, y: 0, w: 0, h: 0 }) } };
   const stackSeries = spec.activeSeries || spec.series || [];
   const stacked = spec.kind === 'stacked-h';
-  const totals = rows.map((r) => (stacked ? stackSeries.reduce((t, s) => t + (Number(r.values[s]) || 0), 0) : Math.abs(Number(r.value) || 0)));
-  const max = Math.max(...totals, 0) || 1;
+  // With "Retirements as negative", retirements extend left of a zero line and the other categories
+  // right; each side is labelled with its own amount (no net total).
+  const side = (r, sign) => stackSeries.reduce((t, s) => { const v = Number(r.values[s]) || 0; return t + (sign > 0 ? Math.max(v, 0) : Math.min(v, 0)); }, 0);
+  const diverging = stacked && rows.some((r) => side(r, -1) < 0);
+  const totals = rows.map((r) => (stacked ? (diverging ? side(r, 1) : stackSeries.reduce((t, s) => t + (Number(r.values[s]) || 0), 0)) : Math.abs(Number(r.value) || 0)));
+  const negs = rows.map((r) => (diverging ? side(r, -1) : 0));
+  const maxNeg = Math.max(...negs.map(Math.abs), 0);
   const valueText = labelFormatter(spec);
   const labelW = Math.min(230, Math.max(...rows.map((r) => textWidth(r.label, 16))) + 14);
   const valueW = Math.max(...totals.map((t) => textWidth(valueText(t), 16, 600))) + 12;
-  const left = x0 + labelW, pw = Math.max(80, w - labelW - valueW);
+  const negW = diverging ? Math.max(...negs.filter((v) => v < 0).map((v) => textWidth(valueText(v), 16, 600))) + 12 : 0;
+  const left = x0 + labelW + negW, pw = Math.max(80, w - labelW - negW - valueW);
+  const max = (Math.max(...totals, 0) + maxNeg) || 1, zero = left + (maxNeg / max) * pw; // zero = left when nothing is negative
   const rowH = spec.rowHeight || 30, barH = Math.min(20, rowH - 10), top = y0 + 4;
   let svg = '';
   rows.forEach((r, i) => {
     const cy = top + i * rowH + rowH / 2;
-    svg += `<text class="t-axis" x="${left - 10}" y="${r1(cy + 5)}" text-anchor="end">${esc(truncate(r.label, 16, 400, BODY, labelW - 14))}</text>`;
-    let xx = left;
+    svg += `<text class="t-axis" x="${r1(x0 + labelW - 10)}" y="${r1(cy + 5)}" text-anchor="end">${esc(truncate(r.label, 16, 400, BODY, labelW - 14))}</text>`; // names keep their own column
+    let xx = zero;
     if (stacked) {
+      let nx = zero;
       stackSeries.forEach((s) => {
-        const v = Number(r.values[s]) || 0, ww = (v / max) * pw;
-        if (ww > 0) svg += `<rect x="${r1(xx)}" y="${r1(cy - barH / 2)}" width="${r1(ww)}" height="${barH}" fill="${colors[s]}"/>`;
-        xx += ww;
+        const v = Number(r.values[s]) || 0, ww = (Math.abs(v) / max) * pw;
+        if (!(ww > 0)) return;
+        if (v > 0) { svg += `<rect x="${r1(xx)}" y="${r1(cy - barH / 2)}" width="${r1(ww)}" height="${barH}" fill="${colors[s]}"/>`; xx += ww; }
+        else { nx -= ww; svg += `<rect x="${r1(nx)}" y="${r1(cy - barH / 2)}" width="${r1(ww)}" height="${barH}" fill="${colors[s]}"/>`; }
       });
+      if (negs[i] < 0) svg += `<text class="t-label" data-v="1" x="${r1(nx - 6)}" y="${r1(cy + 5)}" text-anchor="end">${esc(valueText(negs[i]))}</text>`;
+      if (diverging && !(totals[i] > 0)) return; // nothing on the positive side to label
     } else {
       const ww = (totals[i] / max) * pw;
       svg += `<rect x="${left}" y="${r1(cy - barH / 2)}" width="${r1(Math.max(ww, totals[i] ? 1 : 0))}" height="${barH}" fill="${r.color || colors.value || PALETTE[0]}"/>`;
@@ -465,7 +476,7 @@ function hbarPlot(spec, x0, y0, w) {
     }
     svg += `<text class="t-label" data-v="1" x="${r1(xx + 6)}" y="${r1(cy + 5)}">${esc(valueText(totals[i]))}</text>`;
   });
-  svg += `<line class="axis-zero" x1="${left}" x2="${left}" y1="${top}" y2="${top + rows.length * rowH}"/>`;
+  svg += `<line class="axis-zero" x1="${r1(zero)}" x2="${r1(zero)}" y1="${top}" y2="${top + rows.length * rowH}"/>`;
   const hover = { regions: rows.map((_, i) => ({ x: x0, y: top + i * rowH, w, h: rowH })), band: (i) => ({ x: x0, y: top + i * rowH, w, h: rowH }) };
   return { height: rows.length * rowH + 10, svg, hover, unit };
 }
@@ -790,7 +801,7 @@ function applyRowOptions(spec) {
     const active = spec.series.filter((x) => !hidden.has(x));
     if (active.length && active.length < spec.series.length) {
       filtered = true;
-      const total = (r) => active.reduce((t, x) => t + (Number(r.values[x]) || 0), 0);
+      const total = (r) => active.reduce((t, x) => t + Math.abs(Number(r.values[x]) || 0), 0); // retirements count as activity whichever way they are drawn
       rows = rows.map((r) => [r, total(r)]).filter(([, t]) => t > 0).sort((a, b) => b[1] - a[1]).map(([r]) => r);
     }
   }
