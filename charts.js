@@ -285,7 +285,8 @@ function columnPlot(spec, x0, y0, w) {
   const bandHighlight = !!(spec.highlightLatest && (spec.measureOf || (spec.panels && spec.colorScheme)));
   const shade = (i, color) => (spec.highlightLatest && !bandHighlight && i === n - 1 ? lighten(color) : color);
   let vals;
-  if (kind === 'mixed') vals = rows.flatMap((r) => [Number(r.added) || 0, Number(r.retired) || 0, Number(r.net) || 0]);
+  const off = spec.hiddenMeasures || new Set(); // Added / Retired / Net change hidden from the legend
+  if (kind === 'mixed') vals = rows.flatMap((r) => [off.has('Added') ? 0 : Number(r.added) || 0, off.has('Retired') ? 0 : Number(r.retired) || 0, off.has('Net change') ? 0 : Number(r.net) || 0]);
   else if (kind === 'stacked-v') vals = rows.flatMap((r) => {
     let pos = 0, neg = 0;
     stackSeries.forEach((s) => { const v = Number(r.values[s]) || 0; if (v >= 0) pos += v; else neg += v; });
@@ -345,7 +346,7 @@ function columnPlot(spec, x0, y0, w) {
   });
   if (bandHighlight && n) svg += `<rect x="${r1(left + band * (n - 1))}" y="${top}" width="${r1(band)}" height="${h}" fill="#e6ebec"/>`;
   rows.forEach((r, i) => {
-    if (kind === 'mixed') svg += rect(i, 0, Number(r.added) || 0, shade(i, colors.Added)) + rect(i, 0, Number(r.retired) || 0, shade(i, colors.Retired));
+    if (kind === 'mixed') svg += (off.has('Added') ? '' : rect(i, 0, Number(r.added) || 0, shade(i, colors.Added))) + (off.has('Retired') ? '' : rect(i, 0, Number(r.retired) || 0, shade(i, colors.Retired)));
     else if (kind === 'stacked-v') {
       // Positive values stack upward from zero and negative values downward.
       let pos = 0, neg = 0;
@@ -357,7 +358,7 @@ function columnPlot(spec, x0, y0, w) {
       stackSeries.forEach((s, j) => { svg += rect(i, 0, Number(r.values[s]) || 0, shade(i, colors[s]), cx(i) - groupW / 2 + sub * (j + 0.5), Math.max(1, sub * (k > 1 ? 0.86 : 1))); });
     } else svg += rect(i, 0, barValue(r), shade(i, spec.barColor || colors.value || PALETTE[0]));
   });
-  if (kind === 'mixed') {
+  if (kind === 'mixed' && !off.has('Net change')) {
     const pts = rows.map((r, i) => `${r1(cx(i))},${r1(y(Number(r.net) || 0))}`).join(' ');
     svg += `<polyline fill="none" stroke="${colors['Net change']}" stroke-width="2.5" stroke-linejoin="round" points="${pts}"/>`;
     if (n <= 40) svg += rows.map((r, i) => `<circle cx="${r1(cx(i))}" cy="${r1(y(Number(r.net) || 0))}" r="3" fill="${colors['Net change']}"/>`).join('');
@@ -556,7 +557,10 @@ function gridPlot(spec, x0, y0, w) {
   // On screen the panel key lists every series, hidden ones greyed out, and a click hides or shows
   // one; downloads list only what is shown.
   const keyItems = spec.panels ? (spec._editable ? spec.series : shownSeries).map((x) => [x, 'box'])
-    : spec.measureOf && spec.gridChart !== 'line' ? [['Added', 'box'], ['Retired', 'box'], ['Net change', 'line']].map(([m, shape]) => [groups[0]?.members.find((x) => spec.measureOf[x].measure === m), shape]).filter(([x]) => x)
+    : spec.measureOf && spec.gridChart !== 'line' ? (() => {
+      const pool = spec._editable ? spec.series : shownSeries, geo0 = spec.measureOf[pool[0]]?.geo;
+      return [['Added', 'box'], ['Retired', 'box'], ['Net change', 'line']].map(([m, shape]) => [pool.find((x) => spec.measureOf[x].geo === geo0 && spec.measureOf[x].measure === m), shape]).filter(([x]) => x);
+    })()
     : [];
   // Panels (age profiles) carry the key as one row across the whole grid, above the region names;
   // region measures keep theirs under the first panel's title.
@@ -579,9 +583,9 @@ function gridPlot(spec, x0, y0, w) {
   const drawKey = (kx0, ky0) => keyLayout.map(({ x, shape, dx, line: ln }) => {
     const centered = keyAbove ? Math.max(0, (keyWidth - keyLineWidths[ln]) / 2) : 0;
     const c = spec.colors[x], kx = kx0 + centered + dx, ky = ky0 + 18 * ln;
-    const off = spec.panels && !shownSeries.includes(x), dim = off ? ' opacity="0.3"' : '';
+    const keyed = spec.panels || spec.measureOf, off = keyed && !shownSeries.includes(x), dim = off ? ' opacity="0.3"' : '';
     const iw = (shape === 'box' ? 15 : 20) + textWidth(keyName(x), 13, 600);
-    const toggle = spec.panels && spec._editable ? `<rect class="legend-toggle" data-series="${esc(x)}" x="${r1(kx - 3)}" y="${ky - 4}" width="${r1(iw + 6)}" height="19"><title>${off ? 'Show' : 'Hide'} this category</title></rect>` : '';
+    const toggle = keyed && spec._editable ? `<rect class="legend-toggle" data-series="${esc(spec.measureOf ? spec.measureOf[x].measure : x)}" x="${r1(kx - 3)}" y="${ky - 4}" width="${r1(iw + 6)}" height="19"><title>${off ? 'Show' : 'Hide'} this category</title></rect>` : '';
     return (shape === 'box' ? `<rect x="${r1(kx)}" y="${ky}" width="11" height="11" fill="${c}"${dim}/>` : `<line x1="${r1(kx)}" x2="${r1(kx + 16)}" y1="${ky + 5.5}" y2="${ky + 5.5}" stroke="${c}" stroke-width="2.5"/>`)
       + `<text class="t-key" x="${r1(kx + (shape === 'box' ? 15 : 20))}" y="${ky + 10}"${dim}>${esc(keyName(x))}</text>${toggle}`;
   }).join('');
@@ -849,6 +853,7 @@ function rankControls(spec) {
 // Figure options per view: value labels, a lighter latest period, and retirements drawn below zero.
 const figureOptions = new Map(); // editKey -> { values, highlight, negative }
 const axisPrefs = new Map(); // editKey -> { y: 'show' | 'hide', x: 'hide' }
+const measureHidden = new Map(); // editKey -> Set of hidden measures ('Added', 'Retired', 'Net change')
 const valueFormats = new Map(); // editKey -> { prefix, suffix, decimals }
 const AXIS_KINDS = new Set(['lines', 'bar', 'grouped', 'stacked-v', 'mixed', 'grid']);
 const VALUE_KINDS = new Set(['lines', 'bar', 'grouped', 'stacked-v', 'grid']);
@@ -1001,8 +1006,17 @@ function prepare(spec) {
     s.subtitle = s.subtitle.replace('{series}', shown.length <= 4 ? shown.join(', ') : `${shown.length} regions`);
   }
   // Figures explained in their note carry no legend.
-  if (s.noLegend) { s.legend = undefined; if (!s.panels) { s.hideable = false; if (s.series?.length) s.activeSeries = s.series; } }
+  if (s.noLegend) { s.legend = undefined; if (!s.panels && !s.measureOf) { s.hideable = false; if (s.series?.length) s.activeSeries = s.series; } }
   if (s.legend && !s.hideable) s.legend = s.legend.map((item) => ({ ...item, defaultLabel: item.defaultLabel ?? item.label ?? item.name, label: named(item.name, item.label ?? item.name) }));
+  // Added / Retired / Net change can be hidden: from the legend of the single-region chart, or from
+  // the key of the region grid (every panel at once).
+  if (s.kind === 'mixed' || s.measureOf) {
+    const hidden = measureHidden.get(s.editKey) || new Set();
+    s.measureToggle = true;
+    s.hiddenMeasures = hidden;
+    if (s.kind === 'mixed') { s.hideable = !!s.legend?.length; s.legend = s.legend?.map((item) => ({ ...item, inactive: hidden.has(item.name) })); }
+    else s.activeSeries = s.series.filter((x) => !hidden.has(s.measureOf[x].measure));
+  }
   return s;
 }
 
@@ -1021,7 +1035,7 @@ export function renderChart(panel, spec) {
   const fig = buildFigure(prepared, width);
   // One line of help: what can be clicked in this particular figure.
   const clickable = ['the title, subtitle or source', prepared.legend?.length && 'the legend', AXIS_KINDS.has(prepared.kind) && 'an axis', /data-v="1"/.test(fig.svg) && 'a value label'].filter(Boolean);
-  const hint = `${spec.hint || 'Hover for values'} · Click ${clickable.length > 1 ? `${clickable.slice(0, -1).join(', ')} or ${clickable.at(-1)}` : clickable[0]} to edit it${prepared.panels ? ' · Click a key item to hide or show it' : ''}`;
+  const hint = `${spec.hint || 'Hover for values'} · Click ${clickable.length > 1 ? `${clickable.slice(0, -1).join(', ')} or ${clickable.at(-1)}` : clickable[0]} to edit it${prepared.panels || (prepared.measureOf && prepared.kind === 'grid') ? ' · Click a key item to hide or show it' : ''}`;
   // One quiet row: how the chart is drawn on the left; options, reset and download on the right.
   const fc = figureControls(spec, prepared, fig.svg);
   const menu = (cls, label, body, open) => `<details class="chart-menu ${cls}"${open ? ' open' : ''}><summary>${label}</summary><div class="chart-menu-panel">${body}</div></details>`;
@@ -1049,6 +1063,14 @@ export function renderChart(panel, spec) {
   panel.querySelector('.chart-reset')?.addEventListener('click', () => { textOverrides.delete(spec.editKey); legendLabels.delete(spec.editKey); renderChart(panel, spec); });
   svg.querySelectorAll('.legend-rename').forEach((target) => target.addEventListener('click', () => openTextEditor(panel, spec, target, prepared)));
   svg.querySelectorAll('.legend-toggle').forEach((target) => target.addEventListener('click', () => {
+    if (prepared.measureToggle) {
+      const hidden = new Set(measureHidden.get(spec.editKey) || []), m = target.dataset.series;
+      if (hidden.has(m)) hidden.delete(m);
+      else if (['Added', 'Retired', 'Net change'].filter((x) => !hidden.has(x)).length > 1) hidden.add(m); // keep at least one
+      measureHidden.set(spec.editKey, hidden);
+      renderChart(panel, spec);
+      return;
+    }
     const name = target.dataset.series, store = prepared.toggle ? hiddenSeries : legendHidden, key = prepared.toggle ? spec.toggleKey : spec.editKey;
     const hidden = store.get(key) || new Set();
     if (hidden.has(name)) hidden.delete(name);
