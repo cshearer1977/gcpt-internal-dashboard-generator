@@ -884,8 +884,14 @@ function gridPlot(spec, x0, y0, w) {
     });
   }
   const keyLines = keyLayout.length ? keyLayout.at(-1).line + 1 : 0;
+  const keyLineWidths = Array.from({ length: keyLines }, () => 0);
+  keyLayout.forEach(({ x, dx, line: ln, shape }) => {
+    const iw = (shape === 'box' ? 15 : 20) + textWidth(keyName(x), 13, 600);
+    keyLineWidths[ln] = Math.max(keyLineWidths[ln], dx + iw);
+  });
   const drawKey = (kx0, ky0) => keyLayout.map(({ x, shape, dx, line: ln }) => {
-    const c = spec.colors[x], kx = kx0 + dx, ky = ky0 + 18 * ln;
+    const centered = keyAbove ? Math.max(0, (keyWidth - keyLineWidths[ln]) / 2) : 0;
+    const c = spec.colors[x], kx = kx0 + centered + dx, ky = ky0 + 18 * ln;
     return (shape === 'box' ? `<rect x="${r1(kx)}" y="${ky}" width="11" height="11" fill="${c}"/>` : `<line x1="${r1(kx)}" x2="${r1(kx + 16)}" y1="${ky + 5.5}" y2="${ky + 5.5}" stroke="${c}" stroke-width="2.5"/>`)
       + `<text class="t-key" x="${r1(kx + (shape === 'box' ? 15 : 20))}" y="${ky + 10}">${esc(keyName(x))}</text>`;
   }).join('');
