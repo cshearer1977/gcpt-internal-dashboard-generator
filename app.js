@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.52';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.52';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.53';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.53';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.52',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.53',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -241,8 +241,8 @@ function chartSpec(data){
   const base={rows,series,unit,markers:data.markers||[],filename:`gcpt-${view.replaceAll('_','-')}-${metadata.latest_period.replace(' ','-').toLowerCase()}`};
   let spec,note='';
   if(type==='multi-line'){
-    const isChange=view==='status_changes',grid=data.compare?.mode==='grid',byStatus=data.compare?.mode==='statuses'||grid,yearView=['additions_retirements','planned_retirements'].includes(view),measure=data.measure||'',measures=data.measures||[measure],measureOf=data.measureOf||null;
-    const structure=measureOf||grid?{blocked:'',stack:null}:byStatus?partitionStructure(series,rows,statusMembers(data.compare),'statuses'):regionStructure(series,rows);
+    const isChange=view==='status_changes',grid=data.compare?.mode==='grid',plantSplit=data.compare?.mode==='plantTypes',byStatus=data.compare?.mode==='statuses'||grid,yearView=['additions_retirements','planned_retirements'].includes(view),measure=data.measure||'',measures=data.measures||[measure],measureOf=data.measureOf||null;
+    const structure=measureOf||grid||plantSplit?{blocked:'',stack:null}:byStatus?partitionStructure(series,rows,statusMembers(data.compare),'statuses'):regionStructure(series,rows);
     // Retirement changes and cumulative retired capacity can optionally be drawn below zero in
     // the figure. This display choice never changes the underlying table values.
     const retired=yearView?(!measureOf&&['Retired','Planned retirement'].includes(measure)?'all':null):byStatus?series.filter(s=>s==='Retired'):($('#filter-status').value===(isChange?'Retired':'retired')?'all':null);
@@ -254,6 +254,12 @@ function chartSpec(data){
         const items=names.map((s,j)=>({name:measureOf?measureOf[s].measure:s,value:src[s],color:p.colors[s]||(st&&p.baseColors?.[st.base[j]])||'#016B83'})).sort((a,b)=>measureOf?0:(Number(b.value)||0)-(Number(a.value)||0));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);
         return tooltipTable(rows[i].label,items,tipUnit)+(summed&&items.length>1?`<div class="tip-total">Total <b>${formatValue(total)} ${tipUnit}</b></div>`:'')+(st&&!p.percent?st.parents.map(g=>`<div class="tip-note">${g} in full: ${formatValue(rows[i].values[g])} ${unit}</div>`).join(''):'');}};
     if(isChange)note=annual?'Annual values compare H2 status to the previous H2.':'Half-yearly values compare each period with the one before.';
+    if(plantSplit){
+      // Grid vs captive for one region and one status: two series that add up to All plant types.
+      spec={...spec,colors:{Captive:'#7F142A',Grid:'#CA4A50'},seriesNoun:'Plant types',defaultMode:'stacked',
+        title:isChange?`${statusText} coal ${noun} by plant type, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun} by plant type`,
+        subtitle:[data.compare.geography,'Grid and captive plants',span,annual&&!isChange?'Annual (H2) values':'']};
+    }
     if(grid){
       // Several statuses × several regions: one panel per region, stacked by status, with the key
       // across the top (click to hide a status). Where regions are nested (Global with China and
@@ -344,7 +350,7 @@ function chartSpec(data){
   if(!['line-zero','country-summary'].includes(type)&&Array.isArray(spec.subtitle)&&!spec.subtitle.includes(unit)&&!['hbar','rank-table'].includes(spec.kind))spec.subtitle.push(unit);
   spec.subtitle=(spec.subtitle||[]).filter(Boolean).join(' · ');
   spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${note?`. ${note}`:''}`;
-  spec.editKey=data.compare?.mode==='grid'?`${view}:grid`:view; // the region grid keeps its own titles and options
+  spec.editKey=data.compare?.mode==='grid'?`${view}:grid`:data.compare?.mode==='plantTypes'?`${view}:plant`:view; // the region grid keeps its own titles and options
   return spec;
 }
 function drawBars(data){
