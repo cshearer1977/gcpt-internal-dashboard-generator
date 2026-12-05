@@ -562,7 +562,8 @@ function gridPlot(spec, x0, y0, w) {
       return [['Added', 'box'], ['Retired', 'box'], ['Net change', 'line']].map(([m, shape]) => [pool.find((x) => spec.measureOf[x].geo === geo0 && spec.measureOf[x].measure === m), shape]).filter(([x]) => x);
     })()
     : [];
-  // Panels (age profiles) carry the key as one row across the whole grid, above the region names;
+  // Panels (age profiles, status grids) carry the key as one row across the whole grid, above the
+  // region names, left-aligned with the title and running past the first panel as needed;
   // region measures keep theirs under the first panel's title.
   const keyAbove = !!spec.panels, keyWidth = keyAbove ? w : cw;
   const keyLayout = [];
@@ -575,14 +576,8 @@ function gridPlot(spec, x0, y0, w) {
     });
   }
   const keyLines = keyLayout.length ? keyLayout.at(-1).line + 1 : 0;
-  const keyLineWidths = Array.from({ length: keyLines }, () => 0);
-  keyLayout.forEach(({ x, dx, line: ln, shape }) => {
-    const iw = (shape === 'box' ? 15 : 20) + textWidth(keyName(x), 13, 600);
-    keyLineWidths[ln] = Math.max(keyLineWidths[ln], dx + iw);
-  });
   const drawKey = (kx0, ky0) => keyLayout.map(({ x, shape, dx, line: ln }) => {
-    const centered = keyAbove ? Math.max(0, (keyWidth - keyLineWidths[ln]) / 2) : 0;
-    const c = spec.colors[x], kx = kx0 + centered + dx, ky = ky0 + 18 * ln;
+    const c = spec.colors[x], kx = kx0 + dx, ky = ky0 + 18 * ln;
     const keyed = spec.panels || spec.measureOf, off = keyed && !shownSeries.includes(x), dim = off ? ' opacity="0.3"' : '';
     const iw = (shape === 'box' ? 15 : 20) + textWidth(keyName(x), 13, 600);
     const toggle = keyed && spec._editable ? `<rect class="legend-toggle" data-series="${esc(spec.measureOf ? spec.measureOf[x].measure : x)}" x="${r1(kx - 3)}" y="${ky - 4}" width="${r1(iw + 6)}" height="19"><title>${off ? 'Show' : 'Hide'} this category</title></rect>` : '';
