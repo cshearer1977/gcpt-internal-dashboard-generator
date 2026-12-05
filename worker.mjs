@@ -262,34 +262,53 @@ elif view=='activity':
     result['chartType']='stacked';result['series']=categories;result['chart']=[{'label':row['country'],'values':{c:row[c] for c in categories},'unit':series_unit} for _,row in p.iterrows()]
     cols=['rank','country']+categories+['Total activity'];result['columns']=[{'key':c,'label':('Country' if scope=='countries' else 'Region') if c=='country' else c,'numeric':c!='country'} for c in cols];result['rows']=records(p[cols])
 elif view=='age':
-    status=q['status'];capacity_unit=q.get('capacity_unit','mw');u=units.copy()
-    membership=u[region_column].fillna('').astype(str).str.split(' | ',regex=False).apply(lambda labels:geo in labels)
-    u=u[membership]
-    if pt!='All':u=u[u['Plant type'].eq(pt)]
-    normalized_status=u['Status'].fillna('').astype(str).str.lower()
-    if status=='Operating + Mothballed':u=u[normalized_status.isin(['operating','mothballed'])]
-    elif status=='All proposed':u=u[normalized_status.isin(['announced','pre-permit','permitted'])]
-    elif status=='All development':u=u[normalized_status.isin(['announced','pre-permit','permitted','construction'])]
-    elif status=='Shelved + Cancelled':u=u[normalized_status.isin(['shelved','cancelled'])]
-    else:u=u[normalized_status.eq(str(status).lower())]
-    u['age']=pd.to_numeric(u['Plant age (years)'],errors='coerce');u=u[u.age.notna()&u.age.ge(0)].copy()
-    u['technology']=u['Combustion technology'].fillna('unknown').astype(str).str.strip().replace('','unknown')
+    status=q['status'];capacity_unit=q.get('capacity_unit','mw');geos=q.get('geographies') or [geo]
     bounds=list(range(0,81,5));labels=[f'{lo}–{lo+5}' if lo==0 else f'{lo+1}–{lo+5}' for lo in bounds]+['86+']
-    u['age_band']=pd.cut(u.age,bins=[-0.001]+[x+5 for x in bounds]+[float('inf')],labels=labels,right=True)
+    def age_units(g):
+        u=units.copy()
+        membership=u[region_column].fillna('').astype(str).str.split(' | ',regex=False).apply(lambda region_labels:g in region_labels)
+        u=u[membership]
+        if pt!='All':u=u[u['Plant type'].eq(pt)]
+        normalized_status=u['Status'].fillna('').astype(str).str.lower()
+        if status=='Operating + Mothballed':u=u[normalized_status.isin(['operating','mothballed'])]
+        elif status=='All proposed':u=u[normalized_status.isin(['announced','pre-permit','permitted'])]
+        elif status=='All development':u=u[normalized_status.isin(['announced','pre-permit','permitted','construction'])]
+        elif status=='Shelved + Cancelled':u=u[normalized_status.isin(['shelved','cancelled'])]
+        else:u=u[normalized_status.eq(str(status).lower())]
+        u['age']=pd.to_numeric(u['Plant age (years)'],errors='coerce');u=u[u.age.notna()&u.age.ge(0)].copy()
+        u['technology']=u['Combustion technology'].fillna('unknown').astype(str).str.strip().replace('','unknown')
+        u['age_band']=pd.cut(u.age,bins=[-0.001]+[x+5 for x in bounds]+[float('inf')],labels=labels,right=True)
+        return u
+    selected_units={g:age_units(g) for g in geos}
     technologies=['subcritical','supercritical','ultra-supercritical','unknown','IGCC']
-    extras=[x for x in sorted(u.technology.dropna().unique()) if x not in technologies];technologies+=extras
-    if metric=='capacity_mw':grouped=u.groupby(['age_band','technology'],observed=False)['Capacity (MW)'].sum()
-    elif metric=='units':grouped=u.groupby(['age_band','technology'],observed=False)['GEM unit/phase ID'].nunique()
-    else:grouped=u.groupby(['age_band','technology'],observed=False)['GEM location ID'].nunique()
-    table=grouped.unstack(fill_value=0).reindex(index=labels,columns=technologies,fill_value=0)
+    # Every region shares one technology list, so all panels use the same colours.
+    extras=sorted({x for u in selected_units.values() for x in u.technology.dropna().unique()}-set(technologies));technologies+=extras
     series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
-    if metric=='capacity_mw' and capacity_unit=='gw':table=table/1000;series_unit='GW'
-    table['Total']=table.sum(axis=1);table=table.reset_index().rename(columns={'age_band':'Age range (years)'})
-    average=float(u.age.mean()) if len(u) else 0;median=float(u.age.median()) if len(u) else 0
-    decade=u.age.apply(lambda age:'50+' if age>=50 else f'{int(age//10)*10}–{int(age//10)*10+9}');mode=(decade.value_counts().index[0] if len(decade) else '—')
-    total=float(table['Total'].sum());result['cards']=[card('Average age',f'{average:.1f} years'),card('Median age',f'{median:.1f} years'),card('Most common age range',mode),card(f'Total ({series_unit})',fmt(total))]
-    result['chartType']='stacked';result['series']=technologies;result['chart']=[{'label':row['Age range (years)'],'values':{c:row[c] for c in technologies},'unit':series_unit} for _,row in table.iterrows()]
-    cols=['Age range (years)']+technologies+['Total'];result['columns']=[{'key':c,'label':c.title() if c not in ['IGCC','Age range (years)'] else c,'numeric':c!='Age range (years)'} for c in cols];result['rows']=records(table[cols])
+    if metric=='capacity_mw' and capacity_unit=='gw':series_unit='GW'
+    def age_table(u):
+        if metric=='capacity_mw':grouped=u.groupby(['age_band','technology'],observed=False)['Capacity (MW)'].sum()
+        elif metric=='units':grouped=u.groupby(['age_band','technology'],observed=False)['GEM unit/phase ID'].nunique()
+        else:grouped=u.groupby(['age_band','technology'],observed=False)['GEM location ID'].nunique()
+        table=grouped.unstack(fill_value=0).reindex(index=labels,columns=technologies,fill_value=0) if len(grouped) else pd.DataFrame(0,index=labels,columns=technologies)
+        if metric=='capacity_mw' and capacity_unit=='gw':table=table/1000
+        table['Total']=table.sum(axis=1);return table.reset_index().rename(columns={'age_band':'Age range (years)','index':'Age range (years)'})
+    def chart_rows(table):
+        return [{'label':row['Age range (years)'],'values':{c:row[c] for c in technologies},'unit':series_unit} for _,row in table.iterrows()]
+    if len(geos)>1:
+        # Several regions: one age profile per region, drawn as a grid of panels.
+        tables={g:age_table(selected_units[g]) for g in geos}
+        result['cards']=[card(f'{g} · average age',f"{float(selected_units[g].age.mean()):.1f} years" if len(selected_units[g]) else '—') for g in geos]
+        result['chartType']='stacked';result['series']=technologies;result['chart']=chart_rows(tables[geos[0]])
+        result['panels']=[{'title':g,'rows':chart_rows(tables[g])} for g in geos]
+        long=pd.concat([tables[g].assign(Region=g) for g in geos],ignore_index=True)
+        cols=['Region','Age range (years)']+technologies+['Total'];result['columns']=[{'key':c,'label':c.title() if c not in ['IGCC','Age range (years)','Region'] else c,'numeric':c not in ['Age range (years)','Region']} for c in cols];result['rows']=records(long[cols])
+    else:
+        u=selected_units[geos[0]];table=age_table(u)
+        average=float(u.age.mean()) if len(u) else 0;median=float(u.age.median()) if len(u) else 0
+        decade=u.age.apply(lambda age:'50+' if age>=50 else f'{int(age//10)*10}–{int(age//10)*10+9}');mode=(decade.value_counts().index[0] if len(decade) else '—')
+        total=float(table['Total'].sum());result['cards']=[card('Average age',f'{average:.1f} years'),card('Median age',f'{median:.1f} years'),card('Most common age range',mode),card(f'Total ({series_unit})',fmt(total))]
+        result['chartType']='stacked';result['series']=technologies;result['chart']=chart_rows(table)
+        cols=['Age range (years)']+technologies+['Total'];result['columns']=[{'key':c,'label':c.title() if c not in ['IGCC','Age range (years)'] else c,'numeric':c!='Age range (years)'} for c in cols];result['rows']=records(table[cols])
 elif view=='status_all':
     status=q['status'];frequency=q.get('frequency','half_year');capacity_unit=q.get('capacity_unit','mw');ordered=summary['historical_periods']+[summary['latest_period']]
     start=q.get('start_period',ordered[0]);end=q.get('end_period',ordered[-1]);start_i=ordered.index(start) if start in ordered else 0;end_i=ordered.index(end) if end in ordered else len(ordered)-1;low,high=sorted([start_i,end_i]);visible_periods=ordered[low:high+1]

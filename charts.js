@@ -523,7 +523,10 @@ function rankTablePlot(spec, x0, y0, w) {
 function gridPlot(spec, x0, y0, w) {
   const shownSeries = spec.activeSeries || spec.series;
   // Several measures per region: one panel per region holding its measures.
-  const groups = spec.measureOf
+  // Panels: one dataset per region (age profiles), each stacked by the same series.
+  const groups = spec.panels
+    ? spec.panels.map((p) => ({ key: p.title, title: p.title, members: shownSeries, rows: p.rows }))
+    : spec.measureOf
     ? [...new Set(shownSeries.map((s) => spec.measureOf[s].geo))].map((g) => ({ key: g, title: g, members: shownSeries.filter((s) => spec.measureOf[s].geo === g) }))
     : shownSeries.map((s) => ({ key: s, title: null, members: [s] }));
   const series = groups.map((g) => g.key), n = series.length;
@@ -533,44 +536,54 @@ function gridPlot(spec, x0, y0, w) {
   const value = (r, s) => Number(r.values[s]) || 0;
   let domain = null;
   if (spec.gridScale !== 'independent') {
-    const vals = spec.rows.flatMap((r) => shownSeries.map((s) => value(r, s)));
+    const vals = spec.panels
+      ? spec.panels.flatMap((p) => p.rows.flatMap((r) => { let pos = 0, neg = 0; shownSeries.forEach((s) => { const v = value(r, s); if (v >= 0) pos += v; else neg += v; }); return [pos, neg]; }))
+      : spec.rows.flatMap((r) => shownSeries.map((s) => value(r, s)));
     domain = [Math.min(0, ...vals), Math.max(0, ...vals)];
   }
+  // The first panel carries a key instead of a legend: added / retired / net change for region
+  // measures, or the stacked series for panels. It wraps to the panel width; every panel keeps
+  // the same offset so the axes line up.
+  const keyName = (x) => spec.seriesLabels?.[x] ?? (spec.measureOf ? spec.measureOf[x].measure : spec.toggle ? capitalize(x) : x);
+  const keyItems = spec.panels ? shownSeries.map((x) => [x, 'box'])
+    : spec.measureOf && spec.gridChart !== 'line' ? [['Added', 'box'], ['Retired', 'box'], ['Net change', 'line']].map(([m, shape]) => [groups[0]?.members.find((x) => spec.measureOf[x].measure === m), shape]).filter(([x]) => x)
+    : [];
+  const keyLayout = [];
+  { let kx = 0, line = 0;
+    keyItems.forEach(([x, shape]) => {
+      const iw = (shape === 'box' ? 15 : 20) + textWidth(keyName(x), 13, 600);
+      if (kx > 0 && kx + iw > cw) { kx = 0; line += 1; }
+      keyLayout.push({ x, shape, dx: kx, line });
+      kx += iw + 14;
+    });
+  }
+  const keyLines = keyLayout.length ? keyLayout.at(-1).line + 1 : 0;
   let svg = '', y = y0, rowH = 0;
   const cells = [];
-  groups.forEach(({ key: s, title: groupTitle, members }, k) => {
+  groups.forEach(({ key: s, title: groupTitle, members, rows: rowsOf }, k) => {
     const col = k % cols;
     if (col === 0 && k > 0) { y += rowH + gapY; rowH = 0; }
     const cx = x0 + col * (cw + gapX);
     const title = truncate(groupTitle ?? label(s), 16, 700, HEAD, cw - 8);
     svg += `<text class="t-label" x="${r1(cx)}" y="${y + 16}" style="font-family:'${HEAD}',sans-serif;font-size:16px;font-weight:700">${esc(title)}</text>`;
     if (groupTitle != null) {
-      // A region's panel: its measures as bars (net change as a line) or as lines, named by measure.
-      const line = spec.gridChart === 'line';
-      const seriesLabels = { ...Object.fromEntries(members.map((m) => [m, spec.measureOf[m].measure])), ...(spec.seriesLabels || {}) };
+      // A region's panel: its series stacked (net change as a line), or as lines named by measure.
+      const line = !spec.panels && spec.gridChart === 'line';
+      const seriesLabels = spec.measureOf ? { ...Object.fromEntries(members.map((m) => [m, spec.measureOf[m].measure])), ...(spec.seriesLabels || {}) } : spec.seriesLabels;
       const sub = {
-        ...spec, kind: line ? 'lines' : 'stacked-v', series: members, activeSeries: members, markers: [], seriesLabels,
-        overlaySeries: line ? [] : members.filter((m) => spec.measureOf[m].measure === 'Net change'),
+        ...spec, kind: line ? 'lines' : 'stacked-v', series: members, activeSeries: members, markers: [], seriesLabels, rows: rowsOf || spec.rows,
+        overlaySeries: line || !spec.measureOf ? [] : members.filter((m) => spec.measureOf[m].measure === 'Net change'),
         plotHeight: spec.cellPlotHeight || (cols === 3 ? 150 : 180), yDomain: domain, hideYTitle: true, tickCount: 4, showValues: false,
-        topPad: line ? 0 : 30, // room for the key under the first panel's title; every panel keeps the same offset
+        topPad: keyLines ? 12 + 18 * keyLines : 0,
       };
       const plot = (line ? linePlot : columnPlot)(sub, cx, y, cw);
       svg += plot.svg;
-      // The first panel carries a one-line key in its region's colours instead of a legend.
-      if (!line && k === 0) {
-        const by = (m) => members.find((x) => spec.measureOf[x].measure === m), name = (x) => spec.seriesLabels?.[x] ?? spec.measureOf[x].measure;
-        let kx = cx;
-        [['Added', 'box'], ['Retired', 'box'], ['Net change', 'line']].forEach(([m, shape]) => {
-          const x = by(m);
-          if (!x) return;
-          const c = spec.colors[x], text = name(x);
-          svg += shape === 'box' ? `<rect x="${r1(kx)}" y="${y + 29}" width="11" height="11" fill="${c}"/>` : `<line x1="${r1(kx)}" x2="${r1(kx + 16)}" y1="${y + 34.5}" y2="${y + 34.5}" stroke="${c}" stroke-width="2.5"/>`;
-          const tx = kx + (shape === 'box' ? 15 : 20);
-          svg += `<text class="t-key" x="${r1(tx)}" y="${y + 39}">${esc(text)}</text>`;
-          kx = tx + textWidth(text, 13, 600) + 14;
-        });
-      }
-      cells.push({ ...plot.hover, members });
+      if (k === 0) keyLayout.forEach(({ x, shape, dx, line: ln }) => {
+        const c = spec.colors[x], kx = cx + dx, ky = y + 18 * ln;
+        svg += shape === 'box' ? `<rect x="${r1(kx)}" y="${ky + 29}" width="11" height="11" fill="${c}"/>` : `<line x1="${r1(kx)}" x2="${r1(kx + 16)}" y1="${ky + 34.5}" y2="${ky + 34.5}" stroke="${c}" stroke-width="2.5"/>`;
+        svg += `<text class="t-key" x="${r1(kx + (shape === 'box' ? 15 : 20))}" y="${ky + 39}">${esc(keyName(x))}</text>`;
+      });
+      cells.push({ ...plot.hover, members, rows: rowsOf });
       rowH = Math.max(rowH, plot.height);
       return;
     }
@@ -590,7 +603,7 @@ function gridPlot(spec, x0, y0, w) {
   const regions = [], where = [];
   cells.forEach((h, c) => h.regions.forEach((r, i) => { regions.push(r); where.push([c, i]); }));
   const at = (k, fn) => cells[where[k][0]][fn](where[k][1]);
-  const hover = { regions, rowIndex: (k) => where[k][1], seriesName: (k) => series[where[k][0]], seriesNames: (k) => cells[where[k][0]].members || [series[where[k][0]]] };
+  const hover = { regions, rowIndex: (k) => where[k][1], seriesName: (k) => series[where[k][0]], seriesNames: (k) => cells[where[k][0]].members || [series[where[k][0]]], panelRows: (k) => cells[where[k][0]].rows };
   if (cells[0]?.guide) { hover.guide = (k) => at(k, 'guide'); hover.dots = (k) => at(k, 'dots'); } else hover.band = (k) => at(k, 'band');
   return { height: y - y0 + rowH, svg, hover };
 }
@@ -814,8 +827,21 @@ function retirementTargets(spec) {
   const r = spec.retirementSeries;
   return r === 'all' || r === 'bar' || (Array.isArray(r) && r.length) ? r : null;
 }
+// Age profiles: fold every band from a given age upward into one "41+" or "51+" bar.
+function collapseAges(rows, from) {
+  const lower = (r) => parseInt(String(r.label), 10);
+  const old = rows.filter((r) => lower(r) >= from);
+  if (!old.length) return rows;
+  const values = {};
+  old.forEach((r) => Object.entries(r.values || {}).forEach(([k, v]) => { values[k] = (values[k] || 0) + (Number(v) || 0); }));
+  return [...rows.filter((r) => !(lower(r) >= from)), { ...old[0], label: `${from}+`, values }];
+}
 function applyFigureOptions(spec) {
   const o = figureOptions.get(spec.editKey) || {};
+  if (spec.ageBands && o.ageGroup) {
+    const from = Number(o.ageGroup);
+    spec = { ...spec, rows: collapseAges(spec.rows, from), ...(spec.panels ? { panels: spec.panels.map((p) => ({ ...p, rows: collapseAges(p.rows, from) })) } : {}) };
+  }
   const s = { ...spec, showValues: !!o.values, valueWhich: o.which || 'auto', stackLabels: o.stackLabels || 'totals', highlightLatest: !!o.highlight && !!spec.timeSeries, axisPrefs: axisPrefs.get(spec.editKey) || {}, valueFormat: valueFormats.get(spec.editKey) || {} };
   // Retirements are shown as positive by default whatever sign the data carries; the toggle
   // draws them below zero.
@@ -838,15 +864,16 @@ function figureControls(spec, prepared, figSvg = '') {
   const ax = axisPrefs.get(spec.editKey) || {};
   // Offer "Show …-axis" whenever an axis is missing, whether hidden by a click or by "Show values".
   const restore = AXIS_KINDS.has(prepared.kind) && prepared.rows?.length !== 0 ? ['y', 'x'].filter((a) => ax[a] === 'hide' || !figSvg.includes(`data-axis="${a}"`)).map((a) => `<button type="button" class="axis-restore" data-axis="${a}">Show ${a}-axis</button>`).join('') : '';
-  if (!items.length && !restore) return '';
   const select = (key, label, choices, value) => `<label class="chart-check chart-select">${label} <select data-option-select="${key}">${choices.map(([v, t]) => `<option value="${v}"${v === value ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`;
   const stacked = prepared.kind === 'stacked-v' && !prepared.percent;
   const selects = o.values && VALUE_KINDS.has(prepared.kind)
     ? select('which', 'Label', [['auto', 'Automatic'], ['all', 'All'], ['latest', 'Latest'], ['ends', 'First & last'], ['minmax', 'Min & max']], o.which || 'auto')
       + (stacked ? select('stackLabels', 'Stacks', [['totals', 'Totals'], ['segments', 'Each segment']], o.stackLabels || 'totals') : '')
     : '';
+  const ageSel = spec.ageBands ? select('ageGroup', 'Group older plants', [['', 'No'], ['41', '41+'], ['51', '51+']], o.ageGroup || '') : '';
+  if (!items.length && !restore && !ageSel) return '';
   const html = items.map(([key, label, on]) => `<label class="chart-check"><input type="checkbox" data-option="${key}"${on ? ' checked' : ''}> ${label}</label>${key === 'values' ? selects : ''}`).join('');
-  return `<div class="chart-display chart-options">${html}${restore}</div>`;
+  return `<div class="chart-display chart-options">${ageSel}${html}${restore}</div>`;
 }
 
 // Automatic text and layout for a view, before any text the user typed.
@@ -941,7 +968,7 @@ function prepare(spec) {
     s.subtitle = s.subtitle.replace('{series}', shown.length <= 4 ? shown.join(', ') : `${shown.length} regions`);
   }
   // Figures explained in their note carry no legend.
-  if (s.noLegend) { s.legend = undefined; s.hideable = false; }
+  if (s.noLegend) { s.legend = undefined; s.hideable = false; if (s.series?.length) s.activeSeries = s.series; }
   if (s.legend && !s.hideable) s.legend = s.legend.map((item) => ({ ...item, defaultLabel: item.defaultLabel ?? item.label ?? item.name, label: named(item.name, item.label ?? item.name) }));
   return s;
 }
@@ -1036,7 +1063,8 @@ export function renderChart(panel, spec) {
         g += `<rect x="${r1(b.x)}" y="${r1(b.y)}" width="${r1(b.w)}" height="${r1(b.h)}" fill="#002430" fill-opacity=".07"/>`;
       }
       layer.innerHTML = g;
-      const tooltipSpec = fig.hover.seriesNames ? { ...prepared, activeSeries: fig.hover.seriesNames(i) } : fig.hover.seriesName ? { ...prepared, activeSeries: [fig.hover.seriesName(i)] } : prepared;
+      let tooltipSpec = fig.hover.seriesNames ? { ...prepared, activeSeries: fig.hover.seriesNames(i) } : fig.hover.seriesName ? { ...prepared, activeSeries: [fig.hover.seriesName(i)] } : prepared;
+      if (fig.hover.panelRows?.(i)) tooltipSpec = { ...tooltipSpec, rows: fig.hover.panelRows(i) };
       let html = spec.tooltip ? spec.tooltip(fig.hover.rowIndex ? fig.hover.rowIndex(i) : i, tooltipSpec) : '';
       for (const [key, label] of Object.entries(prepared.seriesLabels || {})) html = html.replaceAll(`<span>${key}</span>`, `<span>${esc(label)}</span>`);
       tooltip.innerHTML = html;
