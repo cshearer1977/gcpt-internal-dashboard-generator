@@ -282,7 +282,7 @@ function columnPlot(spec, x0, y0, w) {
   const n = rows.length, h = spec.plotHeight || 340;
   // Highlight latest lightens the last period's bars, except where a lighter tint already means
   // something (retirements in region panels): there a grey band sits behind the period instead.
-  const bandHighlight = !!(spec.highlightLatest && spec.measureOf);
+  const bandHighlight = !!(spec.highlightLatest && (spec.measureOf || (spec.panels && spec.colorScheme)));
   const shade = (i, color) => (spec.highlightLatest && !bandHighlight && i === n - 1 ? lighten(color) : color);
   let vals;
   if (kind === 'mixed') vals = rows.flatMap((r) => [Number(r.added) || 0, Number(r.retired) || 0, Number(r.net) || 0]);
@@ -537,7 +537,8 @@ function gridPlot(spec, x0, y0, w) {
     ? [...new Set(shownSeries.map((s) => spec.measureOf[s].geo))].map((g) => ({ key: g, title: g, members: shownSeries.filter((s) => spec.measureOf[s].geo === g) }))
     : shownSeries.map((s) => ({ key: s, title: null, members: [s] }));
   const series = groups.map((g) => g.key), n = series.length;
-  const cols = n <= 1 ? 1 : n <= 4 ? 2 : 3, gapX = 36, gapY = 22;
+  // Columns: 2 → one row of 2, 3 → one row of 3, 4 → 2 × 2, 5–9 → rows of 3.
+  const cols = n <= 1 ? 1 : n === 3 ? 3 : n <= 4 ? 2 : 3, gapX = 36, gapY = 22;
   const cw = (w - gapX * (cols - 1)) / cols;
   const label = (s) => spec.seriesLabels?.[s] ?? s;
   const value = (r, s) => Number(r.values[s]) || 0;
@@ -744,7 +745,11 @@ function applyDisplayMode(spec) {
   if (!spec.displayModes) return spec;
   const mode = displayMode(spec), several = spec.series.length > 1, layout = gridState(spec);
   // A fixed grid (Additions & retirements with several regions): one bar panel per region.
-  if (spec.forceGrid) return { ...spec, kind: 'grid', displayMode: 'grid', gridChart: 'bar', gridScale: layout.scale };
+  if (spec.forceGrid) {
+    // Panels on their own scales say so, as readers otherwise assume shared axes.
+    const own = spec.panels && layout.scale === 'independent' && typeof spec.subtitle === 'string';
+    return { ...spec, kind: 'grid', displayMode: 'grid', gridChart: 'bar', gridScale: layout.scale, ...(own ? { subtitle: `${spec.subtitle} · Each region on its own scale` } : {}) };
+  }
   // Grid: one panel per series; separate/stacked/combined do not apply.
   if (layout.grid && several) return { ...spec, kind: 'grid', displayMode: 'grid', gridChart: mode === 'line' ? 'line' : 'bar', gridScale: layout.scale };
   if (mode === 'line') return { ...spec, displayMode: mode };
@@ -862,6 +867,8 @@ function collapseAges(rows, from) {
 }
 function applyFigureOptions(spec) {
   const o = figureOptions.get(spec.editKey) || {};
+  // Region grids with nested regions can show the larger region without the smaller ones.
+  if (spec.remainderPanels && o.remainder) spec = { ...spec, panels: spec.remainderPanels };
   if (spec.ageBands && o.ageGroup) {
     const from = Number(o.ageGroup);
     spec = { ...spec, rows: collapseAges(spec.rows, from), ...(spec.panels ? { panels: spec.panels.map((p) => ({ ...p, rows: collapseAges(p.rows, from) })) } : {}) };
@@ -877,12 +884,14 @@ function applyFigureOptions(spec) {
     const flip = (values) => Object.fromEntries(Object.entries(values).map(([key, v]) => [key, target === 'all' || target.includes(key) ? sign * Math.abs(Number(v) || 0) : v]));
     s.rows = s.rows.map((r) => ({ ...r, values: flip(r.values) }));
     if (s.stack) s.stack = { ...s.stack, rows: s.stack.rows.map((r) => ({ ...r, values: flip(r.values) })) };
+    if (s.panels) s.panels = s.panels.map((p) => ({ ...p, rows: p.rows.map((r) => ({ ...r, values: flip(r.values) })) }));
   }
   return s;
 }
 function figureControls(spec, prepared, figSvg = '') {
   const o = figureOptions.get(spec.editKey) || {}, items = [];
-  if (VALUE_KINDS.has(prepared.kind) && !prepared.measureOf) items.push(['values', 'Show values', o.values]);
+  if (VALUE_KINDS.has(prepared.kind) && !prepared.measureOf && !prepared.panels) items.push(['values', 'Show values', o.values]);
+  if (spec.remainderPanels) items.push(['remainder', esc(spec.remainderLabel), o.remainder]);
   if (spec.timeSeries && (VALUE_KINDS.has(prepared.kind) || prepared.kind === 'mixed')) items.push(['highlight', 'Highlight latest', o.highlight]);
   if (retirementTargets(spec)) items.push(['negative', 'Retirements as negative', o.negative]);
   const ax = axisPrefs.get(spec.editKey) || {};

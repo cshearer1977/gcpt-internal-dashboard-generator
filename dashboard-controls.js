@@ -1,7 +1,9 @@
 // "Compare: Regions | Statuses" for the Status trends and Status changes views.
-// Regions mode is the original behaviour (several regions, one status). Statuses mode shows one
-// region with several statuses (or change categories), built by running the existing per-status
-// query once for each status and merging the results, so the data pipeline is unchanged.
+// Regions mode shows several regions for the chosen statuses (or change categories): with one
+// status it is the original behaviour; with several statuses and several regions it becomes a grid
+// of one panel per region, stacked by status. Statuses mode shows one region with several
+// statuses. Both run the existing per-status query once for each status and merge the results,
+// so the data pipeline is unchanged.
 // Bundled into the Apps Script page by tools/sync-apps-script-charts.mjs; keep it free of imports.
 
 const COMPARE_VIEWS = ['half_totals', 'status_changes'];
@@ -81,8 +83,17 @@ function ensureCompareControls() {
     if (!chosen.length) { input.checked = true; return; }
     state.statuses = chosen;
     updateStatusSummary();
+    syncStatusFilter();
     compareRerender?.();
   });
+}
+
+// The app's own status select follows the first chosen status, so single-status charts and their
+// titles stay as before.
+function syncStatusFilter() {
+  const state = compareState[compareView], select = controlsEl('filter-status');
+  if (!state || !select || !state.statuses.length) return;
+  if ([...select.options].some((o) => o.value === state.statuses[0])) select.value = state.statuses[0];
 }
 
 // Close a dropdown picker on a click outside it or on Escape.
@@ -161,6 +172,7 @@ function buildStatusOptions(view, metadata) {
       state.statuses = [fallback];
       syncStatusChecks();
       updateStatusSummary();
+      syncStatusFilter();
       compareRerender?.();
     });
   }
@@ -187,10 +199,10 @@ function applyCompareVisibility() {
   const state = compareState[compareView], statuses = state.mode === 'statuses';
   compare.querySelectorAll('button[data-compare]').forEach((b) => b.classList.toggle('active', b.dataset.compare === state.mode));
   compare.querySelector('button[data-compare="statuses"]').textContent = compareView === 'status_changes' ? 'Changes' : 'Statuses';
-  picker.hidden = !statuses;
+  picker.hidden = false; // several statuses can be chosen in either mode
   const set = (id, hidden) => { const el = controlsEl(id); if (el) el.hidden = hidden; };
   set('multi-geography-wrap', statuses);
-  set('status-filter-wrap', statuses);
+  set('status-filter-wrap', true);
   // Statuses mode uses the searchable single-region picker in place of the plain region select.
   set('geography-filter-wrap', true);
   if (single) single.hidden = !statuses;
@@ -209,6 +221,7 @@ export function syncCompareControls(view, metadata, rerender) {
     if (!compareState[view].statuses.length && valid.length) compareState[view].statuses = [valid[0]];
     buildStatusOptions(view, metadata);
     buildSingleRegionOptions(metadata);
+    syncStatusFilter();
   }
   applyCompareVisibility();
 }
@@ -217,17 +230,54 @@ export function syncCompareControls(view, metadata, rerender) {
 // into the same shape the multi-region view returns (one series per status).
 export async function compareQuery(params, query) {
   const state = compareState[params.view];
-  if (!COMPARE_VIEWS.includes(params.view) || !state || state.mode !== 'statuses') return query(params);
-  const geo = params.geography;
+  if (!COMPARE_VIEWS.includes(params.view) || !state) return query(params);
   const statuses = state.statuses.length ? state.statuses : [params.status];
-  // The calculation worker stores each request in one shared Python global. Run these in order so
-  // a later status cannot overwrite an earlier request before Python has consumed it.
+  if (state.mode === 'statuses') return statusesQuery(params, query, statuses, params.geography);
+  // Regions mode: one status is the original multi-region query; one region is the statuses chart
+  // for that region; several of each make the region grid.
+  const geos = params.geographies || [params.geography];
+  if (statuses.length < 2) return query({ ...params, status: statuses[0] || params.status });
+  if (geos.length < 2) return statusesQuery(params, query, statuses, geos[0]);
+  return gridQuery(params, query, statuses, geos);
+}
+
+// The calculation worker stores each request in one shared Python global. Run these in order so
+// a later status cannot overwrite an earlier request before Python has consumed it.
+async function runEach(params, query, statuses, geographies) {
   const results = [];
-  for (const status of statuses) results.push(await query({ ...params, status, geographies: [geo] }));
+  for (const status of statuses) results.push(await query({ ...params, status, geographies }));
   const failed = results.find((r) => r && r.error);
-  if (failed) return failed;
-  if (results.some((r) => !r)) return null; // superseded by a newer request
-  const names = statuses.map(compareStatusName), first = results[0];
+  if (failed) return { failed };
+  if (results.some((r) => !r)) return { superseded: true };
+  return { results };
+}
+
+// Several statuses × several regions: one panel per region, each with one series per status.
+async function gridQuery(params, query, statuses, geos) {
+  const run = await runEach(params, query, statuses, geos);
+  if (run.failed) return run.failed;
+  if (run.superseded) return null;
+  const { results } = run, names = statuses.map(compareStatusName), first = results[0];
+  const periods = first.chart || [];
+  const panels = geos.map((g) => ({
+    title: g,
+    rows: periods.map((row, i) => ({ label: row.label, unit: row.unit, values: Object.fromEntries(names.map((n, j) => [n, Number(results[j].chart?.[i]?.values?.[g]) || 0])) })),
+  }));
+  const rows = panels.flatMap((p) => p.rows.map((r) => ({ region: p.title, period: r.label, ...r.values })));
+  return {
+    ...first, chartType: 'multi-line', series: names, chart: panels[0].rows, panels, cards: [],
+    columns: [{ key: 'region', label: 'Region' }, { key: 'period', label: 'Period' }, ...names.map((n) => ({ key: n, label: n, numeric: true }))],
+    rows,
+    compare: { mode: 'grid', geographies: geos, statuses, names },
+  };
+}
+
+// One region × several statuses, merged into the multi-region shape (one series per status).
+async function statusesQuery(params, query, statuses, geo) {
+  const run = await runEach(params, query, statuses, [geo]);
+  if (run.failed) return run.failed;
+  if (run.superseded) return null;
+  const { results } = run, names = statuses.map(compareStatusName), first = results[0];
   const chart = (first.chart || []).map((row, i) => ({
     label: row.label, unit: row.unit,
     values: Object.fromEntries(statuses.map((_, j) => [names[j], Number(results[j].chart?.[i]?.values?.[geo]) || 0])),

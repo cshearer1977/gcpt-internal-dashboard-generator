@@ -598,7 +598,7 @@ function columnPlot(spec, x0, y0, w) {
   const n = rows.length, h = spec.plotHeight || 340;
   // Highlight latest lightens the last period's bars, except where a lighter tint already means
   // something (retirements in region panels): there a grey band sits behind the period instead.
-  const bandHighlight = !!(spec.highlightLatest && spec.measureOf);
+  const bandHighlight = !!(spec.highlightLatest && (spec.measureOf || (spec.panels && spec.colorScheme)));
   const shade = (i, color) => (spec.highlightLatest && !bandHighlight && i === n - 1 ? lighten(color) : color);
   let vals;
   if (kind === 'mixed') vals = rows.flatMap((r) => [Number(r.added) || 0, Number(r.retired) || 0, Number(r.net) || 0]);
@@ -853,7 +853,8 @@ function gridPlot(spec, x0, y0, w) {
     ? [...new Set(shownSeries.map((s) => spec.measureOf[s].geo))].map((g) => ({ key: g, title: g, members: shownSeries.filter((s) => spec.measureOf[s].geo === g) }))
     : shownSeries.map((s) => ({ key: s, title: null, members: [s] }));
   const series = groups.map((g) => g.key), n = series.length;
-  const cols = n <= 1 ? 1 : n <= 4 ? 2 : 3, gapX = 36, gapY = 22;
+  // Columns: 2 → one row of 2, 3 → one row of 3, 4 → 2 × 2, 5–9 → rows of 3.
+  const cols = n <= 1 ? 1 : n === 3 ? 3 : n <= 4 ? 2 : 3, gapX = 36, gapY = 22;
   const cw = (w - gapX * (cols - 1)) / cols;
   const label = (s) => spec.seriesLabels?.[s] ?? s;
   const value = (r, s) => Number(r.values[s]) || 0;
@@ -1060,7 +1061,11 @@ function applyDisplayMode(spec) {
   if (!spec.displayModes) return spec;
   const mode = displayMode(spec), several = spec.series.length > 1, layout = gridState(spec);
   // A fixed grid (Additions & retirements with several regions): one bar panel per region.
-  if (spec.forceGrid) return { ...spec, kind: 'grid', displayMode: 'grid', gridChart: 'bar', gridScale: layout.scale };
+  if (spec.forceGrid) {
+    // Panels on their own scales say so, as readers otherwise assume shared axes.
+    const own = spec.panels && layout.scale === 'independent' && typeof spec.subtitle === 'string';
+    return { ...spec, kind: 'grid', displayMode: 'grid', gridChart: 'bar', gridScale: layout.scale, ...(own ? { subtitle: `${spec.subtitle} · Each region on its own scale` } : {}) };
+  }
   // Grid: one panel per series; separate/stacked/combined do not apply.
   if (layout.grid && several) return { ...spec, kind: 'grid', displayMode: 'grid', gridChart: mode === 'line' ? 'line' : 'bar', gridScale: layout.scale };
   if (mode === 'line') return { ...spec, displayMode: mode };
@@ -1178,6 +1183,8 @@ function collapseAges(rows, from) {
 }
 function applyFigureOptions(spec) {
   const o = figureOptions.get(spec.editKey) || {};
+  // Region grids with nested regions can show the larger region without the smaller ones.
+  if (spec.remainderPanels && o.remainder) spec = { ...spec, panels: spec.remainderPanels };
   if (spec.ageBands && o.ageGroup) {
     const from = Number(o.ageGroup);
     spec = { ...spec, rows: collapseAges(spec.rows, from), ...(spec.panels ? { panels: spec.panels.map((p) => ({ ...p, rows: collapseAges(p.rows, from) })) } : {}) };
@@ -1193,12 +1200,14 @@ function applyFigureOptions(spec) {
     const flip = (values) => Object.fromEntries(Object.entries(values).map(([key, v]) => [key, target === 'all' || target.includes(key) ? sign * Math.abs(Number(v) || 0) : v]));
     s.rows = s.rows.map((r) => ({ ...r, values: flip(r.values) }));
     if (s.stack) s.stack = { ...s.stack, rows: s.stack.rows.map((r) => ({ ...r, values: flip(r.values) })) };
+    if (s.panels) s.panels = s.panels.map((p) => ({ ...p, rows: p.rows.map((r) => ({ ...r, values: flip(r.values) })) }));
   }
   return s;
 }
 function figureControls(spec, prepared, figSvg = '') {
   const o = figureOptions.get(spec.editKey) || {}, items = [];
-  if (VALUE_KINDS.has(prepared.kind) && !prepared.measureOf) items.push(['values', 'Show values', o.values]);
+  if (VALUE_KINDS.has(prepared.kind) && !prepared.measureOf && !prepared.panels) items.push(['values', 'Show values', o.values]);
+  if (spec.remainderPanels) items.push(['remainder', esc(spec.remainderLabel), o.remainder]);
   if (spec.timeSeries && (VALUE_KINDS.has(prepared.kind) || prepared.kind === 'mixed')) items.push(['highlight', 'Highlight latest', o.highlight]);
   if (retirementTargets(spec)) items.push(['negative', 'Retirements as negative', o.negative]);
   const ax = axisPrefs.get(spec.editKey) || {};
@@ -1792,9 +1801,11 @@ if (typeof document !== 'undefined') {
 }
 
 // "Compare: Regions | Statuses" for the Status trends and Status changes views.
-// Regions mode is the original behaviour (several regions, one status). Statuses mode shows one
-// region with several statuses (or change categories), built by running the existing per-status
-// query once for each status and merging the results, so the data pipeline is unchanged.
+// Regions mode shows several regions for the chosen statuses (or change categories): with one
+// status it is the original behaviour; with several statuses and several regions it becomes a grid
+// of one panel per region, stacked by status. Statuses mode shows one region with several
+// statuses. Both run the existing per-status query once for each status and merge the results,
+// so the data pipeline is unchanged.
 // Bundled into the Apps Script page by tools/sync-apps-script-charts.mjs; keep it free of imports.
 
 const COMPARE_VIEWS = ['half_totals', 'status_changes'];
@@ -1874,8 +1885,17 @@ function ensureCompareControls() {
     if (!chosen.length) { input.checked = true; return; }
     state.statuses = chosen;
     updateStatusSummary();
+    syncStatusFilter();
     compareRerender?.();
   });
+}
+
+// The app's own status select follows the first chosen status, so single-status charts and their
+// titles stay as before.
+function syncStatusFilter() {
+  const state = compareState[compareView], select = controlsEl('filter-status');
+  if (!state || !select || !state.statuses.length) return;
+  if ([...select.options].some((o) => o.value === state.statuses[0])) select.value = state.statuses[0];
 }
 
 // Close a dropdown picker on a click outside it or on Escape.
@@ -1954,6 +1974,7 @@ function buildStatusOptions(view, metadata) {
       state.statuses = [fallback];
       syncStatusChecks();
       updateStatusSummary();
+      syncStatusFilter();
       compareRerender?.();
     });
   }
@@ -1980,10 +2001,10 @@ function applyCompareVisibility() {
   const state = compareState[compareView], statuses = state.mode === 'statuses';
   compare.querySelectorAll('button[data-compare]').forEach((b) => b.classList.toggle('active', b.dataset.compare === state.mode));
   compare.querySelector('button[data-compare="statuses"]').textContent = compareView === 'status_changes' ? 'Changes' : 'Statuses';
-  picker.hidden = !statuses;
+  picker.hidden = false; // several statuses can be chosen in either mode
   const set = (id, hidden) => { const el = controlsEl(id); if (el) el.hidden = hidden; };
   set('multi-geography-wrap', statuses);
-  set('status-filter-wrap', statuses);
+  set('status-filter-wrap', true);
   // Statuses mode uses the searchable single-region picker in place of the plain region select.
   set('geography-filter-wrap', true);
   if (single) single.hidden = !statuses;
@@ -2002,6 +2023,7 @@ function syncCompareControls(view, metadata, rerender) {
     if (!compareState[view].statuses.length && valid.length) compareState[view].statuses = [valid[0]];
     buildStatusOptions(view, metadata);
     buildSingleRegionOptions(metadata);
+    syncStatusFilter();
   }
   applyCompareVisibility();
 }
@@ -2010,17 +2032,54 @@ function syncCompareControls(view, metadata, rerender) {
 // into the same shape the multi-region view returns (one series per status).
 async function compareQuery(params, query) {
   const state = compareState[params.view];
-  if (!COMPARE_VIEWS.includes(params.view) || !state || state.mode !== 'statuses') return query(params);
-  const geo = params.geography;
+  if (!COMPARE_VIEWS.includes(params.view) || !state) return query(params);
   const statuses = state.statuses.length ? state.statuses : [params.status];
-  // The calculation worker stores each request in one shared Python global. Run these in order so
-  // a later status cannot overwrite an earlier request before Python has consumed it.
+  if (state.mode === 'statuses') return statusesQuery(params, query, statuses, params.geography);
+  // Regions mode: one status is the original multi-region query; one region is the statuses chart
+  // for that region; several of each make the region grid.
+  const geos = params.geographies || [params.geography];
+  if (statuses.length < 2) return query({ ...params, status: statuses[0] || params.status });
+  if (geos.length < 2) return statusesQuery(params, query, statuses, geos[0]);
+  return gridQuery(params, query, statuses, geos);
+}
+
+// The calculation worker stores each request in one shared Python global. Run these in order so
+// a later status cannot overwrite an earlier request before Python has consumed it.
+async function runEach(params, query, statuses, geographies) {
   const results = [];
-  for (const status of statuses) results.push(await query({ ...params, status, geographies: [geo] }));
+  for (const status of statuses) results.push(await query({ ...params, status, geographies }));
   const failed = results.find((r) => r && r.error);
-  if (failed) return failed;
-  if (results.some((r) => !r)) return null; // superseded by a newer request
-  const names = statuses.map(compareStatusName), first = results[0];
+  if (failed) return { failed };
+  if (results.some((r) => !r)) return { superseded: true };
+  return { results };
+}
+
+// Several statuses × several regions: one panel per region, each with one series per status.
+async function gridQuery(params, query, statuses, geos) {
+  const run = await runEach(params, query, statuses, geos);
+  if (run.failed) return run.failed;
+  if (run.superseded) return null;
+  const { results } = run, names = statuses.map(compareStatusName), first = results[0];
+  const periods = first.chart || [];
+  const panels = geos.map((g) => ({
+    title: g,
+    rows: periods.map((row, i) => ({ label: row.label, unit: row.unit, values: Object.fromEntries(names.map((n, j) => [n, Number(results[j].chart?.[i]?.values?.[g]) || 0])) })),
+  }));
+  const rows = panels.flatMap((p) => p.rows.map((r) => ({ region: p.title, period: r.label, ...r.values })));
+  return {
+    ...first, chartType: 'multi-line', series: names, chart: panels[0].rows, panels, cards: [],
+    columns: [{ key: 'region', label: 'Region' }, { key: 'period', label: 'Period' }, ...names.map((n) => ({ key: n, label: n, numeric: true }))],
+    rows,
+    compare: { mode: 'grid', geographies: geos, statuses, names },
+  };
+}
+
+// One region × several statuses, merged into the multi-region shape (one series per status).
+async function statusesQuery(params, query, statuses, geo) {
+  const run = await runEach(params, query, statuses, [geo]);
+  if (run.failed) return run.failed;
+  if (run.superseded) return null;
+  const { results } = run, names = statuses.map(compareStatusName), first = results[0];
   const chart = (first.chart || []).map((row, i) => ({
     label: row.label, unit: row.unit,
     values: Object.fromEntries(statuses.map((_, j) => [names[j], Number(results[j].chart?.[i]?.values?.[geo]) || 0])),
@@ -2365,7 +2424,8 @@ function drawCards(data){
   // Swatches take the colours the chart actually drew, updated on every redraw (e.g. Line ↔ Bar).
   if(!drawCards.wired){drawCards.wired=true;$('#chart-panel').addEventListener('gem:colors',e=>{document.querySelectorAll('#summary-cards i[data-series]').forEach(i=>{const c=e.detail[i.dataset.series];if(c)i.style.background=c;});});}
   const rows=data.chart||[],series=data.series||[];let cards;
-  if(data.chartType==='multi-line'&&rows.length&&series.length){
+  if(data.compare?.mode==='grid')cards=[];
+  else if(data.chartType==='multi-line'&&rows.length&&series.length){
     const spec=chartSpec(data),span=spanLabel(rows),unit=rows[0].unit||'';
     const signed=v=>`${v>0?'+':v<0?'−':''}${formatValue(Math.abs(v))}${unit?` ${unit}`:''}`;
     if(spec.measureOf){
@@ -2443,8 +2503,8 @@ function chartSpec(data){
   const base={rows,series,unit,markers:data.markers||[],filename:`gcpt-${view.replaceAll('_','-')}-${metadata.latest_period.replace(' ','-').toLowerCase()}`};
   let spec,note='';
   if(type==='multi-line'){
-    const isChange=view==='status_changes',byStatus=data.compare?.mode==='statuses',yearView=['additions_retirements','planned_retirements'].includes(view),measure=data.measure||'',measures=data.measures||[measure],measureOf=data.measureOf||null;
-    const structure=measureOf?{blocked:'',stack:null}:byStatus?partitionStructure(series,rows,statusMembers(data.compare),'statuses'):regionStructure(series,rows);
+    const isChange=view==='status_changes',grid=data.compare?.mode==='grid',byStatus=data.compare?.mode==='statuses'||grid,yearView=['additions_retirements','planned_retirements'].includes(view),measure=data.measure||'',measures=data.measures||[measure],measureOf=data.measureOf||null;
+    const structure=measureOf||grid?{blocked:'',stack:null}:byStatus?partitionStructure(series,rows,statusMembers(data.compare),'statuses'):regionStructure(series,rows);
     // Retirement changes and cumulative retired capacity can optionally be drawn below zero in
     // the figure. This display choice never changes the underlying table values.
     const retired=yearView?(!measureOf&&['Retired','Planned retirement'].includes(measure)?'all':null):byStatus?series.filter(s=>s==='Retired'):($('#filter-status').value===(isChange?'Retired':'retired')?'all':null);
@@ -2456,6 +2516,20 @@ function chartSpec(data){
         const items=names.map((s,j)=>({name:measureOf?measureOf[s].measure:s,value:src[s],color:p.colors[s]||(st&&p.baseColors?.[st.base[j]])||'#016B83'})).sort((a,b)=>measureOf?0:(Number(b.value)||0)-(Number(a.value)||0));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);
         return tooltipTable(rows[i].label,items,tipUnit)+(summed&&items.length>1?`<div class="tip-total">Total <b>${formatValue(total)} ${tipUnit}</b></div>`:'')+(st&&!p.percent?st.parents.map(g=>`<div class="tip-note">${g} in full: ${formatValue(rows[i].values[g])} ${unit}</div>`).join(''):'');}};
     if(isChange)note=annual?'Annual values compare H2 status to the previous H2.':'Half-yearly values compare each period with the one before.';
+    if(grid){
+      // Several statuses × several regions: one panel per region, stacked by status, with the key
+      // across the top (click to hide a status). Where regions are nested (Global with China and
+      // India), an option shows the larger one without the smaller ones, e.g. "Global excluding
+      // China and India", using the same subtraction as the stacked regions view.
+      const geosG=data.compare.geographies,panels=data.panels||[],byName={};
+      series.forEach(n=>{byName[n]=regionStructure(geosG,rows.map((r,i)=>({...r,values:Object.fromEntries(geosG.map((g,k)=>[g,Number(panels[k]?.rows[i]?.values[n])||0]))})));});
+      const sts=Object.values(byName),nameOf={};
+      if(sts.length&&sts.every(st=>!st.blocked&&st.stack))sts.forEach(st=>st.stack.base.forEach((g,k)=>{nameOf[g]=st.stack.series[k];}));
+      const parents=geosG.filter(g=>nameOf[g]&&nameOf[g]!==g);
+      const remainderPanels=parents.length?geosG.filter(g=>nameOf[g]).map(g=>({title:nameOf[g],rows:rows.map((r,i)=>({label:r.label,unit:r.unit,values:Object.fromEntries(series.map(n=>[n,Number(byName[n].stack.rows[i]?.values[nameOf[g]])||0]))}))})):null;
+      spec={...spec,panels,remainderPanels,remainderLabel:parents.length?`Show ${listJoin(parents.map(g=>`“${nameOf[g]}”`))}`:'',forceGrid:true,noLegend:true,toggle:true,toggleKey:`${view}:grid`,
+        subtitle:[geosG.length<=4?geosG.join(', '):`${geosG.length} regions`,plantText,span,annual&&!isChange?'Annual (H2) values':'']};
+    }
     if(yearView){
       // Additions & retirements and Planned retirements with several regions: one measure, regions as series.
       const what=measure==='Planned retirement'?'Planned coal retirements':measureOf?`Coal ${noun} added and retired`:measure==='Net change'?`Net change in coal ${noun}`:`Coal ${noun} ${measure.toLowerCase()}`;
@@ -2515,7 +2589,7 @@ function chartSpec(data){
   if(!['line-zero','country-summary'].includes(type)&&Array.isArray(spec.subtitle)&&!spec.subtitle.includes(unit)&&!['hbar','rank-table'].includes(spec.kind))spec.subtitle.push(unit);
   spec.subtitle=(spec.subtitle||[]).filter(Boolean).join(' · ');
   spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${note?`. ${note}`:''}`;
-  spec.editKey=view;
+  spec.editKey=data.compare?.mode==='grid'?`${view}:grid`:view; // the region grid keeps its own titles and options
   return spec;
 }
 function drawBars(data){

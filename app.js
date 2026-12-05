@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.45';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.45';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.46';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.46';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.45',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.46',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -161,7 +161,8 @@ function drawCards(data){
   // Swatches take the colours the chart actually drew, updated on every redraw (e.g. Line ↔ Bar).
   if(!drawCards.wired){drawCards.wired=true;$('#chart-panel').addEventListener('gem:colors',e=>{document.querySelectorAll('#summary-cards i[data-series]').forEach(i=>{const c=e.detail[i.dataset.series];if(c)i.style.background=c;});});}
   const rows=data.chart||[],series=data.series||[];let cards;
-  if(data.chartType==='multi-line'&&rows.length&&series.length){
+  if(data.compare?.mode==='grid')cards=[];
+  else if(data.chartType==='multi-line'&&rows.length&&series.length){
     const spec=chartSpec(data),span=spanLabel(rows),unit=rows[0].unit||'';
     const signed=v=>`${v>0?'+':v<0?'−':''}${formatValue(Math.abs(v))}${unit?` ${unit}`:''}`;
     if(spec.measureOf){
@@ -239,8 +240,8 @@ function chartSpec(data){
   const base={rows,series,unit,markers:data.markers||[],filename:`gcpt-${view.replaceAll('_','-')}-${metadata.latest_period.replace(' ','-').toLowerCase()}`};
   let spec,note='';
   if(type==='multi-line'){
-    const isChange=view==='status_changes',byStatus=data.compare?.mode==='statuses',yearView=['additions_retirements','planned_retirements'].includes(view),measure=data.measure||'',measures=data.measures||[measure],measureOf=data.measureOf||null;
-    const structure=measureOf?{blocked:'',stack:null}:byStatus?partitionStructure(series,rows,statusMembers(data.compare),'statuses'):regionStructure(series,rows);
+    const isChange=view==='status_changes',grid=data.compare?.mode==='grid',byStatus=data.compare?.mode==='statuses'||grid,yearView=['additions_retirements','planned_retirements'].includes(view),measure=data.measure||'',measures=data.measures||[measure],measureOf=data.measureOf||null;
+    const structure=measureOf||grid?{blocked:'',stack:null}:byStatus?partitionStructure(series,rows,statusMembers(data.compare),'statuses'):regionStructure(series,rows);
     // Retirement changes and cumulative retired capacity can optionally be drawn below zero in
     // the figure. This display choice never changes the underlying table values.
     const retired=yearView?(!measureOf&&['Retired','Planned retirement'].includes(measure)?'all':null):byStatus?series.filter(s=>s==='Retired'):($('#filter-status').value===(isChange?'Retired':'retired')?'all':null);
@@ -252,6 +253,20 @@ function chartSpec(data){
         const items=names.map((s,j)=>({name:measureOf?measureOf[s].measure:s,value:src[s],color:p.colors[s]||(st&&p.baseColors?.[st.base[j]])||'#016B83'})).sort((a,b)=>measureOf?0:(Number(b.value)||0)-(Number(a.value)||0));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);
         return tooltipTable(rows[i].label,items,tipUnit)+(summed&&items.length>1?`<div class="tip-total">Total <b>${formatValue(total)} ${tipUnit}</b></div>`:'')+(st&&!p.percent?st.parents.map(g=>`<div class="tip-note">${g} in full: ${formatValue(rows[i].values[g])} ${unit}</div>`).join(''):'');}};
     if(isChange)note=annual?'Annual values compare H2 status to the previous H2.':'Half-yearly values compare each period with the one before.';
+    if(grid){
+      // Several statuses × several regions: one panel per region, stacked by status, with the key
+      // across the top (click to hide a status). Where regions are nested (Global with China and
+      // India), an option shows the larger one without the smaller ones, e.g. "Global excluding
+      // China and India", using the same subtraction as the stacked regions view.
+      const geosG=data.compare.geographies,panels=data.panels||[],byName={};
+      series.forEach(n=>{byName[n]=regionStructure(geosG,rows.map((r,i)=>({...r,values:Object.fromEntries(geosG.map((g,k)=>[g,Number(panels[k]?.rows[i]?.values[n])||0]))})));});
+      const sts=Object.values(byName),nameOf={};
+      if(sts.length&&sts.every(st=>!st.blocked&&st.stack))sts.forEach(st=>st.stack.base.forEach((g,k)=>{nameOf[g]=st.stack.series[k];}));
+      const parents=geosG.filter(g=>nameOf[g]&&nameOf[g]!==g);
+      const remainderPanels=parents.length?geosG.filter(g=>nameOf[g]).map(g=>({title:nameOf[g],rows:rows.map((r,i)=>({label:r.label,unit:r.unit,values:Object.fromEntries(series.map(n=>[n,Number(byName[n].stack.rows[i]?.values[nameOf[g]])||0]))}))})):null;
+      spec={...spec,panels,remainderPanels,remainderLabel:parents.length?`Show ${listJoin(parents.map(g=>`“${nameOf[g]}”`))}`:'',forceGrid:true,noLegend:true,toggle:true,toggleKey:`${view}:grid`,
+        subtitle:[geosG.length<=4?geosG.join(', '):`${geosG.length} regions`,plantText,span,annual&&!isChange?'Annual (H2) values':'']};
+    }
     if(yearView){
       // Additions & retirements and Planned retirements with several regions: one measure, regions as series.
       const what=measure==='Planned retirement'?'Planned coal retirements':measureOf?`Coal ${noun} added and retired`:measure==='Net change'?`Net change in coal ${noun}`:`Coal ${noun} ${measure.toLowerCase()}`;
@@ -311,7 +326,7 @@ function chartSpec(data){
   if(!['line-zero','country-summary'].includes(type)&&Array.isArray(spec.subtitle)&&!spec.subtitle.includes(unit)&&!['hbar','rank-table'].includes(spec.kind))spec.subtitle.push(unit);
   spec.subtitle=(spec.subtitle||[]).filter(Boolean).join(' · ');
   spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${note?`. ${note}`:''}`;
-  spec.editKey=view;
+  spec.editKey=data.compare?.mode==='grid'?`${view}:grid`:view; // the region grid keeps its own titles and options
   return spec;
 }
 function drawBars(data){
