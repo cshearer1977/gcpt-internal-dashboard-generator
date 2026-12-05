@@ -552,7 +552,9 @@ function gridPlot(spec, x0, y0, w) {
   // measures, or the stacked series for panels. It wraps to the panel width; every panel keeps
   // the same offset so the axes line up.
   const keyName = (x) => spec.seriesLabels?.[x] ?? (spec.measureOf ? spec.measureOf[x].measure : spec.toggle ? capitalize(x) : x);
-  const keyItems = spec.panels ? shownSeries.map((x) => [x, 'box'])
+  // On screen the panel key lists every series, hidden ones greyed out, and a click hides or shows
+  // one; downloads list only what is shown.
+  const keyItems = spec.panels ? (spec._editable ? spec.series : shownSeries).map((x) => [x, 'box'])
     : spec.measureOf && spec.gridChart !== 'line' ? [['Added', 'box'], ['Retired', 'box'], ['Net change', 'line']].map(([m, shape]) => [groups[0]?.members.find((x) => spec.measureOf[x].measure === m), shape]).filter(([x]) => x)
     : [];
   // Panels (age profiles) carry the key as one row across the whole grid, above the region names;
@@ -576,8 +578,11 @@ function gridPlot(spec, x0, y0, w) {
   const drawKey = (kx0, ky0) => keyLayout.map(({ x, shape, dx, line: ln }) => {
     const centered = keyAbove ? Math.max(0, (keyWidth - keyLineWidths[ln]) / 2) : 0;
     const c = spec.colors[x], kx = kx0 + centered + dx, ky = ky0 + 18 * ln;
-    return (shape === 'box' ? `<rect x="${r1(kx)}" y="${ky}" width="11" height="11" fill="${c}"/>` : `<line x1="${r1(kx)}" x2="${r1(kx + 16)}" y1="${ky + 5.5}" y2="${ky + 5.5}" stroke="${c}" stroke-width="2.5"/>`)
-      + `<text class="t-key" x="${r1(kx + (shape === 'box' ? 15 : 20))}" y="${ky + 10}">${esc(keyName(x))}</text>`;
+    const off = spec.panels && !shownSeries.includes(x), dim = off ? ' opacity="0.3"' : '';
+    const iw = (shape === 'box' ? 15 : 20) + textWidth(keyName(x), 13, 600);
+    const toggle = spec.panels && spec._editable ? `<rect class="legend-toggle" data-series="${esc(x)}" x="${r1(kx - 3)}" y="${ky - 4}" width="${r1(iw + 6)}" height="19"><title>${off ? 'Show' : 'Hide'} this category</title></rect>` : '';
+    return (shape === 'box' ? `<rect x="${r1(kx)}" y="${ky}" width="11" height="11" fill="${c}"${dim}/>` : `<line x1="${r1(kx)}" x2="${r1(kx + 16)}" y1="${ky + 5.5}" y2="${ky + 5.5}" stroke="${c}" stroke-width="2.5"/>`)
+      + `<text class="t-key" x="${r1(kx + (shape === 'box' ? 15 : 20))}" y="${ky + 10}"${dim}>${esc(keyName(x))}</text>${toggle}`;
   }).join('');
   let svg = '', y = y0, rowH = 0;
   if (keyAbove && keyLines) { svg += drawKey(x0, y0 + 2); y = y0 + 18 * keyLines + 16; }
@@ -986,7 +991,7 @@ function prepare(spec) {
     s.subtitle = s.subtitle.replace('{series}', shown.length <= 4 ? shown.join(', ') : `${shown.length} regions`);
   }
   // Figures explained in their note carry no legend.
-  if (s.noLegend) { s.legend = undefined; s.hideable = false; if (s.series?.length) s.activeSeries = s.series; }
+  if (s.noLegend) { s.legend = undefined; if (!s.panels) { s.hideable = false; if (s.series?.length) s.activeSeries = s.series; } }
   if (s.legend && !s.hideable) s.legend = s.legend.map((item) => ({ ...item, defaultLabel: item.defaultLabel ?? item.label ?? item.name, label: named(item.name, item.label ?? item.name) }));
   return s;
 }
@@ -1006,7 +1011,7 @@ export function renderChart(panel, spec) {
   const fig = buildFigure(prepared, width);
   // One line of help: what can be clicked in this particular figure.
   const clickable = ['the title, subtitle or source', prepared.legend?.length && 'the legend', AXIS_KINDS.has(prepared.kind) && 'an axis', /data-v="1"/.test(fig.svg) && 'a value label'].filter(Boolean);
-  const hint = `${spec.hint || 'Hover for values'} · Click ${clickable.length > 1 ? `${clickable.slice(0, -1).join(', ')} or ${clickable.at(-1)}` : clickable[0]} to edit it`;
+  const hint = `${spec.hint || 'Hover for values'} · Click ${clickable.length > 1 ? `${clickable.slice(0, -1).join(', ')} or ${clickable.at(-1)}` : clickable[0]} to edit it${prepared.panels ? ' · Click a key item to hide or show it' : ''}`;
   // One quiet row: how the chart is drawn on the left; options, reset and download on the right.
   const fc = figureControls(spec, prepared, fig.svg);
   const menu = (cls, label, body, open) => `<details class="chart-menu ${cls}"${open ? ' open' : ''}><summary>${label}</summary><div class="chart-menu-panel">${body}</div></details>`;
