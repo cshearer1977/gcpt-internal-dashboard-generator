@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.41';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.41';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.42';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.42';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.41',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.42',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -158,6 +158,8 @@ function draw(data){
 // Multi-series views build theirs from the chart data so they match the figure exactly.
 function drawCards(data){
   const box=$('#summary-cards');box.replaceChildren();
+  // Swatches take the colours the chart actually drew, updated on every redraw (e.g. Line ↔ Bar).
+  if(!drawCards.wired){drawCards.wired=true;$('#chart-panel').addEventListener('gem:colors',e=>{document.querySelectorAll('#summary-cards i[data-series]').forEach(i=>{const c=e.detail[i.dataset.series];if(c)i.style.background=c;});});}
   const rows=data.chart||[],series=data.series||[];let cards;
   if(data.chartType==='multi-line'&&rows.length&&series.length){
     const spec=chartSpec(data),span=spanLabel(rows),unit=rows[0].unit||'';
@@ -165,21 +167,21 @@ function drawCards(data){
     if(spec.measureOf){
       // Region panels: each region's net change over the span.
       const geos=[...new Set(series.map(s=>spec.measureOf[s].geo))],colors=seriesColors(geos);
-      cards=geos.map(g=>({label:g,color:colors[g],value:signed(rows.reduce((t,r)=>t+(Number(r.values[`${g} · Net change`])||0),0)),detail:`Net change, ${span}`}));
+      cards=geos.map(g=>({label:g,series:g,color:colors[g],value:signed(rows.reduce((t,r)=>t+(Number(r.values[`${g} · Net change`])||0),0)),detail:`Net change, ${span}`}));
     }else if(['half_totals','status_changes'].includes(activeView)){
       // Percent change from the first to the last period. Retirements are compared by size, so
       // "up" means more retirements whichever way the chart draws them.
       const colors=seriesColors(series,spec.colorScheme),ret=spec.retirementSeries==='all'?series:Array.isArray(spec.retirementSeries)?spec.retirementSeries:[];
       cards=series.map(s=>{let a=Number(rows[0].values[s])||0,b=Number(rows.at(-1).values[s])||0;if(ret.includes(s)){a=Math.abs(a);b=Math.abs(b);}
         const pct=a?(b-a)/Math.abs(a):null,value=pct===null?'—':Math.abs(pct)<0.0005?'No change':`${pct>0?'Up':'Down'} ${(Math.abs(pct)*100).toFixed(1)}%`;
-        return {label:s,color:colors[s],value,detail:`Change, ${span}`};});
+        return {label:s,series:s,color:colors[s],value,detail:`Change, ${span}`};});
     }else{
       const colors=seriesColors(series,spec.colorScheme);
-      cards=(data.cards||[]).map(c=>{const [head,...rest]=String(c.label).split(' · ');return {label:head,color:colors[head],value:c.value,detail:rest.length?capFirst(rest.join(' · ')):''};});
+      cards=(data.cards||[]).map(c=>{const [head,...rest]=String(c.label).split(' · ');return {label:head,series:head,color:colors[head],value:c.value,detail:rest.length?capFirst(rest.join(' · ')):''};});
     }
   }else cards=(data.cards||[]).map(c=>{const [head,...rest]=String(c.label).split(' · ');return {label:head,value:c.value,detail:rest.length?capFirst(rest.join(' · ')):''};});
   cards.forEach(c=>{const d=document.createElement('div');d.className='summary-card';const small=document.createElement('small');
-    if(c.color){const i=document.createElement('i');i.style.background=c.color;small.append(i);}
+    if(c.color){const i=document.createElement('i');i.style.background=c.color;if(c.series)i.dataset.series=c.series;small.append(i);}
     small.append(c.label);const strong=document.createElement('strong');strong.textContent=c.value;d.append(small,strong);
     if(c.detail){const span=document.createElement('span');span.textContent=c.detail;d.append(span);}box.append(d);});
 }

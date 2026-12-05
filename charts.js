@@ -998,6 +998,12 @@ export function renderChart(panel, spec) {
   const options = fc.menu ? menu('chart-options-menu', 'Options', `<div class="chart-options">${fc.menu}</div>`, panel._optionsOpen) : '';
   const download = menu('chart-download', 'Download', '<button type="button" class="chart-export" data-format="png">PNG image</button><button type="button" class="chart-export" data-format="svg">SVG (vector)</button>', false);
   panel.innerHTML = `<div class="chart-toolbar">${displayControls(spec)}${rowOptionControls(spec)}${rankControls(spec)}<div class="chart-toolbar-end">${fc.restore}${edited ? '<button type="button" class="chart-reset">Reset text</button>' : ''}${options}${download}</div></div><p class="chart-hint">${esc(hint)}</p><div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
+  // Tell the page which colours this drawing used (summary-card swatches follow them, including the
+  // deeper shades line charts use for pale categories). Stack remainders and region panels also
+  // report under the region's own name.
+  const drawn = { ...(prepared.baseColors || {}), ...(prepared.colors || {}) };
+  if (prepared.measureOf) Object.entries(prepared.measureOf).forEach(([x, { geo, measure }]) => { if (measure === 'Added') drawn[geo] = drawn[x]; });
+  panel.dispatchEvent(new CustomEvent('gem:colors', { detail: drawn }));
   // Options stay open while choices are made (each change redraws the chart); menus close on Escape or a click elsewhere.
   panel.querySelector('.chart-options-menu')?.addEventListener('toggle', (e) => { panel._optionsOpen = e.target.open; });
   if (!panel._menusWired) {
