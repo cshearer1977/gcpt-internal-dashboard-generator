@@ -1336,7 +1336,7 @@ let regionPickerWired = false;
 
 export function buildRegionOptions(geographies, countries = [], defaults = ['Global']) {
   const label = document.querySelector('#multi-geography-wrap > span');
-  if (label) label.textContent = `Regions (up to ${MAX_REGIONS})`;
+  if (label) label.textContent = 'Regions'; // the panel's counter shows the limit ("3 of 9 selected")
   const box = document.getElementById('multi-geography-options');
   const details = box?.closest('details');
   if (!box || !details) return;

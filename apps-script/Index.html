@@ -232,6 +232,28 @@ footer { color: var(--ink); }
 #summary-cards .summary-card strong { margin-top: 2px; color: #3a4a50; font: 700 1.55rem/1.2 "Plus Jakarta Sans", sans-serif; }
 #summary-cards .summary-card span { display: block; margin-top: 2px; color: #7a888d; font: 400 .85rem "Barlow Semi Condensed", sans-serif; }
 
+/* Filter bar: the same quiet, square-cornered controls as the chart toolbar, in one order in
+   every view (what → measure → when), with the CSV download at the end of the row. */
+.filter-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 14px; }
+.filter-bar > label, .filter-bar .multi-region-picker, .filter-bar .compare-switch { display: grid; gap: 5px; color: #7a888d; font: 600 .85rem "Barlow Semi Condensed", sans-serif; letter-spacing: 0; text-transform: none; }
+.filter-bar > label[hidden], .filter-bar .multi-region-picker[hidden], .filter-bar .compare-switch[hidden] { display: none; }
+.filter-bar select, .filter-bar .multi-region-picker summary { box-sizing: border-box; height: 34px; min-width: 128px; border: 1px solid #cbcbcb; border-radius: 0; padding: 0 30px 0 10px; background-color: #fff; color: #3a4a50; font: 600 .95rem "Barlow Semi Condensed", sans-serif; line-height: 32px; }
+.filter-bar .multi-region-picker summary { min-width: 170px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.filter-bar select:hover, .filter-bar .multi-region-picker summary:hover, .filter-bar .multi-region-picker details[open] > summary { border-color: #016b83; }
+.filter-bar select:focus-visible, .filter-bar .multi-region-picker summary:focus-visible { outline: 2px solid #016b83; outline-offset: 1px; }
+.filter-bar .compare-switch .chart-seg button { height: 34px; padding: 0 14px; }
+.filter-bar .download-button { order: 99; margin-left: auto; height: 34px; padding: 0 12px; border: 1px solid #016b83; border-radius: 0; background: #fff; color: #016b83; font: 600 .85rem "Barlow Semi Condensed", sans-serif; }
+.filter-bar .download-button:hover { background: #f2f2eb; }
+.filter-bar #compare-wrap { order: 1; }
+.filter-bar #geography-filter-wrap, .filter-bar #multi-geography-wrap, .filter-bar #single-region-wrap { order: 2; }
+.filter-bar #multi-status-wrap, .filter-bar #status-filter-wrap, .filter-bar #activity-scope-filter-wrap { order: 3; }
+.filter-bar > label:has(#filter-metric) { order: 4; }
+.filter-bar #unit-filter-wrap { order: 5; }
+.filter-bar > label:has(#filter-plant-type) { order: 6; }
+.filter-bar #frequency-filter-wrap { order: 7; }
+.filter-bar #period-filter-wrap, .filter-bar #start-filter-wrap, .filter-bar #start-year-filter-wrap, .filter-bar #activity-year-filter-wrap { order: 8; }
+.filter-bar #period2-filter-wrap, .filter-bar #end-filter-wrap, .filter-bar #end-year-filter-wrap { order: 9; }
+
 </style>
 <!-- END GENERATED CHART CSS -->
 </head>
@@ -279,7 +301,7 @@ footer { color: var(--ink); }
         <div class="dashboard-content">
           <section class="filter-bar" aria-label="Dashboard filters">
             <label id="geography-filter-wrap">Region<select id="filter-geography"></select></label>
-            <div id="multi-geography-wrap" class="multi-region-picker" hidden><span>Regions (up to 9)</span><details><summary id="multi-geography-summary">Global</summary><div id="multi-geography-options" class="region-checkboxes"></div></details></div>
+            <div id="multi-geography-wrap" class="multi-region-picker" hidden><span>Regions</span><details><summary id="multi-geography-summary">Global</summary><div id="multi-geography-options" class="region-checkboxes"></div></details></div>
             <label id="status-filter-wrap" hidden><span id="status-filter-label">Status</span><select id="filter-status"></select></label>
             <label>Metric<select id="filter-metric"><option value="capacity_mw">Capacity</option><option value="units">Units</option><option value="power_stations">Power stations</option></select></label>
             <label>Plant type<select id="filter-plant-type"><option>All</option><option>Grid</option><option>Captive</option></select></label>
@@ -1652,7 +1674,7 @@ let regionPickerWired = false;
 
 function buildRegionOptions(geographies, countries = [], defaults = ['Global']) {
   const label = document.querySelector('#multi-geography-wrap > span');
-  if (label) label.textContent = `Regions (up to ${MAX_REGIONS})`;
+  if (label) label.textContent = 'Regions'; // the panel's counter shows the limit ("3 of 9 selected")
   const box = document.getElementById('multi-geography-options');
   const details = box?.closest('details');
   if (!box || !details) return;
@@ -1866,7 +1888,7 @@ function ensureCompareControls() {
   picker.id = 'multi-status-wrap';
   picker.className = 'multi-region-picker multi-status-picker';
   picker.hidden = true;
-  picker.innerHTML = `<span id="multi-status-label">Statuses (up to ${MAX_STATUSES})</span><details><summary id="multi-status-summary">Choose statuses</summary><div id="multi-status-options" class="region-checkboxes"></div></details>`;
+  picker.innerHTML = `<span id="multi-status-label">Statuses</span><details><summary id="multi-status-summary">Choose statuses</summary><div id="multi-status-options" class="region-checkboxes"></div></details>`;
   const regions = controlsEl('multi-geography-wrap');
   (regions || compare).after(picker);
 
@@ -1988,7 +2010,7 @@ function statusChoices(view, metadata) {
 function buildStatusOptions(view, metadata) {
   const box = controlsEl('multi-status-options');
   const items = statusChoices(view, metadata), key = `${view}|${items.join('|')}`;
-  controlsEl('multi-status-label').textContent = `${view === 'status_changes' ? 'Changes' : 'Statuses'} (up to ${MAX_STATUSES})`;
+  controlsEl('multi-status-label').textContent = view === 'status_changes' ? 'Changes' : 'Statuses';
   if (box.dataset.key !== key) {
     box.dataset.key = key;
     const groups = view === 'status_changes'
@@ -2018,7 +2040,7 @@ function syncStatusChecks() {
 
 function updateStatusSummary() {
   const state = compareState[compareView], n = state.statuses.length;
-  controlsEl('multi-status-summary').textContent = n === 1 ? compareStatusName(state.statuses[0]) : `${n} ${compareView === 'status_changes' ? 'changes' : 'statuses'} selected`;
+  controlsEl('multi-status-summary').textContent = n === 1 ? compareStatusName(state.statuses[0]) : `${n} of ${MAX_STATUSES} ${compareView === 'status_changes' ? 'changes' : 'statuses'}`; // the limit shows where it applies
 }
 
 function applyCompareVisibility() {

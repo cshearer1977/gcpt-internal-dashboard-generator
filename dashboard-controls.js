@@ -35,7 +35,7 @@ function ensureCompareControls() {
   picker.id = 'multi-status-wrap';
   picker.className = 'multi-region-picker multi-status-picker';
   picker.hidden = true;
-  picker.innerHTML = `<span id="multi-status-label">Statuses (up to ${MAX_STATUSES})</span><details><summary id="multi-status-summary">Choose statuses</summary><div id="multi-status-options" class="region-checkboxes"></div></details>`;
+  picker.innerHTML = `<span id="multi-status-label">Statuses</span><details><summary id="multi-status-summary">Choose statuses</summary><div id="multi-status-options" class="region-checkboxes"></div></details>`;
   const regions = controlsEl('multi-geography-wrap');
   (regions || compare).after(picker);
 
@@ -157,7 +157,7 @@ function statusChoices(view, metadata) {
 function buildStatusOptions(view, metadata) {
   const box = controlsEl('multi-status-options');
   const items = statusChoices(view, metadata), key = `${view}|${items.join('|')}`;
-  controlsEl('multi-status-label').textContent = `${view === 'status_changes' ? 'Changes' : 'Statuses'} (up to ${MAX_STATUSES})`;
+  controlsEl('multi-status-label').textContent = view === 'status_changes' ? 'Changes' : 'Statuses';
   if (box.dataset.key !== key) {
     box.dataset.key = key;
     const groups = view === 'status_changes'
@@ -187,7 +187,7 @@ function syncStatusChecks() {
 
 function updateStatusSummary() {
   const state = compareState[compareView], n = state.statuses.length;
-  controlsEl('multi-status-summary').textContent = n === 1 ? compareStatusName(state.statuses[0]) : `${n} ${compareView === 'status_changes' ? 'changes' : 'statuses'} selected`;
+  controlsEl('multi-status-summary').textContent = n === 1 ? compareStatusName(state.statuses[0]) : `${n} of ${MAX_STATUSES} ${compareView === 'status_changes' ? 'changes' : 'statuses'}`; // the limit shows where it applies
 }
 
 function applyCompareVisibility() {
