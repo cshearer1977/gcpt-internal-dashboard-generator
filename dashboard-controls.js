@@ -228,8 +228,9 @@ export function syncCompareControls(view, metadata, rerender) {
 
 // Wraps the app's query: in Statuses mode, one query per status for the selected region, merged
 // into the same shape the multi-region view returns (one series per status).
-// "Grid vs captive" on the Plant type filter: one region and one status, drawn as two series (the
-// existing query run once for grid and once for captive plants). Anything wider falls back to All.
+// "Grid vs captive" on the Plant type filter, for one status: the existing query run once for grid
+// and once for captive plants. One region gives two series; several regions give the region grid
+// with Captive and Grid stacked in each panel. Several statuses fall back to All.
 const PLANT_SPLIT = 'grid-vs-captive';
 function plantSplitOption() {
   const select = controlsEl('filter-plant-type');
@@ -243,7 +244,7 @@ function syncPlantSplit(allowed, available) {
   if (!option) return false;
   option.hidden = !available;
   option.disabled = !allowed;
-  option.textContent = allowed || !available ? 'Grid vs captive' : 'Grid vs captive (one region, one status)';
+  option.textContent = allowed || !available ? 'Grid vs captive' : 'Grid vs captive (one status)';
   if (select.value === PLANT_SPLIT && !allowed) select.value = 'All';
   return select.value === PLANT_SPLIT;
 }
@@ -256,8 +257,8 @@ export async function compareQuery(params, query) {
   }
   const statuses = state.statuses.length ? state.statuses : [params.status];
   const splitGeos = state.mode === 'statuses' ? [params.geography] : (params.geographies || [params.geography]);
-  const split = syncPlantSplit(statuses.length === 1 && splitGeos.length === 1, true);
-  if (split) return plantSplitQuery(params, query, statuses[0], splitGeos[0]);
+  const split = syncPlantSplit(statuses.length === 1, true);
+  if (split) return splitGeos.length > 1 ? plantGridQuery(params, query, statuses[0], splitGeos) : plantSplitQuery(params, query, statuses[0], splitGeos[0]);
   if (params.plant_type === PLANT_SPLIT) params = { ...params, plant_type: 'All' };
   if (state.mode === 'statuses') return statusesQuery(params, query, statuses, params.geography);
   // Regions mode: one status is the original multi-region query; one region is the statuses chart
@@ -313,6 +314,26 @@ async function plantSplitQuery(params, query, status, geo) {
     columns: [{ key: 'period', label: 'Period' }, ...types.map((t) => ({ key: t, label: t, numeric: true }))],
     rows: chart.map((r) => ({ period: r.label, ...r.values })),
     compare: { mode: 'plantTypes', geography: geo, status, names: types },
+  };
+}
+
+// Several regions, one status: the region grid with Captive and Grid as the stacked series.
+async function plantGridQuery(params, query, status, geos) {
+  const types = ['Captive', 'Grid'], results = [];
+  for (const plant_type of types) results.push(await query({ ...params, plant_type, status, geographies: geos }));
+  const failed = results.find((r) => r && r.error);
+  if (failed) return failed;
+  if (results.some((r) => !r)) return null;
+  const first = results[0], periods = first.chart || [];
+  const panels = geos.map((g) => ({
+    title: g,
+    rows: periods.map((row, i) => ({ label: row.label, unit: row.unit, values: Object.fromEntries(types.map((t, j) => [t, Number(results[j].chart?.[i]?.values?.[g]) || 0])) })),
+  }));
+  return {
+    ...first, chartType: 'multi-line', series: types, chart: panels[0].rows, panels, cards: [],
+    columns: [{ key: 'region', label: 'Region' }, { key: 'period', label: 'Period' }, ...types.map((t) => ({ key: t, label: t, numeric: true }))],
+    rows: panels.flatMap((p) => p.rows.map((r) => ({ region: p.title, period: r.label, ...r.values }))),
+    compare: { mode: 'grid', geographies: geos, statuses: types, names: types, plantTypes: true, status },
   };
 }
 

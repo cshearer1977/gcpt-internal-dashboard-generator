@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.53';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.53';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.54';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.54';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.53',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.54',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -283,8 +283,14 @@ function chartSpec(data){
       const parents=geosG.filter(g=>nameOf[g]&&nameOf[g]!==g);
       const remainderPanels=parents.length?geosG.filter(g=>nameOf[g]).map(g=>({title:nameOf[g],rows:rows.map((r,i)=>({label:r.label,unit:r.unit,values:Object.fromEntries(gridSeries.map(n=>[n,Number(byName[n].stack.rows[i]?.values[nameOf[g]])||0]))}))})):null;
       const groupColors=seriesColors(series,isChange?'changes':'statuses');
-      spec={...spec,panels,series:gridSeries,seriesBase,stackBlocked:stackMsg,retirementSeries:gridSeries.filter(n=>n==='Retired'),colors:seriesBase?Object.fromEntries(gridSeries.map(n=>[n,groupColors[seriesBase[n]]])):undefined,remainderPanels,remainderLabel:parents.length?`Show ${listJoin(parents.map(g=>`“${nameOf[g]}”`))}`:'',forceGrid:true,noLegend:true,toggle:true,toggleKey:`${view}:grid`,
-        subtitle:[geosG.length<=4?geosG.join(', '):`${geosG.length} regions`,plantText,span,annual&&!isChange?'Annual (H2) values':'']};
+      if(data.compare.plantTypes){
+        // Grid vs captive across regions: Captive and Grid stacked in each region's panel.
+        spec={...spec,colors:{Captive:'#7F142A',Grid:'#CA4A50'},title:isChange?`${statusText} coal ${noun} by plant type, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun} by plant type`};
+        stackMsg='';seriesBase=null;
+      }
+      spec={...spec,panels,series:gridSeries,seriesBase,stackBlocked:stackMsg,retirementSeries:gridSeries.filter(n=>n==='Retired'),colors:seriesBase?Object.fromEntries(gridSeries.map(n=>[n,groupColors[seriesBase[n]]])):spec.colors,remainderPanels,remainderLabel:parents.length?`Show ${listJoin(parents.map(g=>`“${nameOf[g]}”`))}`:'',forceGrid:true,noLegend:true,toggle:true,toggleKey:`${view}:grid`,
+        subtitle:[geosG.length<=4?geosG.join(', '):`${geosG.length} regions`,data.compare.plantTypes?'Grid and captive plants':plantText,span,annual&&!isChange?'Annual (H2) values':'']};
+      if(data.compare.plantTypes)spec.toggleKey=`${view}:plantgrid`;
     }
     if(yearView){
       // Additions & retirements and Planned retirements with several regions: one measure, regions as series.
@@ -350,7 +356,7 @@ function chartSpec(data){
   if(!['line-zero','country-summary'].includes(type)&&Array.isArray(spec.subtitle)&&!spec.subtitle.includes(unit)&&!['hbar','rank-table'].includes(spec.kind))spec.subtitle.push(unit);
   spec.subtitle=(spec.subtitle||[]).filter(Boolean).join(' · ');
   spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${note?`. ${note}`:''}`;
-  spec.editKey=data.compare?.mode==='grid'?`${view}:grid`:data.compare?.mode==='plantTypes'?`${view}:plant`:view; // the region grid keeps its own titles and options
+  spec.editKey=data.compare?.plantTypes?`${view}:plantgrid`:data.compare?.mode==='grid'?`${view}:grid`:data.compare?.mode==='plantTypes'?`${view}:plant`:view; // the region grid keeps its own titles and options
   return spec;
 }
 function drawBars(data){
