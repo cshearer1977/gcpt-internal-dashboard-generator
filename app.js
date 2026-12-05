@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.38';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.38';
+import {renderChart,formatValue,buildRegionOptions} from './charts.js?v=20261204.39';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.39';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.38',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.39',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -253,7 +253,13 @@ function chartSpec(data){
     if(isAge){spec.title=`Age profile of ${statusText.toLowerCase()} coal ${noun}`;spec.subtitle=[geos[0]||geo,plantText,'By plant age (years) and combustion technology'];spec.yTitle=unit;spec.ageBands=true;
       // Several regions: one age profile panel per region, technologies coloured the same in every panel.
       if(data.panels){const names=data.panels.map(p=>p.title);spec={...spec,panels:data.panels,displayModes:true,forceGrid:true,noLegend:true,subtitle:[names.length<=4?names.join(', '):`${names.length} regions`,plantText,'By plant age (years) and combustion technology']};}}
-    else{const scope=$('#filter-activity-scope').value==='countries'?'countries':'regions';spec.title=`Coal status-change activity by ${scope==='countries'?'country':'region'}, ${$('#filter-activity-year').value}`;spec.subtitle=[plantText,unit];spec.limit=20;spec.limitNoun=scope;spec.sortByActive=true;spec.exclude={names:['China','India'],label:'Hide China and India'};}
+    else{
+      // Activity by country, by region, or by province/state within China, India or the US.
+      const scopeValue=$('#filter-activity-scope').value,sub={china_provinces:['China','province','provinces'],india_states:['India','state','states'],us_states:['United States','state','states']}[scopeValue];
+      const scope=scopeValue==='countries'?'countries':sub?sub[2]:'regions',year=$('#filter-activity-year').value;
+      spec.title=sub?`Coal status-change activity in ${sub[0]==='United States'?'the United States':sub[0]}, by ${sub[1]}, ${year}`:`Coal status-change activity by ${scope==='countries'?'country':'region'}, ${year}`;
+      spec.subtitle=[plantText,unit];spec.limit=20;spec.limitNoun=scope;spec.sortByActive=true;
+      if(!sub)spec.exclude={names:['China','India'],label:'Hide China and India'};}
   }else if(view==='status_rank'){
     const valueUnit=metric==='capacity_mw'?($('#filter-capacity-unit').value==='gw'?'GW':'MW'):noun;
     const side=prefix=>(data.rows||[]).filter(r=>r[`${prefix}_country`]).map(r=>({rank:r[`${prefix}_rank`],country:r[`${prefix}_country`],value:Number(r[`${prefix}_value`])||0,share:r[`${prefix}_share`],cumulative:r[`${prefix}_cumulative_share`]}));

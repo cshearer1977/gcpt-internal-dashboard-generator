@@ -246,21 +246,26 @@ elif view=='status_rank':
     result['chartType']='none'
     result['columns']=[{'key':'p1_rank','label':f'{period} rank','numeric':True},{'key':'p1_country','label':'Country'},{'key':'p1_value','label':f'{period} total','numeric':True},{'key':'p1_share','label':'Global share'},{'key':'p1_cumulative_share','label':'Cumulative share'},{'key':'p2_rank','label':f'{p2} rank','numeric':True},{'key':'p2_country','label':'Country'},{'key':'p2_value','label':f'{p2} total','numeric':True},{'key':'p2_share','label':'Global share'},{'key':'p2_cumulative_share','label':'Cumulative share'}];result['rows']=records(comparison)
 elif view=='activity':
-    activity_label=str(q.get('activity_year',summary['annual_periods'][-1]));year=activity_label[-4:];categories=['Newly proposed','Revived proposed','Permitted','Started construction','Resumed construction','Newly operating','Retired','Cancelled'];scope=q.get('activity_scope','all_regions');entities=countries if scope=='countries' else activity_entities
+    activity_label=str(q.get('activity_year',summary['annual_periods'][-1]));year=activity_label[-4:];categories=['Newly proposed','Revived proposed','Permitted','Started construction','Resumed construction','Newly operating','Retired','Cancelled'];scope=q.get('activity_scope','all_regions')
+    # Provinces and states are stored as 'China — Shanxi'; their views list one country's and drop the prefix.
+    prefixes={'china_provinces':'China — ','india_states':'India — ','us_states':'United States — '};prefix=prefixes.get(scope,'')
+    entities=countries if scope=='countries' else [e for e in activity_entities if e.startswith(prefix)] if prefix else activity_entities
     d=agg[(agg.analysis=='annual_change')&(agg.period.astype(str)==str(year))&(agg.metric==metric)&(agg.plant_type==pt)&(agg.geography.isin(entities))&(agg.category.isin(categories))][['geography','category','value']].copy()
     permitted=agg[(agg.analysis=='permit')&(agg.period.astype(str)==str(year))&(agg.metric==metric)&(agg.plant_type==pt)&(agg.geography.isin(entities))][['geography','category','value']].copy()
     d=pd.concat([d,permitted],ignore_index=True)
     d.loc[d.category.eq('Retired'),'value']=d.loc[d.category.eq('Retired'),'value'].abs()
     p=d.pivot_table(index='geography',columns='category',values='value',aggfunc='sum',fill_value=0).reindex(columns=categories,fill_value=0).reset_index().rename(columns={'geography':'country'})
+    
+    if prefix:p['country']=p['country'].astype(str).str[len(prefix):]
     p['Total activity']=p[categories].sum(axis=1);p=p[p['Total activity']>0].sort_values(['Total activity','country'],ascending=[False,True]).reset_index(drop=True);p['rank']=p.index+1
     series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
     if metric=='capacity_mw' and q.get('capacity_unit','mw')=='gw':
         for c in categories+['Total activity']:p[c]=p[c]/1000
         series_unit='GW'
     total=float(p['Total activity'].sum());top=p.country.iloc[0] if len(p) else '—'
-    entity_label='Countries' if scope=='countries' else 'Regions';singular='country' if scope=='countries' else 'region';result['cards']=[card('Period',activity_label),card(f'Total activity ({series_unit})',fmt(total)),card(entity_label,f"{len(p):,}"),card(f'Top {singular}',top)]
+    entity_label,singular={'countries':('Countries','country'),'china_provinces':('Provinces','province'),'india_states':('States','state'),'us_states':('States','state')}.get(scope,('Regions','region'));result['cards']=[card('Period',activity_label),card(f'Total activity ({series_unit})',fmt(total)),card(entity_label,f"{len(p):,}"),card(f'Top {singular}',top)]
     result['chartType']='stacked';result['series']=categories;result['chart']=[{'label':row['country'],'values':{c:row[c] for c in categories},'unit':series_unit} for _,row in p.iterrows()]
-    cols=['rank','country']+categories+['Total activity'];result['columns']=[{'key':c,'label':('Country' if scope=='countries' else 'Region') if c=='country' else c,'numeric':c!='country'} for c in cols];result['rows']=records(p[cols])
+    cols=['rank','country']+categories+['Total activity'];result['columns']=[{'key':c,'label':singular.capitalize() if c=='country' else c,'numeric':c!='country'} for c in cols];result['rows']=records(p[cols])
 elif view=='age':
     status=q['status'];capacity_unit=q.get('capacity_unit','mw');geos=q.get('geographies') or [geo]
     bounds=list(range(0,81,5));labels=[f'{lo}–{lo+5}' if lo==0 else f'{lo+1}–{lo+5}' for lo in bounds]+['86+']
