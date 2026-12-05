@@ -124,13 +124,14 @@
 .gem-chart [data-v] { cursor: pointer; }
 .gem-chart [data-v]:hover { text-decoration: underline; }
 .axis-restore { border: 0; padding: 0 4px; background: none; color: #016b83; font: 700 .85rem "Plus Jakarta Sans", sans-serif; text-decoration: underline; cursor: pointer; }
-.value-format { position: absolute; z-index: 14; display: grid; gap: 8px; width: 230px; padding: 12px; background: #fff; border: 1px solid #cbcbcb; box-shadow: 0 8px 24px rgba(0, 36, 48, .2); font: 400 .9rem "Barlow Semi Condensed", sans-serif; color: #3a4a50; }
+.value-format { position: absolute; z-index: 14; display: grid; gap: 8px; width: 260px; box-sizing: border-box; padding: 12px; background: #fff; border: 1px solid #cbcbcb; box-shadow: 0 8px 24px rgba(0, 36, 48, .2); font: 400 .9rem "Barlow Semi Condensed", sans-serif; color: #3a4a50; }
 .value-format strong { font: 700 .9rem "Plus Jakarta Sans", sans-serif; }
 .value-format label { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 8px; }
 .value-format input, .value-format select { min-width: 0; border: 1px solid #cbcbcb; border-radius: 0; padding: 5px 6px; font: inherit; color: inherit; }
 .value-format-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.value-format-actions button { border: 1px solid #016b83; border-radius: 0; padding: 5px 12px; background: #fff; color: #016b83; font: 700 .82rem "Plus Jakarta Sans", sans-serif; cursor: pointer; }
+.value-format-actions button { border: 1px solid #016b83; border-radius: 0; padding: 5px 10px; background: #fff; color: #016b83; font: 700 .82rem "Plus Jakarta Sans", sans-serif; cursor: pointer; }
 .value-format-actions button[data-act="done"] { background: #016b83; color: #fff; }
+.value-format-actions button[data-act="hide"] { margin-right: auto; border-color: transparent; padding-left: 0; padding-right: 0; text-decoration: underline; white-space: nowrap; }
 .chart-select select { margin-left: 4px; border: 1px solid #cbcbcb; border-radius: 0; padding: 3px 6px; background: #fff; color: #3a4a50; font: 600 .85rem "Barlow Semi Condensed", sans-serif; cursor: pointer; }
 
 /* Summary cards: set in the figures' type, divided by thin rules, each with its series colour. */

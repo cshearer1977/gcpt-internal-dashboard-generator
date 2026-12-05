@@ -742,6 +742,9 @@ export function buildFigure(spec, width, { exportMode = false, logoHref = LOGO_U
   }
   y += 24;
   const plot = PLOTS[spec.kind]({ ...spec, _editable: editable }, P, y, inner);
+  // "None" (or turning Show values off, or Hide values on a label) removes every value label,
+  // including the ones a chart draws on its own (a single line's end value, bar totals).
+  if (spec.noValues) plot.svg = plot.svg.replace(/<text\b[^>]*\bdata-v="1"[^>]*>[^<]*<\/text>/g, '');
   body += plot.svg;
   y += plot.height;
   // Footer: source and notes on the left, GEM logo bottom right.
@@ -972,7 +975,7 @@ function applyFigureOptions(spec) {
     const from = Number(o.ageGroup);
     spec = { ...spec, rows: collapseAges(spec.rows, from), ...(spec.panels ? { panels: spec.panels.map((p) => ({ ...p, rows: collapseAges(p.rows, from) })) } : {}) };
   }
-  const s = { ...spec, showValues: !!o.values, valueWhich: o.which || 'auto', stackLabels: o.stackLabels || 'totals', highlightLatest: !!o.highlight && !!spec.timeSeries, axisPrefs: axisPrefs.get(spec.editKey) || {}, valueFormat: valueFormats.get(spec.editKey) || {} };
+  const s = { ...spec, noValues: !!o.hideAll, showValues: !!o.values && !o.hideAll, valueWhich: o.which || 'auto', stackLabels: o.stackLabels || 'totals', highlightLatest: !!o.highlight && !!spec.timeSeries, axisPrefs: axisPrefs.get(spec.editKey) || {}, valueFormat: valueFormats.get(spec.editKey) || {} };
   // Retirements are shown as positive by default whatever sign the data carries; the toggle
   // draws them below zero.
   const target = retirementTargets(spec), sign = o.negative ? -1 : 1;
@@ -989,7 +992,8 @@ function applyFigureOptions(spec) {
 }
 function figureControls(spec, prepared, figSvg = '') {
   const o = figureOptions.get(spec.editKey) || {}, items = [];
-  if (VALUE_KINDS.has(prepared.kind) && !prepared.measureOf && !prepared.panels) items.push(['values', 'Show values', o.values]);
+  // Show values also comes back for any chart whose labels were hidden, so they can be restored.
+  if ((VALUE_KINDS.has(prepared.kind) && !prepared.measureOf && !prepared.panels) || o.hideAll) items.push(['values', 'Show values', o.values && !o.hideAll]);
   if (spec.remainderPanels) items.push(['remainder', esc(spec.remainderLabel), o.remainder]);
   if (spec.timeSeries && (VALUE_KINDS.has(prepared.kind) || prepared.kind === 'mixed')) items.push(['highlight', 'Highlight latest', o.highlight]);
   if (retirementTargets(spec)) items.push(['negative', 'Retirements as negative', o.negative]);
@@ -998,8 +1002,8 @@ function figureControls(spec, prepared, figSvg = '') {
   const restore = AXIS_KINDS.has(prepared.kind) && prepared.rows?.length !== 0 ? ['y', 'x'].filter((a) => ax[a] === 'hide' || !figSvg.includes(`data-axis="${a}"`)).map((a) => `<button type="button" class="axis-restore" data-axis="${a}">Show ${a}-axis</button>`).join('') : '';
   const select = (key, label, choices, value) => `<label class="chart-check chart-select">${label} <select data-option-select="${key}">${choices.map(([v, t]) => `<option value="${v}"${v === value ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`;
   const stacked = prepared.kind === 'stacked-v' && !prepared.percent;
-  const selects = o.values && VALUE_KINDS.has(prepared.kind)
-    ? select('which', 'Label', [['auto', 'Automatic'], ['all', 'All'], ['latest', 'Latest'], ['ends', 'First & last'], ['minmax', 'Min & max']], o.which || 'auto')
+  const selects = o.values && !o.hideAll && VALUE_KINDS.has(prepared.kind)
+    ? select('which', 'Label', [['auto', 'Automatic'], ['all', 'All'], ['latest', 'Latest'], ['ends', 'First & last'], ['minmax', 'Min & max'], ['none', 'None']], o.which || 'auto')
       + (stacked ? select('stackLabels', 'Stacks', [['totals', 'Totals'], ['segments', 'Each segment']], o.stackLabels || 'totals') : '')
     : '';
   const ageSel = spec.ageBands ? select('ageGroup', 'Group older plants', [['', 'No'], ['41', '41+'], ['51', '51+']], o.ageGroup || '') : '';
@@ -1205,11 +1209,15 @@ export function renderChart(panel, spec) {
   panel.querySelectorAll('.axis-restore').forEach((b) => b.addEventListener('click', () => setAxis(b.dataset.axis, b.dataset.axis === 'y' ? 'show' : undefined)));
   svg.querySelectorAll('[data-v]').forEach((t) => t.addEventListener('click', (event) => openFormatEditor(panel, spec, event)));
   panel.querySelectorAll('.chart-options select[data-option-select]').forEach((sel) => sel.addEventListener('change', () => {
-    figureOptions.set(spec.editKey, { ...(figureOptions.get(spec.editKey) || {}), [sel.dataset.optionSelect]: sel.value });
+    const cur = figureOptions.get(spec.editKey) || {};
+    figureOptions.set(spec.editKey, sel.dataset.optionSelect === 'which' && sel.value === 'none' ? { ...cur, values: false, hideAll: true, which: 'auto' } : { ...cur, [sel.dataset.optionSelect]: sel.value });
     renderChart(panel, spec);
   }));
   panel.querySelectorAll('.chart-options input[data-option]').forEach((input) => input.addEventListener('change', () => {
-    figureOptions.set(spec.editKey, { ...(figureOptions.get(spec.editKey) || {}), [input.dataset.option]: input.checked });
+    const next = { ...(figureOptions.get(spec.editKey) || {}), [input.dataset.option]: input.checked };
+    // Show values off means no value labels at all, not just the optional ones.
+    if (input.dataset.option === 'values') next.hideAll = !input.checked;
+    figureOptions.set(spec.editKey, next);
     renderChart(panel, spec);
   }));
   panel.querySelector('.chart-display input[data-exclude]')?.addEventListener('change', (event) => {
@@ -1344,11 +1352,12 @@ function openFormatEditor(panel, spec, event) {
     <label>Prefix <input type="text" data-f="prefix" placeholder="e.g. ~ or +" value="${esc(f.prefix || '')}"></label>
     <label>Suffix <input type="text" data-f="suffix" placeholder="Automatic" value="${esc(f.suffix || '')}"></label>
     <label>Decimals <select data-f="decimals"><option value="">Automatic</option>${[0, 1, 2].map((d) => `<option value="${d}"${String(f.decimals) === String(d) ? ' selected' : ''}>${d}</option>`).join('')}</select></label>
-    <div class="value-format-actions"><button type="button" data-act="reset">Reset</button><button type="button" data-act="done">Apply</button></div>`;
+    <div class="value-format-actions"><button type="button" data-act="hide">Hide values</button><button type="button" data-act="reset">Reset</button><button type="button" data-act="done">Apply</button></div>`;
   const host = panel.getBoundingClientRect();
-  const left = Math.min(event.clientX - host.left + panel.scrollLeft, panel.clientWidth - 250);
-  Object.assign(box.style, { left: `${Math.max(8, left)}px`, top: `${event.clientY - host.top + panel.scrollTop + 12}px` });
   panel.append(box);
+  // Keep the whole box inside the panel, measured after it is drawn.
+  const left = Math.min(event.clientX - host.left + panel.scrollLeft, panel.clientWidth - box.offsetWidth - 8);
+  Object.assign(box.style, { left: `${Math.max(8, left)}px`, top: `${event.clientY - host.top + panel.scrollTop + 12}px` });
   box.querySelector('input').focus();
   const close = () => { box.remove(); document.removeEventListener('pointerdown', outside, true); };
   const outside = (e) => { if (!box.contains(e.target)) close(); };
@@ -1359,6 +1368,11 @@ function openFormatEditor(panel, spec, event) {
     renderChart(panel, spec);
   };
   box.querySelector('[data-act="done"]').addEventListener('click', apply);
+  box.querySelector('[data-act="hide"]').addEventListener('click', () => {
+    figureOptions.set(spec.editKey, { ...(figureOptions.get(spec.editKey) || {}), values: false, hideAll: true });
+    close();
+    renderChart(panel, spec);
+  });
   box.querySelector('[data-act="reset"]').addEventListener('click', () => { valueFormats.delete(spec.editKey); close(); renderChart(panel, spec); });
   box.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } if (e.key === 'Escape') close(); });
   setTimeout(() => document.addEventListener('pointerdown', outside, true));
