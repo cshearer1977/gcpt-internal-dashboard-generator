@@ -786,7 +786,8 @@ function hbarPlot(spec, x0, y0, w) {
   const negs = rows.map((r) => (diverging ? side(r, -1) : 0));
   const maxNeg = Math.max(...negs.map(Math.abs), 0);
   const valueText = labelFormatter(spec);
-  const labelW = Math.min(230, Math.max(...rows.map((r) => textWidth(r.label, 16))) + 14);
+  // Names give way (truncated) before the bars do in a narrow panel.
+  const labelW = Math.min(230, Math.max(120, w * 0.42), Math.max(...rows.map((r) => textWidth(r.label, 16))) + 14);
   const valueW = Math.max(...totals.map((t) => textWidth(valueText(t), 16, 600))) + 12;
   const negW = diverging ? Math.max(...negs.filter((v) => v < 0).map((v) => textWidth(valueText(v), 16, 600))) + 12 : 0;
   const left = x0 + labelW + negW, pw = Math.max(80, w - labelW - negW - valueW);
@@ -823,7 +824,11 @@ function hbarPlot(spec, x0, y0, w) {
 // status color, the panel's status as its heading and a quiet line for the countries left out.
 function rankGridPlot(spec, x0, y0, w) {
   const panels = spec.rankPanels, n = panels.length;
-  const cols = n === 3 ? 3 : n <= 4 ? 2 : 3, gapX = 44, gapY = 30;
+  // Columns follow the count (2 side by side, 3 in a row, 4 as 2 × 2, more in rows of 3), but never
+  // narrower than a panel needs for names, bars and values: fewer columns on narrow screens.
+  const MIN_PANEL = 340, gapX = 44, gapY = 30;
+  let cols = n === 3 ? 3 : n <= 4 ? 2 : 3;
+  while (cols > 1 && (w - gapX * (cols - 1)) / cols < MIN_PANEL) cols--;
   const cw = (w - gapX * (cols - 1)) / cols, head = 28;
   let svg = '', y = y0;
   const regions = [], bands = [];
@@ -836,9 +841,9 @@ function rankGridPlot(spec, x0, y0, w) {
     });
     const rowH = Math.max(...drawn.map((d) => d.sub.height));
     drawn.forEach(({ p, cx, sub }) => {
-      svg += `<text class="t-label" x="${r1(cx)}" y="${y + 18}" style="font-family:'${HEAD}',sans-serif;font-size:16px;font-weight:700">${esc(p.name)}</text>`;
+      svg += `<text class="t-label" x="${r1(cx)}" y="${y + 18}" style="font-family:'${HEAD}',sans-serif;font-size:16px;font-weight:700">${esc(truncate(p.name, 16, 700, HEAD, cw))}</text>`;
       svg += sub.svg;
-      if (p.restNote) svg += `<text class="t-axis" x="${r1(cx)}" y="${r1(y + head + rowH + 14)}" style="font-size:14px;fill:#5b6b73">${esc(p.restNote)}</text>`;
+      if (p.restNote) svg += `<text class="t-axis" x="${r1(cx)}" y="${r1(y + head + rowH + 14)}" style="font-size:14px;fill:#5b6b73">${esc(truncate(p.restNote, 14, 400, BODY, cw))}</text>`;
       sub.hover.regions.forEach((reg, i) => { regions.push(reg); bands.push(sub.hover.band(i)); });
     });
     y += head + rowH + (panels.some((p) => p.restNote) ? 22 : 0) + gapY;
