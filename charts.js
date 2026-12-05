@@ -1122,7 +1122,10 @@ export function renderChart(panel, spec) {
   panel.querySelectorAll('.chart-display button[data-rankshow]').forEach((button) => button.addEventListener('click', () => {
     rankShow.set(spec.editKey, button.dataset.rankshow);
     if (button.dataset.rankshow === 'bars' && rankPeriod.get(spec.editKey) === 'both') rankPeriod.delete(spec.editKey);
-    renderChart(panel, spec);
+    // The controls swap the status select for the picker; when that changes the data they re-query
+    // and redraw (and cancel this event), otherwise redraw here.
+    const ev = new CustomEvent('gem:rankshow', { detail: button.dataset.rankshow, bubbles: true, cancelable: true });
+    if (panel.dispatchEvent(ev)) renderChart(panel, spec);
   }));
   panel.querySelectorAll('.chart-display button[data-period]').forEach((button) => button.addEventListener('click', () => {
     rankPeriod.set(spec.editKey, button.dataset.period === 'both' ? 'both' : Number(button.dataset.period));

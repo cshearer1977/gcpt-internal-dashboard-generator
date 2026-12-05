@@ -13,6 +13,21 @@ const PICKER_VIEWS = [...COMPARE_VIEWS, 'status_rank'];
 const MAX_STATUSES = 9; // matches MAX_REGIONS in charts.js: a full 3 × 3 grid
 const compareState = {}; // view -> { mode: 'regions' | 'statuses', statuses: [raw status values] }
 let compareRerender = null;
+// Country rankings: the table ranks one status (the Status select); Bars can stack several (the picker).
+let rankBarsMode = false;
+document.addEventListener('gem:rankshow', (event) => {
+  rankBarsMode = event.detail === 'bars';
+  const state = compareState.status_rank, select = controlsEl('filter-status');
+  if (state && select) {
+    // Bars start from the table's status if it was changed there; the table takes the first bar status.
+    if (rankBarsMode && select.value && !state.statuses.includes(select.value)) state.statuses = [select.value];
+    if (rankBarsMode && compareView === 'status_rank') { syncStatusChecks(); updateStatusSummary(); } else if (!rankBarsMode) syncStatusFilter();
+  }
+  if (compareView !== 'status_rank') return;
+  applyCompareVisibility();
+  // Only a selection of several statuses changes the data; then the app re-queries and redraws.
+  if (state && state.statuses.length > 1 && compareRerender) { event.preventDefault(); compareRerender(); }
+});
 let compareView = null;
 
 // Series names shown in charts and tables: 'pre-permit' -> 'Pre-permit'; groups keep their case.
@@ -198,9 +213,10 @@ function applyCompareVisibility() {
   const compare = controlsEl('compare-wrap'), picker = controlsEl('multi-status-wrap'), single = controlsEl('single-region-wrap');
   if (!compare || !picker) return;
   if (compareView === 'status_rank') {
-    // Country rankings: the status picker replaces the status select; no Regions/Statuses switch.
-    compare.hidden = true; picker.hidden = false; if (single) single.hidden = true;
-    const select = controlsEl('status-filter-wrap'); if (select) select.hidden = true;
+    // Country rankings: in Bars the status picker replaces the status select; the table keeps the
+    // select (one status). No Regions/Statuses switch.
+    compare.hidden = true; picker.hidden = !rankBarsMode; if (single) single.hidden = true;
+    const select = controlsEl('status-filter-wrap'); if (select) select.hidden = rankBarsMode;
     return;
   }
   compare.hidden = !applicable;
@@ -262,6 +278,7 @@ function syncPlantSplit(allowed, available) {
 export async function compareQuery(params, query) {
   const state = compareState[params.view];
   if (params.view === 'status_rank' && state) {
+    if (!rankBarsMode) return query(params);
     const chosen = state.statuses.length ? state.statuses : [params.status];
     return chosen.length > 1 ? rankStatusesQuery(params, query, chosen) : query({ ...params, status: chosen[0] });
   }
