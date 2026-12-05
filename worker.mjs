@@ -173,7 +173,7 @@ elif view in ['additions_retirements','planned_retirements']:
         p.index=p.index.astype(str);p.index.name='year';table=p.reset_index()
         result['measure']=measures[0];result['measures']=measures
         if len(measures)>1:result['measureOf']={f'{g} · {m}':{'geo':g,'measure':m} for g in geos for m in measures}
-        result['cards']=[card(f'{x} ({series_unit})' if len(measures)>1 else f'{x} · {measures[0].lower()} ({series_unit})',fmt(p[x].sum())) for x in names]
+        result['cards']=[card(f'{x} ({series_unit})' if len(measures)>1 else f'{x} · {measures[0].lower()} ({series_unit})',fmt(abs(p[x].sum()) if measures==['Planned retirement'] else p[x].sum())) for x in names]
         result['chartType']='multi-line';result['series']=names;result['chart']=[{'label':str(idx),'values':{x:row[x] for x in names},'unit':series_unit} for idx,row in p.iterrows()]
         result['columns']=[{'key':'year','label':'Year'}]+[{'key':x,'label':x,'numeric':True} for x in names];result['rows']=records(table[['year']+names])
     else:
@@ -206,7 +206,7 @@ elif view in ['additions_retirements','planned_retirements']:
             if len(phaseout_years)==1 and low<=phaseout_years[0]<=high:markers.append({'year':str(phaseout_years[0]),'label':'Coal phaseout','kind':'phaseout'})
             if len(netzero_years)==1 and low<=netzero_years[0]<=high:markers.append({'year':str(netzero_years[0]),'label':'Net zero','kind':'netzero'})
             remaining=max(0,operating_capacity+planned);active_years=p.loc[p['Planned retirement'].ne(0),'year'].astype(str).tolist()
-            result['cards']=[card(f'Planned retirement ({series_unit})',fmt(planned)),card(f'Currently operating + mothballed ({series_unit})',fmt(operating_capacity)),card(f'Capacity remaining ({series_unit})',fmt(remaining)),card('Coal phaseout',phaseout_label),card('Net zero',netzero_label)]
+            result['cards']=[card(f'Planned retirement ({series_unit})',fmt(abs(planned))),card(f'Currently operating + mothballed ({series_unit})',fmt(operating_capacity)),card(f'Capacity remaining ({series_unit})',fmt(remaining)),card('Coal phaseout',phaseout_label),card('Net zero',netzero_label)]
             if active_years:result['cards'].append(card('Planned retirement years',f'{active_years[0]}–{active_years[-1]}'))
             result['markers']=markers
             result['chartType']='bar';result['chart']=[{'label':str(r['year']),'value':r['Planned retirement'],'unit':series_unit} for _,r in p.iterrows()]

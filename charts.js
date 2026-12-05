@@ -123,6 +123,8 @@ const decimalsFor = (step) => (step >= 1 ? 0 : step >= 0.1 ? 1 : 2);
 export function formatValue(v, decimals) {
   const n = Number(v) || 0;
   const d = decimals ?? (Math.abs(n) >= 100 ? 0 : 1);
+  // A value that rounds to zero prints as "0", never "-0".
+  if (Math.abs(n) < 0.5 * 10 ** -d) return new Intl.NumberFormat('en-US', { maximumFractionDigits: d, minimumFractionDigits: 0 }).format(0);
   return new Intl.NumberFormat('en-US', { maximumFractionDigits: d, minimumFractionDigits: 0 }).format(n);
 }
 
@@ -873,9 +875,8 @@ function figureControls(spec, prepared, figSvg = '') {
       + (stacked ? select('stackLabels', 'Stacks', [['totals', 'Totals'], ['segments', 'Each segment']], o.stackLabels || 'totals') : '')
     : '';
   const ageSel = spec.ageBands ? select('ageGroup', 'Group older plants', [['', 'No'], ['41', '41+'], ['51', '51+']], o.ageGroup || '') : '';
-  if (!items.length && !restore && !ageSel) return '';
   const html = items.map(([key, label, on]) => `<label class="chart-check"><input type="checkbox" data-option="${key}"${on ? ' checked' : ''}> ${label}</label>${key === 'values' ? selects : ''}`).join('');
-  return `<div class="chart-display chart-options">${ageSel}${html}${restore}</div>`;
+  return { menu: ageSel + html, restore };
 }
 
 // Automatic text and layout for a view, before any text the user typed.
@@ -988,10 +989,23 @@ export function renderChart(panel, spec) {
   const prepared = prepare({ ...resolveSpec(spec), editable: spec.editKey != null });
   const width = Math.min(chartWidth(panel), prepared.maxWidth || Infinity);
   const fig = buildFigure(prepared, width);
-  const legendHint = prepared.legend?.length ? ` · Click a legend name to rename it${prepared.hideable ? ', or its colour box to hide or show it' : ''}` : '';
-  const extraHint = `${AXIS_KINDS.has(prepared.kind) ? ' · Click an axis to hide it' : ''}${/data-v="1"/.test(fig.svg) ? ' · Click a value label to change its format' : ''}`;
-  const hint = `${spec.hint || 'Hover over the chart to see values'} · Click the title, subtitle or source line to edit it${legendHint}${extraHint}`;
-  panel.innerHTML = `<div class="chart-toolbar"><span class="chart-hint">${esc(hint)}</span>${edited ? '<button type="button" class="chart-reset">Reset text</button>' : ''}<button type="button" class="chart-export" data-format="png">Download PNG</button><button type="button" class="chart-export" data-format="svg">Download SVG</button></div>${displayControls(spec)}${rowOptionControls(spec)}${rankControls(spec)}${figureControls(spec, prepared, fig.svg)}<div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
+  // One line of help: what can be clicked in this particular figure.
+  const clickable = ['the title, subtitle or source', prepared.legend?.length && 'the legend', AXIS_KINDS.has(prepared.kind) && 'an axis', /data-v="1"/.test(fig.svg) && 'a value label'].filter(Boolean);
+  const hint = `${spec.hint || 'Hover for values'} · Click ${clickable.length > 1 ? `${clickable.slice(0, -1).join(', ')} or ${clickable.at(-1)}` : clickable[0]} to edit it`;
+  // One quiet row: how the chart is drawn on the left; options, reset and download on the right.
+  const fc = figureControls(spec, prepared, fig.svg);
+  const menu = (cls, label, body, open) => `<details class="chart-menu ${cls}"${open ? ' open' : ''}><summary>${label}</summary><div class="chart-menu-panel">${body}</div></details>`;
+  const options = fc.menu ? menu('chart-options-menu', 'Options', `<div class="chart-options">${fc.menu}</div>`, panel._optionsOpen) : '';
+  const download = menu('chart-download', 'Download', '<button type="button" class="chart-export" data-format="png">PNG image</button><button type="button" class="chart-export" data-format="svg">SVG (vector)</button>', false);
+  panel.innerHTML = `<div class="chart-toolbar">${displayControls(spec)}${rowOptionControls(spec)}${rankControls(spec)}<div class="chart-toolbar-end">${fc.restore}${edited ? '<button type="button" class="chart-reset">Reset text</button>' : ''}${options}${download}</div></div><p class="chart-hint">${esc(hint)}</p><div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
+  // Options stay open while choices are made (each change redraws the chart); menus close on Escape or a click elsewhere.
+  panel.querySelector('.chart-options-menu')?.addEventListener('toggle', (e) => { panel._optionsOpen = e.target.open; });
+  if (!panel._menusWired) {
+    panel._menusWired = true;
+    const closeAll = () => { panel.querySelectorAll('.chart-menu[open]').forEach((d) => { d.open = false; }); panel._optionsOpen = false; };
+    document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('.chart-menu') || !panel.contains(e.target)) closeAll(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAll(); });
+  }
   panel._chart = { spec, width, avail: chartWidth(panel) };
   const svg = panel.querySelector('svg'), layer = svg.querySelector('.hover-layer'), tooltip = panel.querySelector('.gem-tooltip');
   if (prepared.maxWidth) svg.style.maxWidth = `${width}px`;
@@ -1084,7 +1098,7 @@ export function renderChart(panel, spec) {
   });
   panel.querySelectorAll('.chart-export').forEach((button) => button.addEventListener('click', async () => {
     button.disabled = true;
-    try { await exportChart(resolveSpec(spec), width, button.dataset.format); } finally { button.disabled = false; }
+    try { await exportChart(resolveSpec(spec), width, button.dataset.format); } finally { button.disabled = false; button.closest('details')?.removeAttribute('open'); }
   }));
   if (!observed.has(panel)) {
     let timer;

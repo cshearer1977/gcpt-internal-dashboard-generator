@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS} from './charts.js?v=20261204.40';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.40';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.41';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.41';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.40',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.41',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -151,10 +151,39 @@ async function renderView(){
 function draw(data){
   lastViewData=data;
   if(data.error){$('#summary-cards').replaceChildren();$('#chart-panel').innerHTML=`<div class="empty-state">${data.error}</div>`;$('#table-panel').innerHTML='';return;}
-  const cards=$('#summary-cards');cards.replaceChildren();
-  (data.cards||[]).forEach(card=>{const d=document.createElement('div');d.className='summary-card';d.innerHTML=`<small>${card.label}</small><strong>${card.value}</strong>`;cards.append(d);});
+  drawCards(data);
   drawBars(data);drawTable(data.columns||[],data.rows||[]);
 }
+// Summary cards: a name (with its chart colour where it has one), the figure, and what it measures.
+// Multi-series views build theirs from the chart data so they match the figure exactly.
+function drawCards(data){
+  const box=$('#summary-cards');box.replaceChildren();
+  const rows=data.chart||[],series=data.series||[];let cards;
+  if(data.chartType==='multi-line'&&rows.length&&series.length){
+    const spec=chartSpec(data),span=spanLabel(rows),unit=rows[0].unit||'';
+    const signed=v=>`${v>0?'+':v<0?'−':''}${formatValue(Math.abs(v))}${unit?` ${unit}`:''}`;
+    if(spec.measureOf){
+      // Region panels: each region's net change over the span.
+      const geos=[...new Set(series.map(s=>spec.measureOf[s].geo))],colors=seriesColors(geos);
+      cards=geos.map(g=>({label:g,color:colors[g],value:signed(rows.reduce((t,r)=>t+(Number(r.values[`${g} · Net change`])||0),0)),detail:`Net change, ${span}`}));
+    }else if(['half_totals','status_changes'].includes(activeView)){
+      // Percent change from the first to the last period. Retirements are compared by size, so
+      // "up" means more retirements whichever way the chart draws them.
+      const colors=seriesColors(series,spec.colorScheme),ret=spec.retirementSeries==='all'?series:Array.isArray(spec.retirementSeries)?spec.retirementSeries:[];
+      cards=series.map(s=>{let a=Number(rows[0].values[s])||0,b=Number(rows.at(-1).values[s])||0;if(ret.includes(s)){a=Math.abs(a);b=Math.abs(b);}
+        const pct=a?(b-a)/Math.abs(a):null,value=pct===null?'—':Math.abs(pct)<0.0005?'No change':`${pct>0?'Up':'Down'} ${(Math.abs(pct)*100).toFixed(1)}%`;
+        return {label:s,color:colors[s],value,detail:`Change, ${span}`};});
+    }else{
+      const colors=seriesColors(series,spec.colorScheme);
+      cards=(data.cards||[]).map(c=>{const [head,...rest]=String(c.label).split(' · ');return {label:head,color:colors[head],value:c.value,detail:rest.length?capFirst(rest.join(' · ')):''};});
+    }
+  }else cards=(data.cards||[]).map(c=>{const [head,...rest]=String(c.label).split(' · ');return {label:head,value:c.value,detail:rest.length?capFirst(rest.join(' · ')):''};});
+  cards.forEach(c=>{const d=document.createElement('div');d.className='summary-card';const small=document.createElement('small');
+    if(c.color){const i=document.createElement('i');i.style.background=c.color;small.append(i);}
+    small.append(c.label);const strong=document.createElement('strong');strong.textContent=c.value;d.append(small,strong);
+    if(c.detail){const span=document.createElement('span');span.textContent=c.detail;d.append(span);}box.append(d);});
+}
+function capFirst(value){const s=String(value??'');return s?s.charAt(0).toUpperCase()+s.slice(1):s;}
 function sentence(value){const s=String(value??'').trim();return s?s.charAt(0).toUpperCase()+s.slice(1).toLowerCase():'';}
 function spanLabel(rows){if(!rows.length)return '';const a=String(rows[0].label),b=String(rows.at(-1).label);return a===b?a:`${a}–${b}`;}
 function tooltipTable(title,items,unit){return `<strong>${title}</strong>`+items.map(item=>`<div class="tip-row"><i style="background:${item.color}"></i><span>${item.name}</span><b>${formatValue(item.value)}${unit?` ${unit}`:''}</b></div>`).join('');}
