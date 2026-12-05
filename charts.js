@@ -40,13 +40,13 @@ const STATUS_COLORS = {
   'Operating + Mothballed': '#5d0e1e', 'All development': '#a93841', 'All proposed': '#df8182', 'Shelved + Cancelled': '#BECCCF',
 };
 // GEM Color Guide, "Positive, Negative, Neutral" for additions and retirements of dirty projects:
-// additions in the red ramp by stage, retirements and cancellations in the positive teal and blue,
+// additions in the red ramp by stage, retirements and cancellations in the guide's greys,
 // stalls in the neutral purple ramp.
 const CHANGE_COLORS = {
   'Newly operating': '#5d0e1e', 'Revived operation': '#7F142A',
   'Started construction': '#a93841', 'Resumed construction': '#CA4A50',
   'Proposal advanced': '#df8182', 'Permitted': '#df8182', 'Revived proposed': '#eaa5a3', 'Newly proposed': '#f6c9c6', 'New + Revived Proposed': '#f6c9c6',
-  'Retired': '#016B83', 'Cancelled': '#099ED8',
+  'Retired': '#6e8c91', 'Cancelled': '#BECCCF', // GEM greys: retired darker, cancelled lighter
   'Mothballed': '#412e7a', 'Suspended construction': '#6c51bd', 'Shelved': '#9d88dd', 'Proposal regressed': '#cec3ee',
 };
 // Combustion technology (age profiles): the fossil red ramp by efficiency, darkest for the least
