@@ -481,6 +481,33 @@ function hbarPlot(spec, x0, y0, w) {
   return { height: rows.length * rowH + 10, svg, hover, unit };
 }
 
+// Country rankings, Bars in a grid: one panel per status with its own top N, ranked bars in the
+// status color, the panel's status as its heading and a quiet line for the countries left out.
+function rankGridPlot(spec, x0, y0, w) {
+  const panels = spec.rankPanels, n = panels.length;
+  const cols = n === 3 ? 3 : n <= 4 ? 2 : 3, gapX = 44, gapY = 30;
+  const cw = (w - gapX * (cols - 1)) / cols, head = 28;
+  let svg = '', y = y0;
+  const regions = [], bands = [];
+  for (let r = 0; r * cols < n; r++) {
+    const row = panels.slice(r * cols, r * cols + cols);
+    const drawn = row.map((p, c) => {
+      const cx = x0 + c * (cw + gapX);
+      const sub = hbarPlot({ ...spec, kind: 'hbar', rows: p.rows.map((x) => ({ ...x, value: x.values[p.name], color: spec.colors[p.name] })), activeSeries: [p.name] }, cx, y + head, cw);
+      return { p, cx, sub };
+    });
+    const rowH = Math.max(...drawn.map((d) => d.sub.height));
+    drawn.forEach(({ p, cx, sub }) => {
+      svg += `<text class="t-label" x="${r1(cx)}" y="${y + 18}" style="font-family:'${HEAD}',sans-serif;font-size:16px;font-weight:700">${esc(p.name)}</text>`;
+      svg += sub.svg;
+      if (p.restNote) svg += `<text class="t-axis" x="${r1(cx)}" y="${r1(y + head + rowH + 14)}" style="font-size:14px;fill:#5b6b73">${esc(p.restNote)}</text>`;
+      sub.hover.regions.forEach((reg, i) => { regions.push(reg); bands.push(sub.hover.band(i)); });
+    });
+    y += head + rowH + (panels.some((p) => p.restNote) ? 22 : 0) + gapY;
+  }
+  return { height: y - y0 - gapY, svg, hover: { regions, band: (i) => bands[i] }, unit: spec.unit };
+}
+
 // Ranking table drawn as part of the figure: periods side by side, top N rows each, then a
 // "Remaining k countries" row giving the value and global share of everyone not shown.
 function rankTablePlot(spec, x0, y0, w) {
@@ -643,7 +670,7 @@ function gridPlot(spec, x0, y0, w) {
   return { height: y - y0 + rowH, svg, hover };
 }
 
-const PLOTS = { grid: gridPlot, 'rank-table': rankTablePlot, lines: linePlot, bar: columnPlot, mixed: columnPlot, 'stacked-v': columnPlot, grouped: columnPlot, hbar: hbarPlot, 'stacked-h': hbarPlot };
+const PLOTS = { grid: gridPlot, 'rank-table': rankTablePlot, 'rank-grid': rankGridPlot, lines: linePlot, bar: columnPlot, mixed: columnPlot, 'stacked-v': columnPlot, grouped: columnPlot, hbar: hbarPlot, 'stacked-h': hbarPlot };
 
 // ---------- figure frame ----------
 
@@ -827,6 +854,9 @@ function rowOptionControls(spec) {
 const rankTopN = new Map(); // editKey -> n
 const rankPeriod = new Map(); // editKey -> 'both' or the index of the one period to show
 const rankShow = new Map(); // editKey -> 'table' | 'bars'
+const rankLayout = new Map(); // editKey -> 'stacked' | 'grid' (Bars with several statuses)
+const rankCanGrid = (spec) => (spec.ranking.periods[0]?.panels?.length || 0) > 1;
+const rankAsGrid = (spec) => rankAsBars(spec) && rankCanGrid(spec) && rankLayout.get(spec.editKey) === 'grid';
 const rankAsBars = (spec) => rankShow.get(spec.editKey) === 'bars';
 function chosenPeriod(spec) {
   const choice = rankPeriod.get(spec.editKey), periods = spec.ranking.periods;
@@ -844,6 +874,24 @@ function rankBars(spec, choice, n) {
   const restNote = rest.length && restShare > 0
     ? `The remaining ${formatValue(restShare * 100, restShare < 0.01 ? 1 : 0)}% of ${noun === 'capacity' ? 'capacity' : noun} is spread across ${rest.length} ${rest.length === 1 ? 'country' : 'countries'}.`
     : '';
+  if (rankAsGrid(spec)) {
+    // One panel per status, each its own top N on its own scale; no stacking, so nothing is split.
+    // Panels follow the pipeline order the colors come from (Operating, Construction, …).
+    const order = (SCHEME_ORDER[spec.colorScheme] || []).map((x) => x.toLowerCase()), at = (name) => { const i = order.indexOf(String(name).toLowerCase()); return i < 0 ? order.length : i; };
+    const panels = [...period.panels].sort((a, b) => at(a.name) - at(b.name)).map((p) => {
+      const cum = parseFloat(String(p.items[n - 1]?.cumulative ?? '').replace('%', '')), others = p.items.length - Math.min(n, p.items.length);
+      return { name: p.name, rows: p.items.slice(0, n).map((x) => ({ label: x.country, values: { [p.name]: x.value } })), restNote: others > 0 && Number.isFinite(cum) ? `Other ${others} ${others === 1 ? 'country' : 'countries'}: ${formatValue(Math.max(0, 100 - cum), 0)}% of the global total` : '' };
+    });
+    return {
+      ...spec, kind: 'rank-grid', series: panels.map((p) => p.name), seriesBase: undefined, rankPanels: panels, topN: n,
+      rows: panels.flatMap((p) => p.rows),
+      title: String(spec.title).replaceAll('{n}', n),
+      subtitle: [period.label, spec.ranking.subtitleTail, noun === 'capacity' && spec.unit, 'Each status on its own scale'].filter(Boolean).join(' · '),
+      source: String(spec.source || '').replace('Shares are of the global total in each period.', '').replace(/“[^”]*” (is|are) calculated by subtracting[^.]*\./, '').replace(/\s{2,}/g, ' ').trim(),
+      maxWidth: panels.length === 2 ? 1100 : 1280,
+      filename: `${spec.filename || 'gem-chart'}-top-${n}-grid-${String(period.label).toLowerCase().replace(/\s+/g, '-')}`,
+    };
+  }
   const series = spec.series?.length ? spec.series : ['value'];
   const source = String(spec.source || '').replace('Shares are of the global total in each period.', restNote).replace(/\s{2,}/g, ' ').trim();
   return {
@@ -881,6 +929,10 @@ function rankControls(spec) {
   const n = rankTopN.get(spec.editKey) || spec.defaultTop || 10, choice = chosenPeriod(spec), periods = spec.ranking.periods;
   const bars = rankAsBars(spec);
   let html = `<div class="chart-display"><span class="chart-display-label">Show as</span><div class="chart-seg"><button type="button" data-rankshow="table" class="${bars ? '' : 'active'}">Table</button><button type="button" data-rankshow="bars" class="${bars ? 'active' : ''}">Bars</button></div><span class="chart-display-label">Show top</span><div class="chart-seg">${(spec.topOptions || [5, 10, 15, 20, 25]).map((k) => `<button type="button" data-top="${k}" class="${k === n ? 'active' : ''}">${k}</button>`).join('')}</div>`;
+  if (bars && rankCanGrid(spec)) {
+    const grid = rankLayout.get(spec.editKey) === 'grid';
+    html += `<span class="chart-display-label">Layout</span><div class="chart-seg"><button type="button" data-ranklayout="stacked" class="${grid ? '' : 'active'}">Stacked</button><button type="button" data-ranklayout="grid" class="${grid ? 'active' : ''}">Grid</button></div>`;
+  }
   if (periods.length > 1) {
     html += `<span class="chart-display-label">Periods</span><div class="chart-seg">${bars ? '' : `<button type="button" data-period="both" class="${choice === 'both' ? 'active' : ''}">Both</button>`}${periods.map((p, i) => `<button type="button" data-period="${i}" class="${choice === i ? 'active' : ''}">${esc(p.label)}</button>`).join('')}</div>`;
   }
@@ -1117,6 +1169,10 @@ export function renderChart(panel, spec) {
   }));
   panel.querySelectorAll('.chart-display button[data-top]').forEach((button) => button.addEventListener('click', () => {
     rankTopN.set(spec.editKey, Number(button.dataset.top));
+    renderChart(panel, spec);
+  }));
+  panel.querySelectorAll('.chart-display button[data-ranklayout]').forEach((button) => button.addEventListener('click', () => {
+    rankLayout.set(spec.editKey, button.dataset.ranklayout);
     renderChart(panel, spec);
   }));
   panel.querySelectorAll('.chart-display button[data-rankshow]').forEach((button) => button.addEventListener('click', () => {

@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.57';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.57';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.58';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.58';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.57',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.58',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -360,6 +360,11 @@ function chartSpec(data){
       };
     }
     const rankP=rankPeriods();
+    if(data.rankMulti){
+      // Grid layout: each chosen status ranked on its own (unsplit values), one panel per status.
+      const m=data.rankMulti;
+      rankP.forEach((p,i)=>{const prefix=i===0?'p1':'p2';p.panels=m.names.map((name,j)=>({name,items:(m.results[j]||[]).filter(r=>r[`${prefix}_country`]).map(r=>({rank:r[`${prefix}_rank`],country:r[`${prefix}_country`],value:Number(r[`${prefix}_value`])||0,cumulative:r[`${prefix}_cumulative_share`]}))}));});
+    }
     if(data.rankMulti){
       // The table and CSV use the same split values as the chart, ranked by the latest period's total.
       const last=rankP.at(-1),byC=new Map();
