@@ -255,7 +255,6 @@ elif view=='activity':
     d=pd.concat([d,permitted],ignore_index=True)
     d.loc[d.category.eq('Retired'),'value']=d.loc[d.category.eq('Retired'),'value'].abs()
     p=d.pivot_table(index='geography',columns='category',values='value',aggfunc='sum',fill_value=0).reindex(columns=categories,fill_value=0).reset_index().rename(columns={'geography':'country'})
-    
     if prefix:p['country']=p['country'].astype(str).str[len(prefix):]
     p['Total activity']=p[categories].sum(axis=1);p=p[p['Total activity']>0].sort_values(['Total activity','country'],ascending=[False,True]).reset_index(drop=True);p['rank']=p.index+1
     series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]

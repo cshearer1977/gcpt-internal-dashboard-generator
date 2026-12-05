@@ -1252,7 +1252,7 @@ export async function exportChart(spec, width, format = 'png') {
 // Searchable multi-select for the regional views. Regions and groups come first (Global, then
 // A–Z), then countries, then provinces and states. Typing filters the list (accents ignored),
 // Enter selects the first match, Reset returns to Global, and the list closes on Escape or a
-// click anywhere outside it. Selection logic and the 10-region cap stay in the app's own handler.
+// click anywhere outside it. Selection logic and the region cap (MAX_REGIONS) stay in the app's own handler.
 const normalizeName = (text) => String(text).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 let regionPickerWired = false;
 
