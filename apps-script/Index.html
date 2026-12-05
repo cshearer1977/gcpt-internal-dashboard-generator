@@ -308,6 +308,8 @@ const FONT_FILES = [
 ];
 
 // GEM categorical palette (colour-blind friendly): core five, then extended.
+// Most regions (and statuses or changes) that can be compared at once: a full 3 × 3 grid.
+const MAX_REGIONS = 9;
 const PALETTE = ['#016B83', '#FE4F2D', '#4A57A8', '#7F142A', '#65BD8B', '#099ED8', '#CA4A50', '#004F61', '#061F5F', '#8A9599'];
 // Fixed colours for categories that recur across views, so a category keeps its colour everywhere.
 const SEMANTIC = {
@@ -1546,6 +1548,8 @@ const normalizeName = (text) => String(text).normalize('NFD').replace(/[̀-ͯ]/g
 let regionPickerWired = false;
 
 function buildRegionOptions(geographies, countries = [], defaults = ['Global']) {
+  const label = document.querySelector('#multi-geography-wrap > span');
+  if (label) label.textContent = `Regions (up to ${MAX_REGIONS})`;
   const box = document.getElementById('multi-geography-options');
   const details = box?.closest('details');
   if (!box || !details) return;
@@ -1597,7 +1601,7 @@ function buildRegionOptions(geographies, countries = [], defaults = ['Global']) 
   const search = head.querySelector('.region-search');
   const updateStatus = () => {
     const n = box.querySelectorAll('.region-list input:checked').length;
-    status.textContent = `${n} of 10 selected`;
+    status.textContent = `${n} of ${MAX_REGIONS} selected`;
   };
   const filter = () => {
     const q = normalizeName(search.value.trim());
@@ -1641,12 +1645,12 @@ function buildRegionOptions(geographies, countries = [], defaults = ['Global']) 
   const wrap = details.closest('.multi-region-picker') || details;
   box.addEventListener('change', () => box.querySelector('.region-picker-status') && setTimeout(() => {
     const n = box.querySelectorAll('.region-list input:checked').length;
-    box.querySelector('.region-picker-status').textContent = `${n} of 10 selected`;
+    box.querySelector('.region-picker-status').textContent = `${n} of ${MAX_REGIONS} selected`;
   }));
   details.addEventListener('toggle', () => {
     const input = box.querySelector('.region-search'), state = box.querySelector('.region-picker-status');
     if (details.open) {
-      if (state) state.textContent = `${box.querySelectorAll('.region-list input:checked').length} of 10 selected`;
+      if (state) state.textContent = `${box.querySelectorAll('.region-list input:checked').length} of ${MAX_REGIONS} selected`;
       input?.focus();
     } else if (input && input.value) {
       input.value = '';
@@ -1729,7 +1733,7 @@ if (typeof document !== 'undefined') {
 // Bundled into the Apps Script page by tools/sync-apps-script-charts.mjs; keep it free of imports.
 
 const COMPARE_VIEWS = ['half_totals', 'status_changes'];
-const MAX_STATUSES = 9;
+const MAX_STATUSES = 9; // matches MAX_REGIONS in charts.js: a full 3 × 3 grid
 const compareState = {}; // view -> { mode: 'regions' | 'statuses', statuses: [raw status values] }
 let compareRerender = null;
 let compareView = null;
@@ -2262,7 +2266,7 @@ function updateTimeSeriesControls(){
   $('#unit-filter-wrap').hidden=!['half_totals','status_changes','additions_retirements','planned_retirements','country_compare','status_rank','activity','age','status_all','changes_all'].includes(activeView)||$('#filter-metric').value!=='capacity_mw';
 }
 ['#filter-geography','#filter-metric','#filter-plant-type','#filter-period','#filter-period2','#filter-activity-year','#filter-activity-scope','#filter-status','#filter-frequency','#filter-capacity-unit','#filter-start-period','#filter-end-period','#filter-start-year','#filter-end-year'].forEach(id=>$(id).addEventListener('change',()=>{updateTimeSeriesControls();renderView();}));
-$('#multi-geography-options').addEventListener('change',event=>{const selected=selectedGeographies();const max=9;if(selected.length>max){event.target.checked=false;alert(`Choose up to ${max} regions.`);return;}if(!selected.length){event.target.checked=true;return;}updateGeographySummary();renderView();});
+$('#multi-geography-options').addEventListener('change',event=>{const selected=selectedGeographies();const max=MAX_REGIONS;if(selected.length>max){event.target.checked=false;alert(`Choose up to ${max} regions.`);return;}if(!selected.length){event.target.checked=true;return;}updateGeographySummary();renderView();});
 
 async function renderView(){
   if(!metadata)return;const token=++latestRender;const params={view:activeView,geography:['additions_retirements','planned_retirements','age'].includes(activeView)?selectedGeographies()[0]:$('#filter-geography').value,geographies:['half_totals','status_changes','additions_retirements','planned_retirements','age'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],measures:['Added','Retired','Net change'],metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};

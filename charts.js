@@ -17,6 +17,8 @@ const FONT_FILES = [
 ];
 
 // GEM categorical palette (colour-blind friendly): core five, then extended.
+// Most regions (and statuses or changes) that can be compared at once: a full 3 × 3 grid.
+export const MAX_REGIONS = 9;
 export const PALETTE = ['#016B83', '#FE4F2D', '#4A57A8', '#7F142A', '#65BD8B', '#099ED8', '#CA4A50', '#004F61', '#061F5F', '#8A9599'];
 // Fixed colours for categories that recur across views, so a category keeps its colour everywhere.
 const SEMANTIC = {
@@ -1255,6 +1257,8 @@ const normalizeName = (text) => String(text).normalize('NFD').replace(/[̀-ͯ]/g
 let regionPickerWired = false;
 
 export function buildRegionOptions(geographies, countries = [], defaults = ['Global']) {
+  const label = document.querySelector('#multi-geography-wrap > span');
+  if (label) label.textContent = `Regions (up to ${MAX_REGIONS})`;
   const box = document.getElementById('multi-geography-options');
   const details = box?.closest('details');
   if (!box || !details) return;
@@ -1306,7 +1310,7 @@ export function buildRegionOptions(geographies, countries = [], defaults = ['Glo
   const search = head.querySelector('.region-search');
   const updateStatus = () => {
     const n = box.querySelectorAll('.region-list input:checked').length;
-    status.textContent = `${n} of 10 selected`;
+    status.textContent = `${n} of ${MAX_REGIONS} selected`;
   };
   const filter = () => {
     const q = normalizeName(search.value.trim());
@@ -1350,12 +1354,12 @@ export function buildRegionOptions(geographies, countries = [], defaults = ['Glo
   const wrap = details.closest('.multi-region-picker') || details;
   box.addEventListener('change', () => box.querySelector('.region-picker-status') && setTimeout(() => {
     const n = box.querySelectorAll('.region-list input:checked').length;
-    box.querySelector('.region-picker-status').textContent = `${n} of 10 selected`;
+    box.querySelector('.region-picker-status').textContent = `${n} of ${MAX_REGIONS} selected`;
   }));
   details.addEventListener('toggle', () => {
     const input = box.querySelector('.region-search'), state = box.querySelector('.region-picker-status');
     if (details.open) {
-      if (state) state.textContent = `${box.querySelectorAll('.region-list input:checked').length} of 10 selected`;
+      if (state) state.textContent = `${box.querySelectorAll('.region-list input:checked').length} of ${MAX_REGIONS} selected`;
       input?.focus();
     } else if (input && input.value) {
       input.value = '';
