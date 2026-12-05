@@ -427,8 +427,11 @@ function columnPlot(spec, x0, y0, w) {
   }
   const labels = rows.map((r) => String(r.label));
   if (!xOff) svg += labelIndices(labels, band).map((i) => `<text class="t-axis" x="${r1(cx(i))}" y="${top + h + 26}" text-anchor="middle">${esc(labels[i])}</text>`).join('') + axisHit(spec, 'x', left, top + h + 8, pw, 26);
+  // Optional x-axis title, centred under the labels (e.g. "Years" for age profiles).
+  const xTitleH = spec.xTitle && !xOff ? 24 : 0;
+  if (xTitleH) svg += `<text class="t-axis-title" x="${r1(left + pw / 2)}" y="${top + h + 50}" text-anchor="middle">${esc(spec.xTitle)}</text>`;
   const hover = { regions: rows.map((_, i) => ({ x: left + band * i, y: top, w: band, h })), band: (i) => ({ x: left + band * i, y: top, w: band, h }) };
-  return { height: 30 + (spec.topPad || 0) + h + 36, svg, hover };
+  return { height: 30 + (spec.topPad || 0) + h + 36 + xTitleH, svg, hover };
 }
 
 function hbarPlot(spec, x0, y0, w) {
@@ -552,17 +555,26 @@ function gridPlot(spec, x0, y0, w) {
   const keyItems = spec.panels ? shownSeries.map((x) => [x, 'box'])
     : spec.measureOf && spec.gridChart !== 'line' ? [['Added', 'box'], ['Retired', 'box'], ['Net change', 'line']].map(([m, shape]) => [groups[0]?.members.find((x) => spec.measureOf[x].measure === m), shape]).filter(([x]) => x)
     : [];
+  // Panels (age profiles) carry the key as one row across the whole grid, above the region names;
+  // region measures keep theirs under the first panel's title.
+  const keyAbove = !!spec.panels, keyWidth = keyAbove ? w : cw;
   const keyLayout = [];
   { let kx = 0, line = 0;
     keyItems.forEach(([x, shape]) => {
       const iw = (shape === 'box' ? 15 : 20) + textWidth(keyName(x), 13, 600);
-      if (kx > 0 && kx + iw > cw) { kx = 0; line += 1; }
+      if (kx > 0 && kx + iw > keyWidth) { kx = 0; line += 1; }
       keyLayout.push({ x, shape, dx: kx, line });
       kx += iw + 14;
     });
   }
   const keyLines = keyLayout.length ? keyLayout.at(-1).line + 1 : 0;
+  const drawKey = (kx0, ky0) => keyLayout.map(({ x, shape, dx, line: ln }) => {
+    const c = spec.colors[x], kx = kx0 + dx, ky = ky0 + 18 * ln;
+    return (shape === 'box' ? `<rect x="${r1(kx)}" y="${ky}" width="11" height="11" fill="${c}"/>` : `<line x1="${r1(kx)}" x2="${r1(kx + 16)}" y1="${ky + 5.5}" y2="${ky + 5.5}" stroke="${c}" stroke-width="2.5"/>`)
+      + `<text class="t-key" x="${r1(kx + (shape === 'box' ? 15 : 20))}" y="${ky + 10}">${esc(keyName(x))}</text>`;
+  }).join('');
   let svg = '', y = y0, rowH = 0;
+  if (keyAbove && keyLines) { svg += drawKey(x0, y0 + 2); y = y0 + 18 * keyLines + 16; }
   const cells = [];
   groups.forEach(({ key: s, title: groupTitle, members, rows: rowsOf }, k) => {
     const col = k % cols;
@@ -578,15 +590,12 @@ function gridPlot(spec, x0, y0, w) {
         ...spec, kind: line ? 'lines' : 'stacked-v', series: members, activeSeries: members, markers: [], seriesLabels, rows: rowsOf || spec.rows,
         overlaySeries: line || !spec.measureOf ? [] : members.filter((m) => spec.measureOf[m].measure === 'Net change'),
         plotHeight: spec.cellPlotHeight || (cols === 3 ? 150 : 180), yDomain: domain, hideYTitle: true, tickCount: 4, showValues: false,
-        topPad: keyLines ? 12 + 18 * keyLines : 0,
+        topPad: keyLines && !keyAbove ? 12 + 18 * keyLines : 0,
+        xTitle: k + cols >= n ? spec.xTitle : undefined, // only panels with nothing below them carry the axis title
       };
       const plot = (line ? linePlot : columnPlot)(sub, cx, y, cw);
       svg += plot.svg;
-      if (k === 0) keyLayout.forEach(({ x, shape, dx, line: ln }) => {
-        const c = spec.colors[x], kx = cx + dx, ky = y + 18 * ln;
-        svg += shape === 'box' ? `<rect x="${r1(kx)}" y="${ky + 29}" width="11" height="11" fill="${c}"/>` : `<line x1="${r1(kx)}" x2="${r1(kx + 16)}" y1="${ky + 34.5}" y2="${ky + 34.5}" stroke="${c}" stroke-width="2.5"/>`;
-        svg += `<text class="t-key" x="${r1(kx + (shape === 'box' ? 15 : 20))}" y="${ky + 39}">${esc(keyName(x))}</text>`;
-      });
+      if (k === 0 && !keyAbove) svg += drawKey(cx, y + 29);
       cells.push({ ...plot.hover, members, rows: rowsOf });
       rowH = Math.max(rowH, plot.height);
       return;

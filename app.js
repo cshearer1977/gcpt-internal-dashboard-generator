@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.42';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.42';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.43';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.43';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.42',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.43',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -281,9 +281,9 @@ function chartSpec(data){
     const isAge=view==='age';
     spec={...base,kind:isAge?'stacked-v':'stacked-h',rows,toggle:true,toggleKey:view,
       tooltip:(i,p)=>{const r=p.rows[i],items=p.activeSeries.filter(s=>Number(r.values[s])).map(s=>({name:s,value:r.values[s],color:p.colors[s]}));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);return tooltipTable(`${r.label}${isAge?' years':''}`,items,unit)+`<div class="tip-total">Total <b>${formatValue(total)} ${unit}</b></div>`;}};
-    if(isAge){spec.title=`Age profile of ${statusText.toLowerCase()} coal ${noun}`;spec.subtitle=[geos[0]||geo,plantText,'By plant age (years) and combustion technology'];spec.yTitle=unit;spec.ageBands=true;
+    if(isAge){spec.title=`Age profile of ${statusText.toLowerCase()} coal ${noun}`;spec.subtitle=[geos[0]||geo,plantText,'By plant age and combustion technology'];spec.yTitle=unit;spec.xTitle='Years';spec.ageBands=true;
       // Several regions: one age profile panel per region, technologies coloured the same in every panel.
-      if(data.panels){const names=data.panels.map(p=>p.title);spec={...spec,panels:data.panels,displayModes:true,forceGrid:true,noLegend:true,subtitle:[names.length<=4?names.join(', '):`${names.length} regions`,plantText,'By plant age (years) and combustion technology']};}}
+      if(data.panels){const names=data.panels.map(p=>p.title);spec={...spec,panels:data.panels,displayModes:true,forceGrid:true,noLegend:true,subtitle:[names.length<=4?names.join(', '):`${names.length} regions`,plantText,'By plant age and combustion technology']};}}
     else{
       // Activity by country, by region, or by province/state within China, India or the US.
       const scopeValue=$('#filter-activity-scope').value,sub={china_provinces:['China','province','provinces'],india_states:['India','state','states'],us_states:['United States','state','states']}[scopeValue];
