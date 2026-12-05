@@ -1192,6 +1192,14 @@ function applyRowOptions(spec) {
     note = `Showing the top ${spec.limit} of ${rows.length} ${spec.limitNoun || 'rows'} by ${filtered ? 'activity in the categories shown' : 'total activity'}${hide ? `, excluding ${names}` : ''}; the table lists all.`;
     rows = rows.slice(0, spec.limit);
   } else if (hide) note = `${names} are excluded from the chart; the table lists all.`;
+  // Retirements drawn as negative: the rows shown are still the most active overall, but they are
+  // ordered by the right-hand side (development) first, then by retirements, so places with only
+  // retirements sit at the bottom rather than among the developers.
+  if (spec.sortByActive && spec.series?.length) {
+    const hidden = hiddenSeries.get(spec.toggleKey) || new Set(), shown = spec.series.filter((x) => !hidden.has(x));
+    const pos = (r) => shown.reduce((t, x) => t + Math.max(Number(r.values[x]) || 0, 0), 0), neg = (r) => shown.reduce((t, x) => t - Math.min(Number(r.values[x]) || 0, 0), 0);
+    if (rows.some((r) => neg(r) > 0)) rows = rows.map((r, i) => [r, pos(r), neg(r), i]).sort((a, b) => b[1] - a[1] || b[2] - a[2] || a[3] - b[3]).map(([r]) => r);
+  }
   s.rows = rows;
   if (note) s.source = appendNote(spec.source, note);
   return s;
