@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.55';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.55';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.56';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.56';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.55',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.56',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -341,6 +341,7 @@ function chartSpec(data){
     const pct=s=>(parseFloat(String(s??'').replace('%',''))||0)/100;
     let names=[statusText],side=prefix=>(data.rows||[]).filter(r=>r[`${prefix}_country`]).map(r=>({rank:r[`${prefix}_rank`],country:r[`${prefix}_country`],value:Number(r[`${prefix}_value`])||0,values:{[statusText]:Number(r[`${prefix}_value`])||0},shareNum:pct(r[`${prefix}_share`]),share:r[`${prefix}_share`],cumulative:r[`${prefix}_cumulative_share`]}));
     let rankBase=null,rankNote='';
+    const rankPeriods=()=>(p1===p2?[p1]:[p1,p2]).map((p,i)=>({label:releaseLabel(p),items:side(i===0?'p1':'p2')}));
     if(data.rankMulti){
       // Several statuses: merge each status's ranking by country, split nested statuses (e.g. All
       // development with Construction) so nothing is counted twice, and rank by the combined total.
@@ -358,9 +359,19 @@ function chartSpec(data){
         let cum=0;return items.map((x,k)=>{cum+=x.shareNum;return {...x,rank:k+1,share:`${(x.shareNum*100).toFixed(1)}%`,cumulative:`${(cum*100).toFixed(1)}%`};});
       };
     }
+    const rankP=rankPeriods();
+    if(data.rankMulti){
+      // The table and CSV use the same split values as the chart, ranked by the latest period's total.
+      const last=rankP.at(-1),byC=new Map();
+      rankP.forEach((p,i)=>p.items.forEach(x=>{if(!byC.has(x.country))byC.set(x.country,{country:x.country});const r=byC.get(x.country);
+        names.forEach(n=>{r[`p${i}|${n}`]=Number(x.values[n])||0;});r[`p${i}|total`]=x.value;r[`p${i}|share`]=x.share;}));
+      const lastRank=new Map(last.items.map(x=>[x.country,x.rank]));
+      data.rows=[...byC.values()].map(r=>({rank:lastRank.get(r.country)??'',...r})).sort((x,y)=>(Number(y[`p${rankP.length-1}|total`])||0)-(Number(x[`p${rankP.length-1}|total`])||0));
+      data.columns=[{key:'rank',label:`${last.label} rank`,numeric:true},{key:'country',label:'Country'},...rankP.flatMap((p,i)=>[...names.map(n=>({key:`p${i}|${n}`,label:`${p.label} ${n}`,numeric:true})),{key:`p${i}|total`,label:`${p.label} total`,numeric:true},{key:`p${i}|share`,label:`${p.label} global share`}])];
+    }
     spec={...base,kind:'rank-table',rows:[],unit:valueUnit,valueLabel:metric==='capacity_mw'?`Capacity (${valueUnit})`:sentence(noun),
       // Periods are named by GCPT release (H1 2026 = July 2026, H2 2026 = January 2027).
-      ranking:{periods:(p1===p2?[p1]:[p1,p2]).map((p,i)=>({label:releaseLabel(p),items:side(i===0?'p1':'p2')})),subtitleTail:plantText},topOptions:[5,10,15,20,25],defaultTop:10,
+      ranking:{periods:rankP,subtitleTail:plantText},topOptions:[5,10,15,20,25],defaultTop:10,
       hint:'Choose how many countries and which periods to show; the table below lists all of them',
       title:`Top {n} countries by ${data.rankMulti?listJoin(data.rankMulti.names).toLowerCase():statusText.toLowerCase()} coal ${noun}`,subtitle:[p1===p2?releaseLabel(p1):`${releaseLabel(p1)} and ${releaseLabel(p2)}`,plantText],
       // Bars (Show as) or several statuses: ranked horizontal bars, one segment per status.
@@ -387,7 +398,7 @@ function drawBars(data){
   const ranking=activeView==='status_rank';
   if(type==='none'&&!ranking){panel.hidden=true;panel.innerHTML='';return;}
   panel.hidden=false;
-  if(ranking?!(data.rows||[]).length:!(data.chart||[]).length){panel.innerHTML='<div class="empty-state">No chart data for this selection.</div>';return;}
+  if(ranking?!(data.rows||[]).length&&!data.rankMulti:!(data.chart||[]).length){panel.innerHTML='<div class="empty-state">No chart data for this selection.</div>';return;}
   renderChart(panel,chartSpec(data));
 }
 function drawTable(columns,rows){const panel=$('#table-panel');if(!rows.length){panel.innerHTML='<div class="empty-state">No rows match this selection.</div>';return;}const heading=activeView==='status_rank'?'Country rankings':'Data table';panel.innerHTML=`<h3>${heading}</h3><table><thead><tr>`+columns.map(c=>`<th>${c.label}</th>`).join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+columns.map(c=>{const value=row[c.key],display=activeView==='status_all'&&c.key==='category'?statusLabel(value):(value??'');return `<td>${c.numeric?(value==null||value===''?'':formatNumber(value)):display}</td>`;}).join('')+'</tr>').join('')+'</tbody></table>';}

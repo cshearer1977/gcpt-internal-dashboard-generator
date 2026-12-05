@@ -352,28 +352,14 @@ async function plantGridQuery(params, query, status, geos) {
 }
 
 // Country rankings with several statuses: the ranking query once per status. The app merges them by
-// country (and splits nested statuses) to draw stacked bars; the table lists each status per period.
+// country, splits nested statuses so nothing is counted twice, and builds both the chart and the
+// table rows from those split values.
 async function rankStatusesQuery(params, query, statuses) {
   const run = await runEach(params, query, statuses, params.geographies);
   if (run.failed) return run.failed;
   if (run.superseded) return null;
-  const { results } = run, names = statuses.map(compareStatusName), first = results[0];
-  const periods = [['p1', params.period], ['p2', params.period2]].filter(([, p], i) => i === 0 || p !== params.period);
-  const byCountry = new Map();
-  results.forEach((r, j) => (r.rows || []).forEach((row) => periods.forEach(([prefix]) => {
-    const c = row[`${prefix}_country`];
-    if (!c) return;
-    if (!byCountry.has(c)) byCountry.set(c, { country: c });
-    byCountry.get(c)[`${prefix}|${names[j]}`] = Number(row[`${prefix}_value`]) || 0;
-  })));
-  const last = periods.at(-1)[0], total = (r, prefix) => names.reduce((t, n) => t + (r[`${prefix}|${n}`] || 0), 0);
-  const rows = [...byCountry.values()].sort((a, b) => total(b, last) - total(a, last));
-  return {
-    ...first, cards: [],
-    columns: [{ key: 'country', label: 'Country' }, ...periods.flatMap(([prefix, p]) => names.map((n) => ({ key: `${prefix}|${n}`, label: `${p} ${n}`, numeric: true })))],
-    rows,
-    rankMulti: { statuses, names, results: results.map((r) => r.rows || []) },
-  };
+  const { results } = run;
+  return { ...results[0], cards: [], columns: [], rows: [], rankMulti: { statuses, names: statuses.map(compareStatusName), results: results.map((r) => r.rows || []) } };
 }
 
 // One region × several statuses, merged into the multi-region shape (one series per status).
