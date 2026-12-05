@@ -826,13 +826,43 @@ function rowOptionControls(spec) {
 // Country rankings figure: how many countries to show (title template uses {n}).
 const rankTopN = new Map(); // editKey -> n
 const rankPeriod = new Map(); // editKey -> 'both' or the index of the one period to show
+const rankShow = new Map(); // editKey -> 'table' | 'bars'
+const rankAsBars = (spec) => rankShow.get(spec.editKey) === 'bars';
 function chosenPeriod(spec) {
-  const choice = rankPeriod.get(spec.editKey);
-  return spec.ranking.periods.length > 1 && Number.isInteger(choice) && spec.ranking.periods[choice] ? choice : 'both';
+  const choice = rankPeriod.get(spec.editKey), periods = spec.ranking.periods;
+  if (periods.length > 1 && Number.isInteger(choice) && periods[choice]) return choice;
+  return rankAsBars(spec) ? periods.length - 1 : 'both'; // bars show one period, the latest by default
+}
+// Bars: the top N countries as ranked horizontal bars, one segment per status, for one period. The
+// source note says how much of the global total the countries left out hold.
+function rankBars(spec, choice, n) {
+  const period = spec.ranking.periods[choice], items = period.items, top = items.slice(0, n), rest = items.slice(n);
+  // Same as the table's "Remaining" row: whatever the top N don't hold of the global total.
+  const cum = parseFloat(String(top.at(-1)?.cumulative ?? '').replace('%', ''));
+  const restShare = Number.isFinite(cum) ? Math.max(0, 1 - cum / 100) : rest.reduce((t, x) => t + (Number(x.shareNum) || 0), 0);
+  const noun = spec.rankNoun || 'capacity';
+  const restNote = rest.length && restShare > 0
+    ? `The remaining ${formatValue(restShare * 100, restShare < 0.01 ? 1 : 0)}% of ${noun === 'capacity' ? 'capacity' : noun} is spread across ${rest.length} ${rest.length === 1 ? 'country' : 'countries'}.`
+    : '';
+  const series = spec.series?.length ? spec.series : ['value'];
+  const source = String(spec.source || '').replace('Shares are of the global total in each period.', restNote).replace(/\s{2,}/g, ' ').trim();
+  return {
+    ...spec, kind: 'stacked-h', series, topN: n,
+    rows: top.map((x) => ({ label: x.country, values: x.values || { [series[0]]: x.value } })),
+    title: String(spec.title).replaceAll('{n}', n),
+    // Bars have no value axis, so the subtitle carries the unit.
+    subtitle: [period.label, spec.ranking.subtitleTail, noun === 'capacity' && spec.unit].filter(Boolean).join(' · '),
+    source, maxWidth: 860,
+    filename: `${spec.filename || 'gem-chart'}-top-${n}-bars-${String(period.label).toLowerCase().replace(/\s+/g, '-')}`,
+  };
 }
 function applyRanking(spec) {
   if (spec.kind !== 'rank-table') return spec;
   const choice = chosenPeriod(spec);
+  if (rankAsBars(spec)) {
+    const n = Math.min(rankTopN.get(spec.editKey) || spec.defaultTop || 10, Math.max(1, spec.ranking.periods[choice].items.length));
+    return rankBars(spec, choice, n);
+  }
   const periods = choice === 'both' ? spec.ranking.periods : [spec.ranking.periods[choice]];
   const longest = Math.max(1, ...periods.map((p) => p.items.length));
   const n = Math.min(rankTopN.get(spec.editKey) || spec.defaultTop || 10, longest);
@@ -849,9 +879,10 @@ function applyRanking(spec) {
 function rankControls(spec) {
   if (spec.kind !== 'rank-table') return '';
   const n = rankTopN.get(spec.editKey) || spec.defaultTop || 10, choice = chosenPeriod(spec), periods = spec.ranking.periods;
-  let html = `<div class="chart-display"><span class="chart-display-label">Show top</span><div class="chart-seg">${(spec.topOptions || [5, 10, 15, 20, 25]).map((k) => `<button type="button" data-top="${k}" class="${k === n ? 'active' : ''}">${k}</button>`).join('')}</div>`;
+  const bars = rankAsBars(spec);
+  let html = `<div class="chart-display"><span class="chart-display-label">Show as</span><div class="chart-seg"><button type="button" data-rankshow="table" class="${bars ? '' : 'active'}">Table</button><button type="button" data-rankshow="bars" class="${bars ? 'active' : ''}">Bars</button></div><span class="chart-display-label">Show top</span><div class="chart-seg">${(spec.topOptions || [5, 10, 15, 20, 25]).map((k) => `<button type="button" data-top="${k}" class="${k === n ? 'active' : ''}">${k}</button>`).join('')}</div>`;
   if (periods.length > 1) {
-    html += `<span class="chart-display-label">Periods</span><div class="chart-seg"><button type="button" data-period="both" class="${choice === 'both' ? 'active' : ''}">Both</button>${periods.map((p, i) => `<button type="button" data-period="${i}" class="${choice === i ? 'active' : ''}">${esc(p.label)}</button>`).join('')}</div>`;
+    html += `<span class="chart-display-label">Periods</span><div class="chart-seg">${bars ? '' : `<button type="button" data-period="both" class="${choice === 'both' ? 'active' : ''}">Both</button>`}${periods.map((p, i) => `<button type="button" data-period="${i}" class="${choice === i ? 'active' : ''}">${esc(p.label)}</button>`).join('')}</div>`;
   }
   return `${html}</div>`;
 }
@@ -1086,6 +1117,11 @@ export function renderChart(panel, spec) {
   }));
   panel.querySelectorAll('.chart-display button[data-top]').forEach((button) => button.addEventListener('click', () => {
     rankTopN.set(spec.editKey, Number(button.dataset.top));
+    renderChart(panel, spec);
+  }));
+  panel.querySelectorAll('.chart-display button[data-rankshow]').forEach((button) => button.addEventListener('click', () => {
+    rankShow.set(spec.editKey, button.dataset.rankshow);
+    if (button.dataset.rankshow === 'bars' && rankPeriod.get(spec.editKey) === 'both') rankPeriod.delete(spec.editKey);
     renderChart(panel, spec);
   }));
   panel.querySelectorAll('.chart-display button[data-period]').forEach((button) => button.addEventListener('click', () => {

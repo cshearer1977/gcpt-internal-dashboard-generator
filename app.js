@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.54';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.54';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.55';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.55';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.54',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.55',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -338,13 +338,36 @@ function chartSpec(data){
       if(!sub)spec.exclude={names:['China','India'],label:'Hide China and India'};}
   }else if(view==='status_rank'){
     const valueUnit=metric==='capacity_mw'?($('#filter-capacity-unit').value==='gw'?'GW':'MW'):noun;
-    const side=prefix=>(data.rows||[]).filter(r=>r[`${prefix}_country`]).map(r=>({rank:r[`${prefix}_rank`],country:r[`${prefix}_country`],value:Number(r[`${prefix}_value`])||0,share:r[`${prefix}_share`],cumulative:r[`${prefix}_cumulative_share`]}));
+    const pct=s=>(parseFloat(String(s??'').replace('%',''))||0)/100;
+    let names=[statusText],side=prefix=>(data.rows||[]).filter(r=>r[`${prefix}_country`]).map(r=>({rank:r[`${prefix}_rank`],country:r[`${prefix}_country`],value:Number(r[`${prefix}_value`])||0,values:{[statusText]:Number(r[`${prefix}_value`])||0},shareNum:pct(r[`${prefix}_share`]),share:r[`${prefix}_share`],cumulative:r[`${prefix}_cumulative_share`]}));
+    let rankBase=null,rankNote='';
+    if(data.rankMulti){
+      // Several statuses: merge each status's ranking by country, split nested statuses (e.g. All
+      // development with Construction) so nothing is counted twice, and rank by the combined total.
+      const m=data.rankMulti,members=statusMembers({statuses:m.statuses,names:m.names});names=m.names;
+      side=prefix=>{
+        const byC=new Map(),totals={};
+        m.results.forEach((rs,j)=>rs.forEach(r=>{const c=r[`${prefix}_country`];if(!c)return;const v=Number(r[`${prefix}_value`])||0,sh=pct(r[`${prefix}_share`]);
+          if(!byC.has(c))byC.set(c,Object.fromEntries(m.names.map(n=>[n,0])));byC.get(c)[m.names[j]]=v;if(sh>0&&totals[m.names[j]]==null)totals[m.names[j]]=v/sh;}));
+        let rowsP=[...byC].map(([c,values])=>({label:c,values})),globalRow={label:'Global',values:Object.fromEntries(m.names.map(n=>[n,totals[n]||0]))};
+        const st=partitionStructure(m.names,[...rowsP,globalRow],members,'statuses');
+        if(st.blocked)rankNote=st.blocked.replace('Stacked and combined bars are unavailable because','Totals may double count:');
+        if(st.stack){rankNote=st.stack.note;rankBase=Object.fromEntries(st.stack.series.map((n,k)=>[n,st.stack.base[k]]));names=st.stack.series;rowsP=st.stack.rows.slice(0,-1).map((r,k)=>({label:rowsP[k].label,values:r.values}));globalRow=st.stack.rows.at(-1);}
+        const global=Object.values(globalRow.values).reduce((t,v)=>t+(Number(v)||0),0);
+        const items=rowsP.map(r=>{const value=Object.values(r.values).reduce((t,v)=>t+(Number(v)||0),0);return {country:r.label,value,values:r.values,shareNum:global?value/global:0};}).filter(x=>x.value>0).sort((x,y)=>y.value-x.value);
+        let cum=0;return items.map((x,k)=>{cum+=x.shareNum;return {...x,rank:k+1,share:`${(x.shareNum*100).toFixed(1)}%`,cumulative:`${(cum*100).toFixed(1)}%`};});
+      };
+    }
     spec={...base,kind:'rank-table',rows:[],unit:valueUnit,valueLabel:metric==='capacity_mw'?`Capacity (${valueUnit})`:sentence(noun),
       // Periods are named by GCPT release (H1 2026 = July 2026, H2 2026 = January 2027).
       ranking:{periods:(p1===p2?[p1]:[p1,p2]).map((p,i)=>({label:releaseLabel(p),items:side(i===0?'p1':'p2')})),subtitleTail:plantText},topOptions:[5,10,15,20,25],defaultTop:10,
       hint:'Choose how many countries and which periods to show; the table below lists all of them',
-      title:`Top {n} countries by ${statusText.toLowerCase()} coal ${noun}`,subtitle:[p1===p2?releaseLabel(p1):`${releaseLabel(p1)} and ${releaseLabel(p2)}`,plantText]};
-    note='Shares are of the global total in each period.';
+      title:`Top {n} countries by ${data.rankMulti?listJoin(data.rankMulti.names).toLowerCase():statusText.toLowerCase()} coal ${noun}`,subtitle:[p1===p2?releaseLabel(p1):`${releaseLabel(p1)} and ${releaseLabel(p2)}`,plantText],
+      // Bars (Show as) or several statuses: ranked horizontal bars, one segment per status.
+      series:names,seriesBase:rankBase||undefined,rankNote,rankNoun:noun,colorScheme:'statuses',
+      tooltip:(i,p)=>{const r=p.rows?.[i];if(!r?.values)return '';const items=(p.activeSeries||Object.keys(r.values)).filter(n=>Number(r.values[n])).map(n=>({name:n,value:r.values[n],color:p.colors?.[n]||'#7F142A'}));
+        return tooltipTable(r.label,items,valueUnit)+(items.length>1?`<div class="tip-total">Total <b>${formatValue(items.reduce((t,x)=>t+(Number(x.value)||0),0))} ${valueUnit}</b></div>`:'');}};
+    note=['Shares are of the global total in each period.',rankNote].filter(Boolean).join(' ');
   }else if(type==='country-summary'){
     const colored=rows.map(r=>({...r,color:{increased:'#016B83',decreased:'#FE4F2D',unchanged:'#8A9599'}[r.kind]}));
     spec={...base,kind:'hbar',rows:colored,integer:true,unit:'countries',rowHeight:40,title:`Countries by change in ${statusText.toLowerCase()} coal ${noun}`,subtitle:[`${p1} to ${p2}`,plantText],

@@ -7,6 +7,9 @@
 // Bundled into the Apps Script page by tools/sync-apps-script-charts.mjs; keep it free of imports.
 
 const COMPARE_VIEWS = ['half_totals', 'status_changes'];
+// Views with the multi-status picker: the compare views, and Country rankings (several statuses
+// draw as stacked bars).
+const PICKER_VIEWS = [...COMPARE_VIEWS, 'status_rank'];
 const MAX_STATUSES = 9; // matches MAX_REGIONS in charts.js: a full 3 × 3 grid
 const compareState = {}; // view -> { mode: 'regions' | 'statuses', statuses: [raw status values] }
 let compareRerender = null;
@@ -194,6 +197,12 @@ function applyCompareVisibility() {
   const applicable = COMPARE_VIEWS.includes(compareView);
   const compare = controlsEl('compare-wrap'), picker = controlsEl('multi-status-wrap'), single = controlsEl('single-region-wrap');
   if (!compare || !picker) return;
+  if (compareView === 'status_rank') {
+    // Country rankings: the status picker replaces the status select; no Regions/Statuses switch.
+    compare.hidden = true; picker.hidden = false; if (single) single.hidden = true;
+    const select = controlsEl('status-filter-wrap'); if (select) select.hidden = true;
+    return;
+  }
   compare.hidden = !applicable;
   if (!applicable) { picker.hidden = true; if (single) single.hidden = true; return; }
   const state = compareState[compareView], statuses = state.mode === 'statuses';
@@ -214,7 +223,7 @@ export function syncCompareControls(view, metadata, rerender) {
   ensureCompareControls();
   compareRerender = rerender;
   compareView = view;
-  if (COMPARE_VIEWS.includes(view) && metadata) {
+  if (PICKER_VIEWS.includes(view) && metadata) {
     if (!compareState[view]) compareState[view] = { mode: 'regions', statuses: [controlsEl('filter-status')?.value].filter(Boolean) };
     const valid = statusChoices(view, metadata);
     compareState[view].statuses = compareState[view].statuses.filter((s) => valid.includes(s));
@@ -222,7 +231,8 @@ export function syncCompareControls(view, metadata, rerender) {
     buildStatusOptions(view, metadata);
     buildSingleRegionOptions(metadata);
     syncStatusFilter();
-  } else syncPlantSplit(false, false);
+  }
+  if (!COMPARE_VIEWS.includes(view)) syncPlantSplit(false, false);
   applyCompareVisibility();
 }
 
@@ -251,6 +261,10 @@ function syncPlantSplit(allowed, available) {
 
 export async function compareQuery(params, query) {
   const state = compareState[params.view];
+  if (params.view === 'status_rank' && state) {
+    const chosen = state.statuses.length ? state.statuses : [params.status];
+    return chosen.length > 1 ? rankStatusesQuery(params, query, chosen) : query({ ...params, status: chosen[0] });
+  }
   if (!COMPARE_VIEWS.includes(params.view) || !state) {
     if (params.plant_type === PLANT_SPLIT) { syncPlantSplit(false, false); params = { ...params, plant_type: 'All' }; }
     return query(params);
@@ -334,6 +348,31 @@ async function plantGridQuery(params, query, status, geos) {
     columns: [{ key: 'region', label: 'Region' }, { key: 'period', label: 'Period' }, ...types.map((t) => ({ key: t, label: t, numeric: true }))],
     rows: panels.flatMap((p) => p.rows.map((r) => ({ region: p.title, period: r.label, ...r.values }))),
     compare: { mode: 'grid', geographies: geos, statuses: types, names: types, plantTypes: true, status },
+  };
+}
+
+// Country rankings with several statuses: the ranking query once per status. The app merges them by
+// country (and splits nested statuses) to draw stacked bars; the table lists each status per period.
+async function rankStatusesQuery(params, query, statuses) {
+  const run = await runEach(params, query, statuses, params.geographies);
+  if (run.failed) return run.failed;
+  if (run.superseded) return null;
+  const { results } = run, names = statuses.map(compareStatusName), first = results[0];
+  const periods = [['p1', params.period], ['p2', params.period2]].filter(([, p], i) => i === 0 || p !== params.period);
+  const byCountry = new Map();
+  results.forEach((r, j) => (r.rows || []).forEach((row) => periods.forEach(([prefix]) => {
+    const c = row[`${prefix}_country`];
+    if (!c) return;
+    if (!byCountry.has(c)) byCountry.set(c, { country: c });
+    byCountry.get(c)[`${prefix}|${names[j]}`] = Number(row[`${prefix}_value`]) || 0;
+  })));
+  const last = periods.at(-1)[0], total = (r, prefix) => names.reduce((t, n) => t + (r[`${prefix}|${n}`] || 0), 0);
+  const rows = [...byCountry.values()].sort((a, b) => total(b, last) - total(a, last));
+  return {
+    ...first, cards: [],
+    columns: [{ key: 'country', label: 'Country' }, ...periods.flatMap(([prefix, p]) => names.map((n) => ({ key: `${prefix}|${n}`, label: `${p} ${n}`, numeric: true })))],
+    rows,
+    rankMulti: { statuses, names, results: results.map((r) => r.rows || []) },
   };
 }
 
