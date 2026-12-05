@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.46';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.46';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261204.47';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261204.47';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261204.46',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261204.47',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -206,7 +206,8 @@ function regionStructure(geos,rows){
 // Combined statuses and derived change categories contain basic ones, so they nest like regions.
 const STATUS_PARTS={'Operating + Mothballed':['operating','mothballed'],'All proposed':['announced','pre-permit','permitted'],'All development':['announced','pre-permit','permitted','construction'],'Shelved + Cancelled':['shelved','cancelled']};
 const CHANGE_PARTS={'New + Revived Proposed':['Newly proposed','Revived proposed']};
-function statusMembers(compare){return Object.fromEntries(compare.statuses.map((s,j)=>[compare.names[j],STATUS_PARTS[s]||CHANGE_PARTS[s]||[String(s).toLowerCase()]]));}
+// Statuses and change categories in lower case, so groups ("New + Revived Proposed") match their parts ("Newly proposed").
+function statusMembers(compare){return Object.fromEntries(compare.statuses.map((s,j)=>[compare.names[j],(STATUS_PARTS[s]||CHANGE_PARTS[s]||[s]).map(x=>String(x).toLowerCase())]));}
 function partitionStructure(geos,rows,members,things){
   if(geos.length<2)return {blocked:'',stack:null};
   const sets=geos.map(g=>new Set(members[g]||[])),parent=geos.map(()=>-1);
@@ -248,7 +249,7 @@ function chartSpec(data){
     spec={...base,kind:'lines',timeSeries:true,retirementSeries:retired,colorScheme:byStatus?(isChange?'changes':'statuses'):null,displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:byStatus?(isChange?'Changes':'Statuses'):'Regions',defaultMode:byStatus?'stacked':'line',editKey:`${view}:${byStatus?'statuses':'regions'}`,
       title:byStatus?(isChange?`Coal ${noun} by status change, by ${annual?'year':'half-year'}`:`Coal ${noun} by status`):(isChange?`${statusText} coal ${noun}, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun}`),
       subtitle:[byStatus?data.compare.geography:'{series}',plantText,span,annual&&!isChange?'Annual (H2) values':''],
-      tooltip:(i,p)=>{const summed=['stacked','combined','shares'].includes(p.displayMode),st=summed&&p.stackInfo,raw=p.rows?.[i]?.values||rows[i].values,names=(st?st.series:series).filter(s=>!p.activeSeries||p.activeSeries.includes(s));
+      tooltip:(i,p)=>{const summed=['stacked','combined','shares'].includes(p.displayMode),st=summed&&p.stackInfo,raw=p.rows?.[i]?.values||rows[i].values,names=(st?st.series:(p.series||series)).filter(s=>!p.activeSeries||p.activeSeries.includes(s));
         const magnitude=names.reduce((t,s)=>t+Math.abs(Number(raw[s])||0),0),src=p.percent?Object.fromEntries(names.map(s=>[s,magnitude?Math.abs(Number(raw[s])||0)/magnitude*100:0])):raw,tipUnit=p.percent?'%':unit;
         const items=names.map((s,j)=>({name:measureOf?measureOf[s].measure:s,value:src[s],color:p.colors[s]||(st&&p.baseColors?.[st.base[j]])||'#016B83'})).sort((a,b)=>measureOf?0:(Number(b.value)||0)-(Number(a.value)||0));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);
         return tooltipTable(rows[i].label,items,tipUnit)+(summed&&items.length>1?`<div class="tip-total">Total <b>${formatValue(total)} ${tipUnit}</b></div>`:'')+(st&&!p.percent?st.parents.map(g=>`<div class="tip-note">${g} in full: ${formatValue(rows[i].values[g])} ${unit}</div>`).join(''):'');}};
@@ -258,13 +259,25 @@ function chartSpec(data){
       // across the top (click to hide a status). Where regions are nested (Global with China and
       // India), an option shows the larger one without the smaller ones, e.g. "Global excluding
       // China and India", using the same subtraction as the stacked regions view.
-      const geosG=data.compare.geographies,panels=data.panels||[],byName={};
-      series.forEach(n=>{byName[n]=regionStructure(geosG,rows.map((r,i)=>({...r,values:Object.fromEntries(geosG.map((g,k)=>[g,Number(panels[k]?.rows[i]?.values[n])||0]))})));});
+      const geosG=data.compare.geographies,byName={};let panels=data.panels||[],gridSeries=series,seriesBase=null,stackMsg='';
+      // Nested statuses (All development with Announced, Operating + Mothballed with Operating, …)
+      // are split exactly as in the single-region statuses chart, so no panel counts a plant twice:
+      // the group becomes "All development excluding Announced", coloured like the group.
+      const parts=panels.map(p=>partitionStructure(series,p.rows,statusMembers(data.compare),'statuses')),clash=parts.find(x=>x.blocked);
+      if(clash)stackMsg=`${clash.blocked.replace('Stacked and combined bars are unavailable','These panels double-count')} Choose statuses that don’t overlap.`;
+      else if(parts.some(x=>x.stack)){
+        seriesBase={};parts.forEach(x=>x.stack?.series.forEach((n,j)=>{seriesBase[n]=x.stack.base[j];}));
+        gridSeries=Object.keys(seriesBase).sort((x,y)=>series.indexOf(seriesBase[x])-series.indexOf(seriesBase[y]));
+        panels=panels.map((p,k)=>({...p,rows:p.rows.map((r,i)=>({...r,values:Object.fromEntries(gridSeries.map(n=>[n,Number(parts[k].stack?.rows[i]?.values[n])||0]))}))}));
+        const stNote=parts.find(x=>x.stack).stack.note;if(stNote)note=note?`${note} ${stNote}`:stNote;
+      }
+      gridSeries.forEach(n=>{byName[n]=regionStructure(geosG,rows.map((r,i)=>({...r,values:Object.fromEntries(geosG.map((g,k)=>[g,Number(panels[k]?.rows[i]?.values[n])||0]))})));});
       const sts=Object.values(byName),nameOf={};
       if(sts.length&&sts.every(st=>!st.blocked&&st.stack))sts.forEach(st=>st.stack.base.forEach((g,k)=>{nameOf[g]=st.stack.series[k];}));
       const parents=geosG.filter(g=>nameOf[g]&&nameOf[g]!==g);
-      const remainderPanels=parents.length?geosG.filter(g=>nameOf[g]).map(g=>({title:nameOf[g],rows:rows.map((r,i)=>({label:r.label,unit:r.unit,values:Object.fromEntries(series.map(n=>[n,Number(byName[n].stack.rows[i]?.values[nameOf[g]])||0]))}))})):null;
-      spec={...spec,panels,remainderPanels,remainderLabel:parents.length?`Show ${listJoin(parents.map(g=>`“${nameOf[g]}”`))}`:'',forceGrid:true,noLegend:true,toggle:true,toggleKey:`${view}:grid`,
+      const remainderPanels=parents.length?geosG.filter(g=>nameOf[g]).map(g=>({title:nameOf[g],rows:rows.map((r,i)=>({label:r.label,unit:r.unit,values:Object.fromEntries(gridSeries.map(n=>[n,Number(byName[n].stack.rows[i]?.values[nameOf[g]])||0]))}))})):null;
+      const groupColors=seriesColors(series,isChange?'changes':'statuses');
+      spec={...spec,panels,series:gridSeries,seriesBase,stackBlocked:stackMsg,retirementSeries:gridSeries.filter(n=>n==='Retired'),colors:seriesBase?Object.fromEntries(gridSeries.map(n=>[n,groupColors[seriesBase[n]]])):undefined,remainderPanels,remainderLabel:parents.length?`Show ${listJoin(parents.map(g=>`“${nameOf[g]}”`))}`:'',forceGrid:true,noLegend:true,toggle:true,toggleKey:`${view}:grid`,
         subtitle:[geosG.length<=4?geosG.join(', '):`${geosG.length} regions`,plantText,span,annual&&!isChange?'Annual (H2) values':'']};
     }
     if(yearView){

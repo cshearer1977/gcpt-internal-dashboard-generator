@@ -917,7 +917,8 @@ const SCHEME_ORDER = {
 function orderByScheme(spec) {
   const order = SCHEME_ORDER[spec.colorScheme];
   if (!order || !spec.series?.length) return spec;
-  const rank = (x) => { const i = order.indexOf(x); return i < 0 ? order.length : i; };
+  // A split status ("All development excluding Announced") ranks with the status it came from.
+  const rank = (x) => { const i = order.indexOf(spec.seriesBase?.[x] ?? x); return i < 0 ? order.length : i; };
   const out = { ...spec, series: [...spec.series].sort((a, b) => rank(a) - rank(b)) };
   // Stacked and Shares views draw from the precomputed stack, so reorder its series and base names
   // together (row values are keyed by name). A remainder ranks by the status it was derived from.
@@ -939,7 +940,7 @@ function displayControls(spec) {
   let html = '<div class="chart-display">';
   if (spec.forceGrid) {
     const layout = gridState(spec);
-    return `${html}<span class="chart-display-label">Scale</span><div class="chart-seg">${opt('data-scale', 'same', 'Same', layout.scale !== 'independent')}${opt('data-scale', 'independent', 'Independent', layout.scale === 'independent')}</div></div>`;
+    return `${html}<span class="chart-display-label">Scale</span><div class="chart-seg">${opt('data-scale', 'same', 'Same', layout.scale !== 'independent')}${opt('data-scale', 'independent', 'Independent', layout.scale === 'independent')}</div></div>${spec.stackBlocked ? `<p class="chart-display-note">${esc(spec.stackBlocked)}</p>` : ''}`;
   }
   if (several) html += `<span class="chart-display-label">Layout</span><div class="chart-seg">${opt('data-layout', 'single', 'Single', !grid)}${opt('data-layout', 'grid', 'Grid', grid)}</div>`;
   html += `<span class="chart-display-label">Chart</span><div class="chart-seg">${btn('line', 'Line', !isBar)}${btn('bar', 'Bar', isBar)}</div>`;
