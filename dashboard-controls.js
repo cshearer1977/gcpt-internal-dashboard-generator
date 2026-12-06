@@ -172,6 +172,9 @@ function statusChoices(view, metadata) {
   return view === 'status_changes' ? metadata.change_categories || [] : metadata.statuses || [];
 }
 
+// The plain statuses (operating, construction, …), without the combined ones (All development, …).
+const singleStatuses = (items) => items.filter((s) => !/[A-Z]/.test(String(s).charAt(0)));
+
 function buildStatusOptions(view, metadata) {
   const box = controlsEl('multi-status-options');
   const items = statusChoices(view, metadata), key = `${view}|${items.join('|')}`;
@@ -181,9 +184,18 @@ function buildStatusOptions(view, metadata) {
     const groups = view === 'status_changes'
       ? [['Status changes', items]]
       : [['Combined statuses', items.filter((s) => /[A-Z]/.test(s.charAt(0)))], ['Statuses', items.filter((s) => !/[A-Z]/.test(s.charAt(0)))]];
-    const head = '<div class="region-picker-head"><button type="button" class="region-reset status-reset" title="Clear the selection">Reset</button></div>';
+    const singles = view === 'status_changes' ? [] : singleStatuses(items);
+    const all = singles.length > 1 && singles.length <= MAX_STATUSES ? '<button type="button" class="region-reset status-all" title="Choose every status (not the combined ones)">All statuses</button>' : '';
+    const head = `<div class="region-picker-head">${all}<button type="button" class="region-reset status-reset" title="Clear the selection">Reset</button></div>`;
     box.innerHTML = head + `<div class="status-list">${groups.filter(([, list]) => list.length).map(([title, list]) =>
       `<div class="region-group"><div class="region-group-title">${title}</div>${list.map((s) => `<label><input type="checkbox" value="${String(s).replace(/"/g, '&quot;')}"> ${compareStatusName(s)}</label>`).join('')}</div>`).join('')}</div>`;
+    box.querySelector('.status-all')?.addEventListener('click', () => {
+      compareState[compareView].statuses = [...singles];
+      syncStatusChecks();
+      updateStatusSummary();
+      syncStatusFilter();
+      compareRerender?.();
+    });
     box.querySelector('.status-reset').addEventListener('click', () => {
       const state = compareState[compareView];
       const fallback = controlsEl('filter-status')?.value || items[0];
@@ -240,8 +252,14 @@ export function syncCompareControls(view, metadata, rerender) {
   compareRerender = rerender;
   compareView = view;
   if (PICKER_VIEWS.includes(view) && metadata) {
-    if (!compareState[view]) compareState[view] = { mode: 'regions', statuses: [controlsEl('filter-status')?.value].filter(Boolean) };
     const valid = statusChoices(view, metadata);
+    if (!compareState[view]) {
+      // Status trends opens on every status stacked in one region, so the options are visible at once.
+      const singles = singleStatuses(valid);
+      compareState[view] = view === 'half_totals' && singles.length > 1
+        ? { mode: 'statuses', statuses: singles.slice(0, MAX_STATUSES) }
+        : { mode: 'regions', statuses: [controlsEl('filter-status')?.value].filter(Boolean) };
+    }
     compareState[view].statuses = compareState[view].statuses.filter((s) => valid.includes(s));
     if (!compareState[view].statuses.length && valid.length) compareState[view].statuses = [valid[0]];
     buildStatusOptions(view, metadata);
