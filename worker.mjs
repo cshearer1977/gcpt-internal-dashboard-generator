@@ -190,11 +190,10 @@ elif view=='status_today':
     def share_now(p,name):
         t=sum(r['total'] for r in p['rows']);v=sum(r['values'].get(name,0) for r in p['rows'])
         return '—' if not t else f'{v/t:.0%}'
-    # Cards: for up to two regions, the share now operating and the share cancelled or shelved.
-    for p in panels[:2]:
+    # One card per region: the share now operating, with the share cancelled or shelved below.
+    for p in panels:
         t=sum(r['total'] for r in p['rows']);share=lambda names:'—' if not t else f"{sum(r['values'].get(n,0) for r in p['rows'] for n in names)/t:.0%}"
-        result['cards'].append(card(f"{p['title']} · Now operating, of {fmt(t)} {series_unit} in {span}",share(['Operating'])))
-        result['cards'].append(card(f"{p['title']} · Now cancelled or shelved, of {fmt(t)} {series_unit} in {span}",share(['Cancelled','Shelved'])))
+        result['cards'].append(card(f"{p['title']} · {share(['Cancelled','Shelved'])} cancelled or shelved, of {fmt(t)} {series_unit} in {span}",f"{share(['Operating'])} operating"))
     result['chartType']='status-today';result['series']=labels_of;result['panels']=panels;result['chart']=panels[0]['rows'] if panels else []
     result['statusTodayChange']=change;result['statusTodaySpan']=span
     t=pd.DataFrame([{'period':r['label'],'region':p['title'],**r['values'],'Total':r['total']} for p in panels for r in p['rows']])
