@@ -111,7 +111,15 @@ export function seriesColors(series, scheme) {
   const taken = new Set(series.map((s) => map[s]).filter(Boolean));
   const free = (SCHEME_FALLBACK[scheme] || PALETTE).filter((c) => !taken.has(c));
   let k = 0;
-  return Object.fromEntries(series.map((s) => [s, map[s] || free[k++ % free.length]]));
+  // Two series that share a scheme colour in one chart (Proposal advanced and Permitted, Newly
+  // proposed and New + Revived Proposed) would be indistinguishable: later ones get a darker shade.
+  const used = new Set();
+  return Object.fromEntries(series.map((s) => {
+    let c = map[s] || free[k++ % free.length];
+    for (let step = 1; used.has(c) && step < 4; step++) c = darken(map[s] || c, 0.16 * step);
+    used.add(c);
+    return [s, c];
+  }));
 }
 
 function niceTicks(min, max, count = 5, integer = false) {

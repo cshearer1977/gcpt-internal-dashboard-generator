@@ -346,6 +346,8 @@ elif view=='changes_all':
         analysis='annual_change'
     else:
         visible_labels=visible_periods;analysis='change'
+    # Permitted comes from Permit Parsed (permit dates), not from status transitions.
+    if category=='Permitted':analysis='permit' if frequency=='annual' else 'permit_half'
     d=agg[(agg.analysis==analysis)&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==category)&(agg.geography.isin(countries))][['geography','period','value']].copy();d['period']=d.period.astype(str)
     p=d.pivot_table(index='geography',columns='period',values='value',aggfunc='sum',fill_value=0).reindex(index=countries,columns=visible_labels,fill_value=0).rename_axis('country').reset_index()
     counts=[int((p[label].abs()>0).sum()) for label in visible_labels];totals=[float(p[label].sum()) for label in visible_labels]
