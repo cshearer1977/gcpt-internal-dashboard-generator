@@ -22,6 +22,13 @@ for (const [source, embedded] of embeddedAssets) chartJs = chartJs.replaceAll(so
 
 const app = read('app.js');
 const worker = read('worker.mjs');
+const metadataStart = worker.indexOf("'change_categories':");
+const metadataEnd = worker.indexOf("'addition_years':", metadataStart);
+const statusChangesStart = worker.indexOf("elif view=='status_changes':");
+const statusChangesEnd = worker.indexOf("elif view in ['additions_retirements','planned_retirements']:", statusChangesStart);
+if ([metadataStart, metadataEnd, statusChangesStart, statusChangesEnd].some((i) => i < 0)) throw new Error('Could not find permit-aware status changes blocks.');
+const metadataCode = worker.slice(metadataStart, metadataEnd);
+const statusChangesCode = worker.slice(statusChangesStart, statusChangesEnd);
 const coverageStartMarker = '# Which units each geography covers';
 const coverageStart = worker.indexOf(coverageStartMarker);
 const coverageEnd = worker.indexOf("if release_half=='H1'", coverageStart);
@@ -43,12 +50,23 @@ const assetsPattern = /(<script type="application\/json" id="gcpt-assets">)([\s\
 const assetsMatch = html.match(assetsPattern);
 if (!assetsMatch) throw new Error('Could not find embedded Apps Script assets.');
 const assets = JSON.parse(assetsMatch[2]);
+assets.builder = read('python/build_gcpt_dashboard.py');
+assets.statusKey = read('data/status changes key.csv');
 const hostedCoverageStart = assets.workerSource.indexOf('# Which places each geography covers');
 const currentCoverageStart = assets.workerSource.indexOf(coverageStartMarker);
 const replaceCoverageStart = hostedCoverageStart >= 0 ? hostedCoverageStart : currentCoverageStart;
 const hostedCoverageEnd = assets.workerSource.indexOf("if release_half=='H1'", replaceCoverageStart);
 if (replaceCoverageStart < 0 || hostedCoverageEnd < 0) throw new Error('Could not find hosted geography coverage metadata.');
 assets.workerSource = assets.workerSource.slice(0, replaceCoverageStart) + coverageCode + assets.workerSource.slice(hostedCoverageEnd);
+const hostedMetadataStart = assets.workerSource.indexOf("'change_categories':");
+const hostedMetadataEnd = assets.workerSource.indexOf("'addition_years':", hostedMetadataStart);
+const hostedStatusChangesStart = assets.workerSource.indexOf("elif view=='status_changes':");
+const hostedStatusChangesEnd = assets.workerSource.indexOf("elif view in ['additions_retirements','planned_retirements']:", hostedStatusChangesStart);
+if ([hostedMetadataStart, hostedMetadataEnd, hostedStatusChangesStart, hostedStatusChangesEnd].some((i) => i < 0)) throw new Error('Could not find hosted permit-aware status changes blocks.');
+assets.workerSource = assets.workerSource.slice(0, hostedMetadataStart) + metadataCode + assets.workerSource.slice(hostedMetadataEnd);
+const refreshedStatusStart = assets.workerSource.indexOf("elif view=='status_changes':");
+const refreshedStatusEnd = assets.workerSource.indexOf("elif view in ['additions_retirements','planned_retirements']:", refreshedStatusStart);
+assets.workerSource = assets.workerSource.slice(0, refreshedStatusStart) + statusChangesCode + assets.workerSource.slice(refreshedStatusEnd);
 html = html.replace(assetsPattern, `$1${JSON.stringify(assets)}$3`);
 
 const inlineDrawStart = html.indexOf('function draw(data){');
@@ -64,7 +82,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.6.69');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.6.71');
 
 fs.writeFileSync(outputPath, html);
 console.log(`Updated ${path.relative(root, outputPath)}`);

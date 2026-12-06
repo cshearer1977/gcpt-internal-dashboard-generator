@@ -350,7 +350,7 @@ async function gridQuery(params, query, statuses, geos) {
   }));
   const rows = panels.flatMap((p) => p.rows.map((r) => ({ region: p.title, period: r.label, ...r.values })));
   return {
-    ...first, chartType: 'multi-line', series: names, chart: panels[0].rows, panels, cards: [],
+    ...first, permitBased: results.some((r) => r.permitBased), chartType: 'multi-line', series: names, chart: panels[0].rows, panels, cards: [],
     columns: [{ key: 'region', label: 'Region' }, { key: 'period', label: 'Period' }, ...names.map((n) => ({ key: n, label: n, numeric: true }))],
     rows,
     compare: { mode: 'grid', geographies: geos, statuses, names },
@@ -420,7 +420,7 @@ async function statusesQuery(params, query, statuses, geo) {
     return card ? { label: String(card.label).replace(`${geo} percent change`, `${names[j]} percent change`), value: card.value } : null;
   }).filter(Boolean);
   return {
-    ...first, chartType: 'multi-line', series: names, chart, cards,
+    ...first, permitBased: results.some((r) => r.permitBased), chartType: 'multi-line', series: names, chart, cards,
     columns: [{ key: 'period', label: 'Period' }, ...names.map((n) => ({ key: n, label: n, numeric: true }))],
     rows: chart.map((r) => ({ period: r.label, ...r.values })),
     compare: { mode: 'statuses', geography: geo, statuses, names },
