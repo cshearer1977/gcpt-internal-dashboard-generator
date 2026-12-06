@@ -980,10 +980,19 @@ function collapseAges(rows, from) {
   old.forEach((r) => Object.entries(r.values || {}).forEach(([k, v]) => { values[k] = (values[k] || 0) + (Number(v) || 0); }));
   return [...rows.filter((r) => !(lower(r) >= from)), { ...old[0], label: `${from}+`, values }];
 }
+function remainderChoice(spec, o) {
+  if (!spec.remainderPanels) return 'total';
+  const v = o.remainder === true ? 'excl' : o.remainder || 'total';
+  return v === 'both' && !spec.remainderBoth ? 'total' : v;
+}
 function applyFigureOptions(spec) {
   const o = figureOptions.get(spec.editKey) || {};
   // Region grids with nested regions can show the larger region without the smaller ones.
-  if (spec.remainderPanels && o.remainder) spec = { ...spec, panels: spec.remainderPanels };
+  // Show <larger region> as: Total (the region as picked), Excluding (its remainder, so panels add
+  // up) or Both (the remainder in its own panel beside the total).
+  const rem = remainderChoice(spec, o);
+  if (rem === 'excl') spec = { ...spec, panels: spec.remainderPanels };
+  else if (rem === 'both') spec = { ...spec, panels: spec.remainderBoth };
   if (spec.ageBands && o.ageGroup) {
     const from = Number(o.ageGroup);
     spec = { ...spec, rows: collapseAges(spec.rows, from), ...(spec.panels ? { panels: spec.panels.map((p) => ({ ...p, rows: collapseAges(p.rows, from) })) } : {}) };
@@ -1008,7 +1017,7 @@ function figureControls(spec, prepared, figSvg = '') {
   // Show values also comes back for any chart whose labels were hidden, so they can be restored.
   if ((VALUE_KINDS.has(prepared.kind) && !prepared.measureOf && !prepared.panels) || o.hideAll) items.push(['values', 'Show values', o.values && !o.hideAll]);
   if (prepared.hasLegend || o.hideLegend) items.push(['hideLegend', 'Hide legend', !!o.hideLegend]);
-  if (spec.remainderPanels) items.push(['remainder', esc(spec.remainderLabel), o.remainder]);
+
   if (spec.timeSeries && (VALUE_KINDS.has(prepared.kind) || prepared.kind === 'mixed')) items.push(['highlight', 'Highlight latest', o.highlight]);
   if (retirementTargets(spec)) items.push(['negative', 'Retirements as negative', o.negative]);
   const ax = axisPrefs.get(spec.editKey) || {};
@@ -1020,9 +1029,10 @@ function figureControls(spec, prepared, figSvg = '') {
     ? select('which', 'Label', [['auto', 'Automatic'], ['all', 'All'], ['latest', 'Latest'], ['ends', 'First & last'], ['minmax', 'Min & max'], ['none', 'None']], o.which || 'auto')
       + (stacked ? select('stackLabels', 'Stacks', [['totals', 'Totals'], ['segments', 'Each segment']], o.stackLabels || 'totals') : '')
     : '';
+  const remSel = spec.remainderPanels ? select('remainder', esc(spec.remainderLabel), [['total', 'Total'], ['excl', esc(spec.remainderExclLabel || 'Excluding')], ...(spec.remainderBoth ? [['both', 'Both']] : [])], remainderChoice(spec, o)) : '';
   const ageSel = spec.ageBands ? select('ageGroup', 'Group older plants', [['', 'No'], ['41', '41+'], ['51', '51+']], o.ageGroup || '') : '';
   const html = items.map(([key, label, on]) => `<label class="chart-check"><input type="checkbox" data-option="${key}"${on ? ' checked' : ''}> ${label}</label>${key === 'values' ? selects : ''}`).join('');
-  return { menu: ageSel + html, restore };
+  return { menu: remSel + ageSel + html, restore };
 }
 
 // Automatic text and layout for a view, before any text the user typed.

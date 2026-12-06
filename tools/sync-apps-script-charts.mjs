@@ -64,7 +64,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.6.67');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.6.68');
 
 fs.writeFileSync(outputPath, html);
 console.log(`Updated ${path.relative(root, outputPath)}`);
