@@ -656,7 +656,8 @@ function gridPlot(spec, x0, y0, w) {
       const sub = {
         ...spec, kind: line ? 'lines' : 'stacked-v', series: members, activeSeries: members, markers: [], seriesLabels, rows: rowsOf || spec.rows,
         overlaySeries: line || !spec.measureOf ? [] : members.filter((m) => spec.measureOf[m].measure === 'Net change'),
-        plotHeight: spec.cellPlotHeight || (cols === 3 ? 150 : 180), yDomain: domain, hideYTitle: true, tickCount: 4, showValues: false,
+        // Show values applies to each region's panel (stack totals or segments, per Label and Stacks).
+        plotHeight: spec.cellPlotHeight || (cols === 3 ? 150 : 180), yDomain: domain, hideYTitle: true, tickCount: 4, showValues: !!spec.showValues,
         topPad: keyLines && !keyAbove ? 12 + 18 * keyLines : 0,
         xTitle: k + cols >= n ? spec.xTitle : undefined, // only panels with nothing below them carry the axis title
       };
@@ -1023,7 +1024,7 @@ function applyFigureOptions(spec) {
 function figureControls(spec, prepared, figSvg = '') {
   const o = figureOptions.get(spec.editKey) || {}, items = [];
   // Show values also comes back for any chart whose labels were hidden, so they can be restored.
-  if ((VALUE_KINDS.has(prepared.kind) && !prepared.measureOf && !prepared.panels) || o.hideAll) items.push(['values', 'Show values', o.values && !o.hideAll]);
+  if ((VALUE_KINDS.has(prepared.kind) && !prepared.measureOf) || o.hideAll) items.push(['values', 'Show values', o.values && !o.hideAll]);
   if (prepared.hasLegend || o.hideLegend) items.push(['hideLegend', 'Hide legend', !!o.hideLegend]);
 
   if (spec.timeSeries && (VALUE_KINDS.has(prepared.kind) || prepared.kind === 'mixed')) items.push(['highlight', 'Highlight latest', o.highlight]);
