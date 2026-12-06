@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261206.68';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261206.68';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261206.69';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261206.69';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261206.68',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261206.69',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -282,9 +282,11 @@ function chartSpec(data){
       const sts=Object.values(byName),nameOf={};
       if(sts.length&&sts.every(st=>!st.blocked&&st.stack))sts.forEach(st=>st.stack.base.forEach((g,k)=>{nameOf[g]=st.stack.series[k];}));
       const parents=geosG.filter(g=>nameOf[g]&&nameOf[g]!==g);
-      const remainderPanels=parents.length?geosG.filter(g=>nameOf[g]).map(g=>({title:nameOf[g],rows:rows.map((r,i)=>({label:r.label,unit:r.unit,values:Object.fromEntries(gridSeries.map(n=>[n,Number(byName[n].stack.rows[i]?.values[nameOf[g]])||0]))}))})):null;
-      // Both: each larger region's remainder in its own panel right after the region itself (within the 9-panel cap).
-      const remainderBoth=remainderPanels&&panels.length+parents.length<=9?geosG.flatMap((g,k)=>parents.includes(g)?[panels[k],remainderPanels.find(p=>p.title===nameOf[g])].filter(Boolean):[panels[k]]):null;
+      // Remainders ("Global excluding BRICS") come after the regions they are taken from: the rest last.
+      const remOrder=[...geosG.filter(g=>!parents.includes(g)),...geosG.filter(g=>parents.includes(g))];
+      const remainderPanels=parents.length?remOrder.filter(g=>nameOf[g]).map(g=>({title:nameOf[g],rows:rows.map((r,i)=>({label:r.label,unit:r.unit,values:Object.fromEntries(gridSeries.map(n=>[n,Number(byName[n].stack.rows[i]?.values[nameOf[g]])||0]))}))})):null;
+      // Both: the regions as picked, then each larger region's remainder at the end (within the 9-panel cap).
+      const remainderBoth=remainderPanels&&panels.length+parents.length<=9?[...panels,...parents.map(g=>remainderPanels.find(p=>p.title===nameOf[g])).filter(Boolean)]:null;
       const groupColors=seriesColors(series,isChange?'changes':'statuses');
       if(data.compare.plantTypes){
         // Grid vs captive across regions: Captive and Grid stacked in each region's panel.
