@@ -257,11 +257,13 @@ export function syncCompareControls(view, metadata, rerender) {
       // Status trends opens on every status stacked in one region, so the options are visible at once.
       // Status changes opens on the changes most often reported: new and revived proposals, and
       // construction starts, stacked.
-      const singles = singleStatuses(valid), find = (name) => valid.find((v) => String(v).toLowerCase() === name.toLowerCase());
+      const find = (name) => valid.find((v) => String(v).toLowerCase() === name.toLowerCase());
       const proposals = find('New + Revived Proposed') ? [find('New + Revived Proposed')] : ['Newly proposed', 'Revived proposed'].map(find).filter(Boolean);
       const usual = [...proposals, find('Started construction')].filter(Boolean);
-      compareState[view] = view === 'half_totals' && singles.length > 1
-        ? { mode: 'statuses', statuses: singles.slice(0, MAX_STATUSES) }
+      // Status trends opens on the active fleet and the pipeline (fewer cards than every status).
+      const trends = [find('Operating + Mothballed') || find('operating'), ...['construction', 'permitted', 'pre-permit', 'announced'].map(find)].filter(Boolean);
+      compareState[view] = view === 'half_totals' && trends.length > 1
+        ? { mode: 'statuses', statuses: trends }
         : view === 'status_changes' && usual.length > 1
           ? { mode: 'statuses', statuses: usual }
           : { mode: 'regions', statuses: [controlsEl('filter-status')?.value].filter(Boolean) };

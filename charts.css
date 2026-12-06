@@ -135,7 +135,7 @@
 .chart-select select { margin-left: 4px; border: 1px solid #cbcbcb; border-radius: 0; padding: 3px 6px; background: #fff; color: #3a4a50; font: 600 .85rem "Barlow Semi Condensed", sans-serif; cursor: pointer; }
 
 /* Summary cards: set in the figures' type, divided by thin rules, each with its series colour. */
-#summary-cards.summary-cards { grid-template-columns: repeat(auto-fill, minmax(160px, 230px)); gap: 14px 0; margin: 8px 0 20px; }
+#summary-cards.summary-cards { grid-template-columns: repeat(auto-fill, minmax(150px, 200px)); gap: 14px 0; margin: 8px 0 20px; }
 #summary-cards .summary-card { padding: 2px 18px; border: 0; border-left: 1px solid #d8dcdc; border-radius: 0; background: none; }
 #summary-cards .summary-card:first-child { padding-left: 0; border-left: 0; }
 #summary-cards .summary-card small { display: flex; align-items: center; gap: 7px; color: #3a4a50; font: 600 .95rem "Barlow Semi Condensed", sans-serif; letter-spacing: 0; text-transform: none; }
