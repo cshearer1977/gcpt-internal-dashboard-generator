@@ -168,7 +168,7 @@ elif view=='permits':
     # Permits by permit year (Permit Parsed in the latest GCPT), optionally split by each unit's status
     # today. Counted from the units themselves so power stations stay distinct: a plant whose units
     # were permitted in several years, or sit in several statuses, counts once in any total.
-    scope=q.get('permit_scope','regions');show=q.get('permit_show','total');capacity_unit=q.get('capacity_unit','gw')
+    scope=q.get('permit_scope','countries');show=q.get('permit_show','total');layout=q.get('permit_layout','ranked');capacity_unit=q.get('capacity_unit','gw')
     pu=permit_units()
     if pu is None:
         result['error']='Permit dates are not in this release. Rebuild or republish it from the latest GCPT to see permits.'
@@ -190,13 +190,15 @@ elif view=='permits':
         span=f'{years[0]}–{years[-1]}'
         result['permitScope']=scope;result['permitShow']=show;result['chartType']='permits';result['permitSpan']=span
         stations_split=metric=='power_stations' and show=='status'
-        if scope=='regions':
-            geos=q.get('geographies') or ['China','India']
+        if scope not in ('china_provinces','india_states'):
+            # Permit dates are recorded for China and India (a handful of units elsewhere), so the
+            # country view is those two.
+            geos=['China','India']
             d=u[u.geography.isin(geos)]
             tot=measure(d,['year','geography']).unstack(fill_value=0).reindex(index=years,columns=geos,fill_value=0)
-            whole=measure(d,['geography']).reindex(geos,fill_value=0)
+            by_geo=measure(d,['geography']).reindex(geos,fill_value=0)
             result['series']=geos;result['chart']=[{'label':y,'values':{g:float(tot.loc[y,g]) for g in geos},'unit':series_unit} for y in years]
-            result['cards']=[card(f'{g} · Permitted, {span}',f'{fmt(whole[g])} {series_unit}') for g in geos[:4]]
+            result['cards']=[card(f'{g} · Permitted, {span}',f'{fmt(by_geo[g])} {series_unit}') for g in geos[:4]]
             if show=='status':
                 statuses=[c for c in order if c in set(d.status)]
                 panels=[]
@@ -214,16 +216,43 @@ elif view=='permits':
             country,singular,plural={'china_provinces':('China','province','provinces'),'india_states':('India','state','states')}[scope];prefix=f'{country} — '
             d=u[u.geography.astype(str).str.startswith(prefix)]
             statuses=[c for c in order if c in set(d.status)]
-            p=measure(d,['geography','status']).unstack(fill_value=0).reindex(columns=statuses,fill_value=0)
-            p['Total']=measure(d,['geography']).reindex(p.index,fill_value=0)
-            p=p[p.Total>0].sort_values('Total',ascending=False)
-            p.index=p.index.astype(str).str[len(prefix):];p=p.rename_axis('place').reset_index();p['rank']=range(1,len(p)+1)
-            series=statuses if show=='status' else ['Permitted']
-            result['series']=series;result['chart']=[{'label':r['place'],'values':({c:float(r[c]) for c in statuses} if show=='status' else {'Permitted':float(r['Total'])}),'total':float(r['Total']),'unit':series_unit} for _,r in p.iterrows()]
-            result['permitCountry']=country;result['permitPlace']=[singular,plural]
-            result['cards']=[card(f'{country} · Permitted, {span}',f"{fmt(whole(d))} {series_unit}"),card(plural.capitalize(),f'{len(p):,}'),card(f'Top {singular}',p.place.iloc[0] if len(p) else '—')]
-            cols=['rank','place']+statuses+['Total']
-            result['columns']=[{'key':'rank','label':'Rank','numeric':True},{'key':'place','label':singular.capitalize()}]+[{'key':c,'label':c,'numeric':True} for c in statuses+['Total']];result['rows']=records(p[cols])
+            result['permitCountry']=country;result['permitPlace']=[singular,plural];result['permitLayout']=layout
+            if layout=='time':
+                # Over time: the provinces with the most permits in the range, each its own series, and
+                # the rest together; by status today, one panel per province.
+                ranked=measure(d,['geography']).sort_values(ascending=False)
+                ranked=ranked[ranked>0];top=ranked.index[:9 if show=='status' else 8].tolist()
+                short=lambda g:str(g)[len(prefix):]
+                tot=measure(d,['year','geography']).unstack(fill_value=0).reindex(index=years,columns=top,fill_value=0)
+                rest=d[~d.geography.isin(top)];other=measure(rest,['year']).reindex(years,fill_value=0) if len(rest) else None
+                other_name=f'Other {plural}'
+                names=[short(g) for g in top]+([other_name] if other is not None and other.sum()>0 else [])
+                def row_values(y):
+                    v={short(g):float(tot.loc[y,g]) for g in top}
+                    if other_name in names:v[other_name]=float(other.loc[y])
+                    return v
+                whole_year=measure(d,['year']).reindex(years,fill_value=0)
+                result['series']=names;result['chart']=[{'label':y,'values':row_values(y),'total':float(whole_year.loc[y]),'unit':series_unit} for y in years]
+                result['cards']=[card(f'{country} · Permitted, {span}',f'{fmt(whole(d))} {series_unit}'),card(plural.capitalize(),f'{len(ranked):,}'),card(f'Top {singular}',short(ranked.index[0]) if len(ranked) else '—')]
+                if show=='status':
+                    panels=[]
+                    for g in top:
+                        s=measure(d[d.geography==g],['year','status']).unstack(fill_value=0).reindex(index=years,columns=statuses,fill_value=0)
+                        panels.append({'title':short(g),'rows':[{'label':y,'values':{c:float(s.loc[y,c]) for c in statuses},'total':float(tot.loc[y,g]),'unit':series_unit} for y in years]})
+                    result['series']=statuses;result['panels']=panels;result['chart']=panels[0]['rows'] if panels else []
+                t=pd.DataFrame([{'year':r['label'],**r['values'],'Total':r['total']} for r in result['chart']]) if show!='status' else pd.DataFrame([{'year':r['label'],singular:pp['title'],**r['values'],'Total':r['total']} for pp in result['panels'] for r in pp['rows']])
+                cols=list(t.columns)
+                result['columns']=[{'key':c,'label':c.capitalize() if c in ('year',singular) else c,'numeric':c not in ('year',singular)} for c in cols];result['rows']=records(t[cols]) if len(t) else []
+            else:
+                p=measure(d,['geography','status']).unstack(fill_value=0).reindex(columns=statuses,fill_value=0)
+                p['Total']=measure(d,['geography']).reindex(p.index,fill_value=0)
+                p=p[p.Total>0].sort_values('Total',ascending=False)
+                p.index=p.index.astype(str).str[len(prefix):];p=p.rename_axis('place').reset_index();p['rank']=range(1,len(p)+1)
+                series=statuses if show=='status' else ['Permitted']
+                result['series']=series;result['chart']=[{'label':r['place'],'values':({c:float(r[c]) for c in statuses} if show=='status' else {'Permitted':float(r['Total'])}),'total':float(r['Total']),'unit':series_unit} for _,r in p.iterrows()]
+                result['cards']=[card(f'{country} · Permitted, {span}',f"{fmt(whole(d))} {series_unit}"),card(plural.capitalize(),f'{len(p):,}'),card(f'Top {singular}',p.place.iloc[0] if len(p) else '—')]
+                cols=['rank','place']+statuses+['Total']
+                result['columns']=[{'key':'rank','label':'Rank','numeric':True},{'key':'place','label':singular.capitalize()}]+[{'key':c,'label':c,'numeric':True} for c in statuses+['Total']];result['rows']=records(p[cols])
         result['permitStationsSplit']=stations_split
 elif view in ['additions_retirements','planned_retirements']:
     years=([str(y) for y in range(2000,release_year+1)] if view=='additions_retirements' else [str(y) for y in range(release_year+(1 if summary['latest_period'].startswith('H2') else 0),2101)])
