@@ -76,7 +76,7 @@ json.dumps({'latest_period':summary['latest_period'],'periods':summary['historic
 'activity_periods':activity_periods,
 'geographies':sorted(agg['geography'].dropna().astype(str).unique().tolist()),
 'statuses':['Operating + Mothballed','operating','mothballed','retired','All development','All proposed','announced','pre-permit','permitted','construction','shelved','cancelled','Shelved + Cancelled'],
-'change_categories':sorted(set(agg.loc[(agg.analysis=='change')&(~agg.category.isin(['XXX','No change','[check]'])),'category'].dropna().astype(str).unique().tolist())|{'Permitted'}),
+'change_categories':sorted(agg.loc[(agg.analysis=='change')&(~agg.category.isin(['XXX','No change','[check]'])),'category'].dropna().astype(str).unique().tolist()),
 'addition_years':[str(y) for y in range(2000,actual_end+1)],
 'planned_years':[str(y) for y in range(planned_start,planned_end+1)],
 'countries':countries,'activity_entities':activity_entities,'geography_members':geography_members,'qa':summary['qa'],'latest_rows':summary['latest_rows'],'geography_count':summary['geography_count'],
@@ -133,15 +133,11 @@ elif view=='status_changes':
     low,high=sorted([start_i,end_i]);visible_periods=ordered[low:high+1]
     if frequency=='annual':
         visible_years=list(dict.fromkeys(period_name[3:] for period_name in visible_periods))
-        analysis='permit' if category=='Permitted' else 'annual_change'
-        d=agg[(agg.analysis==analysis)&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==category)&(agg.geography.isin(geos))].copy();d['period']=d.period.astype(str);d=d[d.period.isin(visible_years)]
+        d=agg[(agg.analysis=='annual_change')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==category)&(agg.geography.isin(geos))].copy();d['period']=d.period.astype(str);d=d[d.period.isin(visible_years)]
         p=d.pivot_table(index='period',columns='geography',values='value',aggfunc='sum',fill_value=0).reindex(index=visible_years,columns=geos,fill_value=0)
         selected_start,selected_end=visible_years[0],visible_years[-1]
     else:
-        if category=='Permitted':
-            d=agg[(agg.analysis=='permit_half')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==category)&(agg.geography.isin(geos))&(agg.period.isin(visible_periods))]
-        else:
-            d=agg[(agg.analysis=='change')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==category)&(agg.geography.isin(geos))&(agg.period.isin(visible_periods))]
+        d=agg[(agg.analysis=='change')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==category)&(agg.geography.isin(geos))&(agg.period.isin(visible_periods))]
         p=d.pivot_table(index='period',columns='geography',values='value',aggfunc='sum',fill_value=0).reindex(index=visible_periods,columns=geos,fill_value=0)
         selected_start,selected_end=visible_periods[0],visible_periods[-1]
     series_metric_name=metric_name;series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
@@ -149,7 +145,7 @@ elif view=='status_changes':
         p=p/1000;series_metric_name='Capacity (GW)';series_unit='GW'
     p.index=p.index.astype(str);table=p.reset_index().rename(columns={'index':'period'})
     result['cards']=[card(f'{g} percent change · {selected_start}–{selected_end}',('—' if not float(p[g].iloc[0]) else f"{(float(p[g].iloc[-1])-float(p[g].iloc[0]))/abs(float(p[g].iloc[0])):.1%}")) for g in geos]
-    result['permitBased']=category=='Permitted';result['chartType']='multi-line';result['series']=geos;result['chart']=[{'label':str(idx),'values':{g:row[g] for g in geos},'unit':series_unit} for idx,row in p.iterrows()]
+    result['chartType']='multi-line';result['series']=geos;result['chart']=[{'label':str(idx),'values':{g:row[g] for g in geos},'unit':series_unit} for idx,row in p.iterrows()]
     result['columns']=[{'key':'period','label':'Period'}]+[{'key':g,'label':g,'numeric':True} for g in geos];result['rows']=records(table[['period']+geos])
 elif view in ['additions_retirements','planned_retirements']:
     years=([str(y) for y in range(2000,release_year+1)] if view=='additions_retirements' else [str(y) for y in range(release_year+(1 if summary['latest_period'].startswith('H2') else 0),2101)])
@@ -346,8 +342,6 @@ elif view=='changes_all':
         analysis='annual_change'
     else:
         visible_labels=visible_periods;analysis='change'
-    # Permitted comes from Permit Parsed (permit dates), not from status transitions.
-    if category=='Permitted':analysis='permit' if frequency=='annual' else 'permit_half'
     d=agg[(agg.analysis==analysis)&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==category)&(agg.geography.isin(countries))][['geography','period','value']].copy();d['period']=d.period.astype(str)
     p=d.pivot_table(index='geography',columns='period',values='value',aggfunc='sum',fill_value=0).reindex(index=countries,columns=visible_labels,fill_value=0).rename_axis('country').reset_index()
     counts=[int((p[label].abs()>0).sum()) for label in visible_labels];totals=[float(p[label].sum()) for label in visible_labels]

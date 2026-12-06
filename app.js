@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261206.72';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261206.72';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261206.73';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261206.73';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261206.72',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261206.73',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -254,9 +254,7 @@ function chartSpec(data){
         const magnitude=names.reduce((t,s)=>t+Math.abs(Number(raw[s])||0),0),src=p.percent?Object.fromEntries(names.map(s=>[s,magnitude?Math.abs(Number(raw[s])||0)/magnitude*100:0])):raw,tipUnit=p.percent?'%':unit;
         const items=names.map((s,j)=>({name:measureOf?measureOf[s].measure:s,value:src[s],color:p.colors[s]||(st&&p.baseColors?.[st.base[j]])||'#016B83'})).sort((a,b)=>measureOf?0:(Number(b.value)||0)-(Number(a.value)||0));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);
         return tooltipTable(rows[i].label,items,tipUnit)+(summed&&items.length>1?`<div class="tip-total">Total <b>${formatValue(total)} ${tipUnit}</b></div>`:'')+(st&&!p.percent?st.parents.map(g=>`<div class="tip-note">${g} in full: ${formatValue(rows[i].values[g])} ${unit}</div>`).join(''):'');}};
-    if(isChange)note=data.permitBased
-      ? `The Permitted series uses Permit Parsed in the latest GCPT, not status transitions.${annual?' Other series compare H2 status with the previous H2.':' Other series compare each period with the one before. Permit dates in January–June are assigned to H1 and July–December to H2; records with a year but no month are assumed to be H2.'}`
-      : annual?'Annual values compare H2 status to the previous H2.':'Half-yearly values compare each period with the one before.';
+    if(isChange)note=annual?'Annual values compare H2 status to the previous H2.':'Half-yearly values compare each period with the one before.';
     if(plantSplit){
       // Grid vs captive for one region and one status: two series that add up to All plant types.
       spec={...spec,colors:{Captive:'#7F142A',Grid:'#CA4A50'},seriesNoun:'Plant types',defaultMode:'stacked',

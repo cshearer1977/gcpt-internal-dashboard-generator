@@ -419,24 +419,10 @@ def main() -> None:
         "GEM unit/phase ID", "GEM location ID", "Capacity (MW)",
         "Plant type", "Permit Parsed",
     ]].copy()
-    permit_base["permit_year"] = (
+    permit_base["period"] = (
         permit_base["Permit Parsed"].astype("string")
         .str.extract(r"Year:\s*(\d{4})", expand=False)
     )
-    permit_base["permit_month"] = pd.to_numeric(
-        permit_base["Permit Parsed"].astype("string")
-        .str.extract(r"Month:\s*(\d{1,2})", expand=False),
-        errors="coerce",
-    )
-    permit_half_base = permit_base[permit_base["permit_year"].notna()].copy()
-    permit_half_base["period"] = np.where(
-        permit_half_base["permit_month"].between(1, 6, inclusive="both").fillna(False),
-        "H1 " + permit_half_base["permit_year"],
-        "H2 " + permit_half_base["permit_year"],
-    )
-    permit_half_base = permit_half_base[permit_half_base["period"].isin(all_periods)]
-    permit_half_base["category"] = "Permitted"
-    permit_base["period"] = permit_base["permit_year"]
     permit_base = permit_base[permit_base["period"].isin([label for _, _, label in annual_pairs])]
     permit_base["category"] = "Permitted"
     year_event_frames = []
@@ -471,9 +457,6 @@ def main() -> None:
     permit_aggregates = aggregate(
         permit_base, memberships, "category", "period", "permit", {}
     )
-    permit_half_aggregates = aggregate(
-        permit_half_base, memberships, "category", "period", "permit_half", {}
-    )
     year_event_aggregates = aggregate(
         year_event_base, memberships, "category", "period", "year_event", {}
     )
@@ -482,7 +465,6 @@ def main() -> None:
         aggregate(change_base, memberships, "category", "period", "change", CHANGE_DERIVED),
         aggregate(annual_change_base, memberships, "category", "period", "annual_change", CHANGE_DERIVED),
         permit_aggregates,
-        permit_half_aggregates,
         year_event_aggregates,
     ], ignore_index=True)
 
