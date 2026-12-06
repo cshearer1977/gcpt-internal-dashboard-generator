@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261206.75';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261206.75';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261206.76';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261206.76';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -51,7 +51,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261206.75',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261206.76',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -320,7 +320,9 @@ function chartSpec(data){
     // Permits by permit year: regions over time (stacked or lines), by status today (one region, or a
     // grid of regions), or provinces and states ranked over the chosen years.
     const show=data.permitShow,pspan=data.permitSpan||span,status=show==='status',what=`Coal ${noun} permitted`;
-    const tip=(label,r,p)=>{const names=(p.activeSeries||series).filter(s=>Number(r.values[s]));const items=names.map(s=>({name:s,value:r.values[s],color:p.colors?.[s]||'#7F142A'}));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);
+    const tip=(label,r,p)=>{const names=(p.activeSeries||series).filter(s=>Number(r.values[s]));const items=names.map(s=>({name:s,value:r.values[s],color:p.colors?.[s]||'#7F142A'}));const summed=items.reduce((t,x)=>t+(Number(x.value)||0),0);
+      // Power stations split by status: a plant in several statuses counts once in the total.
+      const total=Number.isFinite(r.total)&&(p.activeSeries||series).length===series.length?r.total:summed;
       return tooltipTable(label,items,unit)+(items.length>1?`<div class="tip-total">Total <b>${formatValue(total)} ${unit}</b></div>`:'');};
     if(data.permitScope==='regions'){
       if(status){
@@ -342,6 +344,7 @@ function chartSpec(data){
       note='Years are permit dates (Permit Parsed) in the latest GCPT.';
     }
     if(status)note+=' Colours show each unit’s status in the latest GCPT.';
+    if(data.permitStationsSplit)note+=' A power station with units in more than one status is counted in each, so stacks can exceed the totals in the table and tooltips.';
     if(String(pspan).endsWith(String(metadata.latest_period).slice(-4)))note+=` ${String(metadata.latest_period).slice(-4)} includes permits recorded up to this release.`;
   }else if(type==='line-zero'){
     const lineRows=rows.map(r=>({label:r.label,values:{Countries:r.value}}));
