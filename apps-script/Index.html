@@ -942,7 +942,7 @@ function gridPlot(spec, x0, y0, w) {
   const keyName = (x) => spec.seriesLabels?.[x] ?? (spec.measureOf ? spec.measureOf[x].measure : spec.toggle ? capitalize(x) : x);
   // On screen the panel key lists every series, hidden ones greyed out, and a click hides or shows
   // one; downloads list only what is shown.
-  const keyItems = spec.panels ? (spec._editable ? spec.series : shownSeries).map((x) => [x, 'box'])
+  const keyItems = spec.hideLegend ? [] : spec.panels ? (spec._editable ? spec.series : shownSeries).map((x) => [x, 'box'])
     : spec.measureOf && spec.gridChart !== 'line' ? (() => {
       const pool = spec._editable ? spec.series : shownSeries, geo0 = spec.measureOf[pool[0]]?.geo;
       return [['Added', 'box'], ['Retired', 'box'], ['Net change', 'line']].map(([m, shape]) => [pool.find((x) => spec.measureOf[x].geo === geo0 && spec.measureOf[x].measure === m), shape]).filter(([x]) => x);
@@ -1326,7 +1326,7 @@ function applyFigureOptions(spec) {
     const from = Number(o.ageGroup);
     spec = { ...spec, rows: collapseAges(spec.rows, from), ...(spec.panels ? { panels: spec.panels.map((p) => ({ ...p, rows: collapseAges(p.rows, from) })) } : {}) };
   }
-  const s = { ...spec, noValues: !!o.hideAll, showValues: !!o.values && !o.hideAll, valueWhich: o.which || 'auto', stackLabels: o.stackLabels || 'totals', highlightLatest: !!o.highlight && !!spec.timeSeries, axisPrefs: axisPrefs.get(spec.editKey) || {}, valueFormat: valueFormats.get(spec.editKey) || {} };
+  const s = { ...spec, hideLegend: !!o.hideLegend, noValues: !!o.hideAll, showValues: !!o.values && !o.hideAll, valueWhich: o.which || 'auto', stackLabels: o.stackLabels || 'totals', highlightLatest: !!o.highlight && !!spec.timeSeries, axisPrefs: axisPrefs.get(spec.editKey) || {}, valueFormat: valueFormats.get(spec.editKey) || {} };
   // Retirements are shown as positive by default whatever sign the data carries; the toggle
   // draws them below zero.
   const target = retirementTargets(spec), sign = o.negative ? -1 : 1;
@@ -1345,6 +1345,7 @@ function figureControls(spec, prepared, figSvg = '') {
   const o = figureOptions.get(spec.editKey) || {}, items = [];
   // Show values also comes back for any chart whose labels were hidden, so they can be restored.
   if ((VALUE_KINDS.has(prepared.kind) && !prepared.measureOf && !prepared.panels) || o.hideAll) items.push(['values', 'Show values', o.values && !o.hideAll]);
+  if (prepared.hasLegend || o.hideLegend) items.push(['hideLegend', 'Hide legend', !!o.hideLegend]);
   if (spec.remainderPanels) items.push(['remainder', esc(spec.remainderLabel), o.remainder]);
   if (spec.timeSeries && (VALUE_KINDS.has(prepared.kind) || prepared.kind === 'mixed')) items.push(['highlight', 'Highlight latest', o.highlight]);
   if (retirementTargets(spec)) items.push(['negative', 'Retirements as negative', o.negative]);
@@ -1457,6 +1458,9 @@ function prepare(spec) {
   }
   // Figures explained in their note carry no legend.
   if (s.noLegend) { s.legend = undefined; if (!s.panels && !s.measureOf) { s.hideable = false; if (s.series?.length) s.activeSeries = s.series; } }
+  // Options → Hide legend: the legend (or a grid's key) is left out; series hidden from it stay hidden.
+  s.hasLegend = !!(s.legend?.length || (s.panels && s.series?.length > 1) || (s.measureOf && s.gridChart !== 'line'));
+  if (s.hideLegend) s.legend = undefined;
   if (s.legend && !s.hideable) s.legend = s.legend.map((item) => ({ ...item, defaultLabel: item.defaultLabel ?? item.label ?? item.name, label: named(item.name, item.label ?? item.name) }));
   // Added / Retired / Net change can be hidden: from the legend of the single-region chart, or from
   // the key of the region grid (every panel at once).
