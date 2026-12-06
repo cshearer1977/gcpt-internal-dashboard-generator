@@ -415,6 +415,21 @@ def main() -> None:
     status_base = history_long.rename(columns={"status": "category"})
     change_base = changes.rename(columns={"to_period": "period", "change_category": "category"})
     annual_change_base = annual_changes.rename(columns={"to_period": "period", "change_category": "category"})
+
+    # Status today page: each status change, split by the unit's status in the latest GCPT
+    # ("Newly proposed | cancelled"), plus a "| Total" row per change so power stations are
+    # counted once in the total even when a plant's units now sit in different statuses.
+    status_today = units.set_index("GEM unit/phase ID")["Status"].astype("string").str.strip().str.lower()
+
+    def outcome_base(base: pd.DataFrame) -> pd.DataFrame:
+        frame = base[~base["category"].isin(["XXX", "No change", "[check]"])]
+        frame = add_derived(frame, "category", CHANGE_DERIVED)
+        frame["status_today"] = frame["GEM unit/phase ID"].map(status_today).fillna("unknown")
+        total = frame.copy()
+        total["status_today"] = "Total"
+        frame = pd.concat([frame, total], ignore_index=True)
+        frame["category"] = frame["category"].astype(str) + " | " + frame["status_today"].astype(str)
+        return frame
     permit_base = units[[
         "GEM unit/phase ID", "GEM location ID", "Capacity (MW)",
         "Plant type", "Permit Parsed",
@@ -466,6 +481,8 @@ def main() -> None:
         aggregate(annual_change_base, memberships, "category", "period", "annual_change", CHANGE_DERIVED),
         permit_aggregates,
         year_event_aggregates,
+        aggregate(outcome_base(change_base), memberships, "category", "period", "change_outcome", {}),
+        aggregate(outcome_base(annual_change_base), memberships, "category", "period", "annual_change_outcome", {}),
     ], ignore_index=True)
 
     plant_type_check = aggregates.loc[

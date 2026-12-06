@@ -164,6 +164,42 @@ elif view=='status_changes':
     result['cards']=[card(f'{g} percent change · {selected_start}–{selected_end}',('—' if not float(p[g].iloc[0]) else f"{(float(p[g].iloc[-1])-float(p[g].iloc[0]))/abs(float(p[g].iloc[0])):.1%}")) for g in geos]
     result['chartType']='multi-line';result['series']=geos;result['chart']=[{'label':str(idx),'values':{g:row[g] for g in geos},'unit':series_unit} for idx,row in p.iterrows()]
     result['columns']=[{'key':'period','label':'Period'}]+[{'key':g,'label':g,'numeric':True} for g in geos];result['rows']=records(table[['period']+geos])
+elif view=='status_today':
+    # Status today: the units that made one status change in each period, split by their status in
+    # the latest GCPT. '<change> | Total' counts each power station once.
+    change=q['status'];frequency=q.get('frequency','annual');capacity_unit=q.get('capacity_unit','gw');geos=q.get('geographies') or [geo];ordered=summary['historical_periods']+[summary['latest_period']]
+    start=q.get('start_period',ordered[0]);end=q.get('end_period',ordered[-1])
+    start_i=ordered.index(start) if start in ordered else 0;end_i=ordered.index(end) if end in ordered else len(ordered)-1
+    low,high=sorted([start_i,end_i]);visible_periods=ordered[low:high+1]
+    if frequency=='annual':labels=list(dict.fromkeys(period_name[3:] for period_name in visible_periods));analysis='annual_change_outcome'
+    else:labels=visible_periods;analysis='change_outcome'
+    d=agg[(agg.analysis==analysis)&(agg.metric==metric)&(agg.plant_type==pt)&(agg.geography.isin(geos))&(agg.category.astype(str).str.startswith(change+' | '))][['geography','period','category','value']].copy()
+    d['period']=d.period.astype(str);d=d[d.period.isin(labels)];d['status']=d.category.astype(str).str[len(change)+3:]
+    div=1;series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
+    if metric=='capacity_mw' and capacity_unit=='gw':div=1000;series_unit='GW'
+    d['value']=d.value/div
+    order=['operating','mothballed','retired','construction','permitted','pre-permit','announced','shelved','cancelled','unknown']
+    names={'pre-permit':'Pre-permit'}
+    present=set(d.loc[d.status!='Total'].groupby('status').value.sum().loc[lambda s:s>0].index)
+    statuses=[s for s in order if s in present];labels_of=[names.get(s,s.capitalize()) for s in statuses]
+    panels=[]
+    for g in geos:
+        x=d[d.geography==g].pivot_table(index='period',columns='status',values='value',aggfunc='sum',fill_value=0).reindex(index=labels,columns=statuses+['Total'],fill_value=0)
+        panels.append({'title':g,'rows':[{'label':y,'values':{labels_of[k]:float(x.loc[y,s]) for k,s in enumerate(statuses)},'total':float(x.loc[y,'Total']),'unit':series_unit} for y in labels]})
+    span=f'{labels[0]}–{labels[-1]}' if labels else ''
+    def share_now(p,name):
+        t=sum(r['total'] for r in p['rows']);v=sum(r['values'].get(name,0) for r in p['rows'])
+        return '—' if not t else f'{v/t:.0%}'
+    # Cards: for up to two regions, the share now operating and the share cancelled or shelved.
+    for p in panels[:2]:
+        t=sum(r['total'] for r in p['rows']);share=lambda names:'—' if not t else f"{sum(r['values'].get(n,0) for r in p['rows'] for n in names)/t:.0%}"
+        result['cards'].append(card(f"{p['title']} · Now operating, of {fmt(t)} {series_unit} in {span}",share(['Operating'])))
+        result['cards'].append(card(f"{p['title']} · Now cancelled or shelved, of {fmt(t)} {series_unit} in {span}",share(['Cancelled','Shelved'])))
+    result['chartType']='status-today';result['series']=labels_of;result['panels']=panels;result['chart']=panels[0]['rows'] if panels else []
+    result['statusTodayChange']=change;result['statusTodaySpan']=span
+    t=pd.DataFrame([{'period':r['label'],'region':p['title'],**r['values'],'Total':r['total']} for p in panels for r in p['rows']])
+    cols=['period','region']+labels_of+['Total']
+    result['columns']=[{'key':'period','label':'Period'},{'key':'region','label':'Region'}]+[{'key':c,'label':c,'numeric':True} for c in labels_of+['Total']];result['rows']=records(t[cols]) if len(t) else []
 elif view=='permits':
     # Permits by permit year (Permit Parsed in the latest GCPT), optionally split by each unit's status
     # today. Counted from the units themselves so power stations stay distinct: a plant whose units
