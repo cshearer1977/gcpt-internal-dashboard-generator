@@ -255,10 +255,16 @@ export function syncCompareControls(view, metadata, rerender) {
     const valid = statusChoices(view, metadata);
     if (!compareState[view]) {
       // Status trends opens on every status stacked in one region, so the options are visible at once.
-      const singles = singleStatuses(valid);
+      // Status changes opens on the changes most often reported: new and revived proposals, and
+      // construction starts, stacked.
+      const singles = singleStatuses(valid), find = (name) => valid.find((v) => String(v).toLowerCase() === name.toLowerCase());
+      const proposals = find('New + Revived Proposed') ? [find('New + Revived Proposed')] : ['Newly proposed', 'Revived proposed'].map(find).filter(Boolean);
+      const usual = [...proposals, find('Started construction')].filter(Boolean);
       compareState[view] = view === 'half_totals' && singles.length > 1
         ? { mode: 'statuses', statuses: singles.slice(0, MAX_STATUSES) }
-        : { mode: 'regions', statuses: [controlsEl('filter-status')?.value].filter(Boolean) };
+        : view === 'status_changes' && usual.length > 1
+          ? { mode: 'statuses', statuses: usual }
+          : { mode: 'regions', statuses: [controlsEl('filter-status')?.value].filter(Boolean) };
     }
     compareState[view].statuses = compareState[view].statuses.filter((s) => valid.includes(s));
     if (!compareState[view].statuses.length && valid.length) compareState[view].statuses = [valid[0]];

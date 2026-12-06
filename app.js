@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261206.65';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261206.65';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261206.66';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261206.66';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -50,7 +50,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261206.65',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261206.66',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -246,8 +246,8 @@ function chartSpec(data){
     // Retirement changes and cumulative retired capacity can optionally be drawn below zero in
     // the figure. This display choice never changes the underlying table values.
     const retired=yearView?(!measureOf&&['Retired','Planned retirement'].includes(measure)?'all':null):byStatus?series.filter(s=>s==='Retired'):($('#filter-status').value===(isChange?'Retired':'retired')?'all':null);
-    // Status trends comparing statuses opens as stacked bars (all statuses by default).
-    spec={...base,kind:'lines',timeSeries:true,defaultMode:view==='half_totals'&&data.compare?.mode==='statuses'?'stacked':undefined,retirementSeries:retired,colorScheme:byStatus?(isChange?'changes':'statuses'):null,displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:byStatus?(isChange?'Changes':'Statuses'):'Regions',defaultMode:byStatus?'stacked':'line',editKey:`${view}:${byStatus?'statuses':'regions'}`,
+    // Status trends and Status changes comparing statuses (or changes) open as stacked bars.
+    spec={...base,kind:'lines',timeSeries:true,defaultMode:['half_totals','status_changes'].includes(view)&&data.compare?.mode==='statuses'?'stacked':undefined,retirementSeries:retired,colorScheme:byStatus?(isChange?'changes':'statuses'):null,displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:byStatus?(isChange?'Changes':'Statuses'):'Regions',defaultMode:byStatus?'stacked':'line',editKey:`${view}:${byStatus?'statuses':'regions'}`,
       title:byStatus?(isChange?`Coal ${noun} by status change, by ${annual?'year':'half-year'}`:`Coal ${noun} by status`):(isChange?`${statusText} coal ${noun}, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun}`),
       subtitle:[byStatus?data.compare.geography:'{series}',plantText,span,annual&&!isChange?'Annual (H2) values':''],
       tooltip:(i,p)=>{const summed=['stacked','combined','shares'].includes(p.displayMode),st=summed&&p.stackInfo,raw=p.rows?.[i]?.values||rows[i].values,names=(st?st.series:(p.series||series)).filter(s=>!p.activeSeries||p.activeSeries.includes(s));

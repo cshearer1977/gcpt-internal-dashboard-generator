@@ -123,7 +123,8 @@ function niceTicks(min, max, count = 5, integer = false) {
   for (let i = 0, v = lo; v <= hi + step * 1e-6; i++, v = lo + i * step) ticks.push(Number(v.toFixed(10)));
   return { ticks, step, lo, hi };
 }
-const decimalsFor = (step) => (step >= 1 ? 0 : step >= 0.1 ? 1 : 2);
+// Enough decimals for the step itself (a 2.5 step needs one: 2.5, 5, 7.5, not 3, 5, 8).
+const decimalsFor = (step) => [0, 1, 2, 3].find((k) => Math.abs(Math.round(step * 10 ** k) - step * 10 ** k) < 1e-6) ?? 3;
 export function formatValue(v, decimals) {
   const n = Number(v) || 0;
   const d = decimals ?? (Math.abs(n) >= 100 ? 0 : 1);
@@ -194,7 +195,7 @@ function yAxis(x0, plotLeft, plotRight, y, ticks, decimals, suffix = '') {
   return ticks.map((t) => {
     const yy = r1(y(t));
     const cls = t === 0 ? 'axis-zero' : 'grid';
-    return `<line class="${cls}" x1="${plotLeft}" x2="${plotRight}" y1="${yy}" y2="${yy}"/><text class="t-axis" x="${plotLeft - 8}" y="${yy + 5}" text-anchor="end">${esc(withUnit(formatValue(t, decimals), suffix))}</text>`;
+    return `<line class="${cls}" x1="${plotLeft}" x2="${plotRight}" y1="${yy}" y2="${yy}"/><text class="t-axis" x="${plotLeft - 8}" y="${yy + 5}" text-anchor="end">${esc(withUnit(formatValue(t, Math.min(decimals, decimalsFor(t))), suffix))}</text>`;
   }).join('');
 }
 
@@ -210,7 +211,7 @@ function linePlot(spec, x0, y0, w) {
   const { ticks, step, lo, hi } = niceTicks(dMin, dMax, spec.tickCount || 5, spec.integer);
   const decimals = spec.integer ? 0 : decimalsFor(step), suffix = axisSuffix(spec), fmtLabel = labelFormatter(spec);
   const yOff = spec.axisPrefs?.y === 'hide', xOff = spec.axisPrefs?.x === 'hide';
-  const axisW = yOff ? 0 : Math.max(...ticks.map((t) => textWidth(withUnit(formatValue(t, decimals), suffix), 16))) + 12;
+  const axisW = yOff ? 0 : Math.max(...ticks.map((t) => textWidth(withUnit(formatValue(t, Math.min(decimals, decimalsFor(t))), suffix), 16))) + 12;
   const last = (s) => Number(rows.at(-1)?.values[s]) || 0;
   const direct = series.length > 1 && series.length <= 6;
   const endText = (s) => fmtLabel(last(s), unit);
@@ -326,7 +327,7 @@ function columnPlot(spec, x0, y0, w) {
   // A click on an axis overrides the automatic choice for this view.
   const yPref = spec.axisPrefs?.y, xOff = spec.axisPrefs?.x === 'hide';
   const axisOff = yPref === 'hide' || (yPref !== 'show' && autoOff);
-  const axisW = axisOff ? 0 : Math.max(...ticks.map((t) => textWidth(withUnit(formatValue(t, decimals), suffix), 16))) + 12;
+  const axisW = axisOff ? 0 : Math.max(...ticks.map((t) => textWidth(withUnit(formatValue(t, Math.min(decimals, decimalsFor(t))), suffix), 16))) + 12;
   const top = y0 + 30 + (spec.topPad || 0), left = x0 + axisW, pw = Math.max(80, w - axisW - 8);
   const band = pw / Math.max(n, 1), bw = widths(band).bwx;
   const cx = (i) => left + band * (i + 0.5);
