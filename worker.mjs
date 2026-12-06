@@ -77,6 +77,7 @@ json.dumps({'latest_period':summary['latest_period'],'periods':summary['historic
 'geographies':sorted(agg['geography'].dropna().astype(str).unique().tolist()),
 'statuses':['Operating + Mothballed','operating','mothballed','retired','All development','All proposed','announced','pre-permit','permitted','construction','shelved','cancelled','Shelved + Cancelled'],
 'change_categories':sorted(agg.loc[(agg.analysis=='change')&(~agg.category.isin(['XXX','No change','[check]'])),'category'].dropna().astype(str).unique().tolist()),
+'permit_years':(lambda ys:[str(y) for y in range(min(ys),release_year+1)] if ys else [])(pd.to_numeric(agg.loc[agg.analysis.eq('permit_status'),'period'],errors='coerce').dropna().astype(int).tolist()),
 'addition_years':[str(y) for y in range(2000,actual_end+1)],
 'planned_years':[str(y) for y in range(planned_start,planned_end+1)],
 'countries':countries,'activity_entities':activity_entities,'geography_members':geography_members,'qa':summary['qa'],'latest_rows':summary['latest_rows'],'geography_count':summary['geography_count'],
@@ -147,6 +148,55 @@ elif view=='status_changes':
     result['cards']=[card(f'{g} percent change · {selected_start}–{selected_end}',('—' if not float(p[g].iloc[0]) else f"{(float(p[g].iloc[-1])-float(p[g].iloc[0]))/abs(float(p[g].iloc[0])):.1%}")) for g in geos]
     result['chartType']='multi-line';result['series']=geos;result['chart']=[{'label':str(idx),'values':{g:row[g] for g in geos},'unit':series_unit} for idx,row in p.iterrows()]
     result['columns']=[{'key':'period','label':'Period'}]+[{'key':g,'label':g,'numeric':True} for g in geos];result['rows']=records(table[['period']+geos])
+elif view=='permits':
+    # Permits by permit year (Permit Parsed in the latest GCPT), split by each unit's status today.
+    # Recorded mainly for China and India; other countries can be picked but rarely have dates.
+    scope=q.get('permit_scope','regions');show=q.get('permit_show','total');capacity_unit=q.get('capacity_unit','gw')
+    base=agg[(agg.analysis=='permit_status')&(agg.metric==metric)&(agg.plant_type==pt)].copy();base['period']=base.period.astype(str)
+    all_years=pd.to_numeric(agg.loc[agg.analysis.eq('permit_status'),'period'],errors='coerce').dropna().astype(int)
+    first_year=int(all_years.min()) if len(all_years) else release_year
+    lo,hi=sorted([int(q.get('start_year') or first_year),int(q.get('end_year') or release_year)]);years=[str(y) for y in range(lo,hi+1)]
+    base=base[base.period.isin(years)]
+    order=['operating','mothballed','retired','construction','permitted','pre-permit','announced','shelved','cancelled']
+    names={'pre-permit':'Pre-permit'}
+    present=[s for s in order if s in set(base.category.astype(str))]
+    statuses=[names.get(s,s.capitalize()) for s in present]
+    base['category']=base.category.astype(str).map(lambda s:names.get(s,s.capitalize()))
+    series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric];div=1
+    if metric=='capacity_mw' and capacity_unit=='gw':div=1000;series_unit='GW'
+    span=f'{years[0]}–{years[-1]}'
+    result['permitScope']=scope;result['permitShow']=show;result['chartType']='permits'
+    if scope=='regions':
+        geos=q.get('geographies') or ['China','India']
+        d=base[base.geography.isin(geos)];statuses=[c for c in statuses if d.loc[d.category==c,'value'].sum()>0]
+        tot=d.pivot_table(index='period',columns='geography',values='value',aggfunc='sum',fill_value=0).reindex(index=years,columns=geos,fill_value=0)/div
+        result['series']=geos;result['chart']=[{'label':y,'values':{g:float(tot.loc[y,g]) for g in geos},'unit':series_unit} for y in years]
+        result['cards']=[card(f'{g} · Permitted, {span}',f'{fmt(tot[g].sum())} {series_unit}') for g in geos[:4]]
+        if show=='status':
+            panels=[]
+            for g in geos:
+                s=d[d.geography==g].pivot_table(index='period',columns='category',values='value',aggfunc='sum',fill_value=0).reindex(index=years,columns=statuses,fill_value=0)/div
+                panels.append({'title':g,'rows':[{'label':y,'values':{c:float(s.loc[y,c]) for c in statuses},'unit':series_unit} for y in years]})
+            result['series']=statuses;result['panels']=panels;result['chart']=panels[0]['rows'] if panels else []
+            t=pd.DataFrame([{'year':r['label'],'region':p['title'],**r['values'],'Total':sum(r['values'].values())} for p in panels for r in p['rows']])
+            cols=['year','region']+statuses+['Total']
+            result['columns']=[{'key':'year','label':'Year'},{'key':'region','label':'Region'}]+[{'key':c,'label':c,'numeric':True} for c in statuses+['Total']];result['rows']=records(t[cols]) if len(t) else []
+        else:
+            t=tot.reset_index().rename(columns={'index':'year','period':'year'})
+            result['columns']=[{'key':'year','label':'Year'}]+[{'key':g,'label':g,'numeric':True} for g in geos];result['rows']=records(t[['year']+geos])
+    else:
+        country,singular,plural={'china_provinces':('China','province','provinces'),'india_states':('India','state','states')}[scope];prefix=f'{country} — '
+        d=base[base.geography.astype(str).str.startswith(prefix)];statuses=[c for c in statuses if d.loc[d.category==c,'value'].sum()>0]
+        p=d.pivot_table(index='geography',columns='category',values='value',aggfunc='sum',fill_value=0).reindex(columns=statuses,fill_value=0)/div
+        p['Total']=p[statuses].sum(axis=1);p=p[p.Total>0].sort_values('Total',ascending=False)
+        p.index=p.index.astype(str).str[len(prefix):];p=p.rename_axis('place').reset_index();p['rank']=range(1,len(p)+1)
+        series=statuses if show=='status' else ['Permitted']
+        result['series']=series;result['chart']=[{'label':r['place'],'values':({c:float(r[c]) for c in statuses} if show=='status' else {'Permitted':float(r['Total'])}),'unit':series_unit} for _,r in p.iterrows()]
+        result['permitCountry']=country;result['permitPlace']=[singular,plural]
+        result['cards']=[card(f'{country} · Permitted, {span}',f"{fmt(p.Total.sum())} {series_unit}"),card(plural.capitalize(),f'{len(p):,}'),card(f'Top {singular}',p.place.iloc[0] if len(p) else '—')]
+        cols=['rank','place']+statuses+['Total']
+        result['columns']=[{'key':'rank','label':'Rank','numeric':True},{'key':'place','label':singular.capitalize()}]+[{'key':c,'label':c,'numeric':True} for c in statuses+['Total']];result['rows']=records(p[cols])
+    result['permitSpan']=span
 elif view in ['additions_retirements','planned_retirements']:
     years=([str(y) for y in range(2000,release_year+1)] if view=='additions_retirements' else [str(y) for y in range(release_year+(1 if summary['latest_period'].startswith('H2') else 0),2101)])
     start=q.get('start_year',years[0]);end=q.get('end_year',years[-1]);low,high=sorted([int(start),int(end)]);visible_years=[str(y) for y in range(low,high+1)]

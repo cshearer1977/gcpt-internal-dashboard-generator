@@ -423,6 +423,12 @@ def main() -> None:
         permit_base["Permit Parsed"].astype("string")
         .str.extract(r"Year:\s*(\d{4})", expand=False)
     )
+    # Permits page: every permit year on record (not only the status-change years), split by each
+    # unit's status in the latest GCPT, so permits can be followed to what became of them.
+    permit_status_base = permit_base[permit_base["period"].notna()].copy()
+    permit_status_base["category"] = (
+        units.loc[permit_status_base.index, "Status"].astype("string").str.strip().str.lower()
+    )
     permit_base = permit_base[permit_base["period"].isin([label for _, _, label in annual_pairs])]
     permit_base["category"] = "Permitted"
     year_event_frames = []
@@ -460,12 +466,16 @@ def main() -> None:
     year_event_aggregates = aggregate(
         year_event_base, memberships, "category", "period", "year_event", {}
     )
+    permit_status_aggregates = aggregate(
+        permit_status_base, memberships, "category", "period", "permit_status", {}
+    )
     aggregates = pd.concat([
         status_aggregates,
         aggregate(change_base, memberships, "category", "period", "change", CHANGE_DERIVED),
         aggregate(annual_change_base, memberships, "category", "period", "annual_change", CHANGE_DERIVED),
         permit_aggregates,
         year_event_aggregates,
+        permit_status_aggregates,
     ], ignore_index=True)
 
     plant_type_check = aggregates.loc[
