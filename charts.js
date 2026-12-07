@@ -1068,7 +1068,10 @@ function rankConcentration(spec, n, k) {
   const series = [...named, restTop, restAll];
   const num = (x) => Number(x?.value) || 0;
   const rows = periods.map((p) => {
-    const total = p.items.reduce((t, x) => t + num(x), 0), top = p.items.slice(0, n), topSum = top.reduce((t, x) => t + num(x), 0);
+    // The ranking shares use the full selected-area denominator. Reconstruct it from the listed
+    // places' final cumulative share so unassigned province/state capacity remains in "Rest".
+    const listed = p.items.reduce((t, x) => t + num(x), 0), coverage = parseFloat(String(p.items.at(-1)?.cumulative ?? '').replace('%', '')) / 100;
+    const total = coverage > 0 ? listed / coverage : listed, top = p.items.slice(0, n), topSum = top.reduce((t, x) => t + num(x), 0);
     const byName = new Map(p.items.map((x) => [x.country, num(x)]));
     const namedVals = named.map((c) => byName.get(c) || 0), namedInTop = top.filter((x) => named.includes(x.country)).reduce((t, x) => t + num(x), 0);
     const namedOutside = namedVals.reduce((t, v) => t + v, 0) - namedInTop; // a leader today that was outside the earlier top N
