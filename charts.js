@@ -1485,46 +1485,88 @@ export async function exportChart(spec, width, format = 'png') {
 const normalizeName = (text) => String(text).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 let regionPickerWired = false;
 
-export function buildRegionOptions(geographies, countries = [], defaults = ['Global']) {
+// The places currently chosen, as removable chips above the list.
+function renderRegionChips(box) {
+  const holder = box.querySelector('.region-chips');
+  if (!holder) return;
+  const chosen = [...box.querySelectorAll('.region-list input:checked')];
+  holder.replaceChildren(...chosen.map((input) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'region-chip';
+    chip.title = `Remove ${input.value}`;
+    chip.innerHTML = `${esc(input.value)} <span aria-hidden="true">×</span>`;
+    chip.addEventListener('click', () => {
+      input.checked = false;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    return chip;
+  }));
+  holder.hidden = !chosen.length;
+}
+
+export function buildRegionOptions(geographies, countries = [], defaults = ['Global'], info = {}) {
   const label = document.querySelector('#multi-geography-wrap > span');
-  if (label) label.textContent = 'Regions'; // the panel's counter shows the limit ("3 of 9 selected")
+  if (label) label.textContent = 'Places'; // the panel's counter shows the limit ("3 of 9 selected")
   const box = document.getElementById('multi-geography-options');
   const details = box?.closest('details');
   if (!box || !details) return;
-  const countrySet = new Set(countries), byName = (a, b) => a.localeCompare(b);
+  const have = new Set(geographies), countrySet = new Set(countries), byName = (a, b) => a.localeCompare(b);
   const isSub = (g) => g.includes(' — ');
-  const top = geographies.includes('Global') ? ['Global'] : [];
+  const tree = info.tree || {}, countryRegions = info.countryRegions || {};
+  const globals = ['Global', 'Global minus China', 'Global minus China and India'].filter((g) => have.has(g));
+  // Regions with their subregions indented beneath them (GEM's Region and Subregion columns).
+  const regionRows = Object.keys(tree).filter((r) => have.has(r)).sort(byName)
+    .flatMap((r) => [[r, false], ...(tree[r] || []).filter((s) => have.has(s)).sort(byName).map((s) => [s, true])]);
+  const regional = new Set(regionRows.map(([g]) => g));
   const groups = countrySet.size
     ? [
-        ['Regions and groups', [...top, ...geographies.filter((g) => g !== 'Global' && !countrySet.has(g) && !isSub(g)).sort(byName)]],
-        ['Countries and areas', geographies.filter((g) => countrySet.has(g)).sort(byName)],
-        ['Provinces and states', geographies.filter(isSub).sort(byName)],
+        ['Global', globals.map((g) => [g, false]), false],
+        ['Regions', regionRows, false],
+        ['Groups', geographies.filter((g) => !globals.includes(g) && !regional.has(g) && !countrySet.has(g) && !isSub(g)).sort(byName).map((g) => [g, false]), false],
+        ['Countries and areas', geographies.filter((g) => countrySet.has(g)).sort(byName).map((g) => [g, false]), true],
+        ['Provinces and states', geographies.filter(isSub).sort(byName).map((g) => [g, false]), true],
       ]
-    : [['', [...top, ...geographies.filter((g) => g !== 'Global').sort(byName)]]];
+    : [['', [...globals, ...geographies.filter((g) => !globals.includes(g)).sort(byName)].map((g) => [g, false]), false]];
 
   const head = document.createElement('div');
   head.className = 'region-picker-head';
-  head.innerHTML = '<input type="search" class="region-search" placeholder="Type to search regions and countries" aria-label="Search regions and countries" autocomplete="off"><button type="button" class="region-reset" title="Clear the selection and return to Global">Reset</button>';
+  head.innerHTML = `<input type="search" class="region-search" placeholder="Search, e.g. Africa or Shanxi" aria-label="Search places" autocomplete="off">${regionRows.some(([, sub]) => !sub) ? '<button type="button" class="region-reset region-all" title="Choose every world region">All regions</button>' : ''}<button type="button" class="region-reset" title="Back to Global">Reset</button>`;
   const status = document.createElement('div');
   status.className = 'region-picker-status';
+  const chips = document.createElement('div');
+  chips.className = 'region-chips';
   const list = document.createElement('div');
   list.className = 'region-list';
-  groups.forEach(([title, items]) => {
+  groups.forEach(([title, items, collapsed]) => {
     if (!items.length) return;
     const section = document.createElement('div');
     section.className = 'region-group';
     if (title) {
-      const heading = document.createElement('div');
+      // Long sections start folded; the heading opens them, and a search opens any with a match.
+      const heading = document.createElement(collapsed ? 'button' : 'div');
       heading.className = 'region-group-title';
-      heading.textContent = title;
+      heading.textContent = collapsed ? `${title} (${items.length})` : title;
+      if (collapsed) {
+        heading.type = 'button';
+        section.dataset.collapsed = 'true';
+        heading.setAttribute('aria-expanded', 'false');
+        heading.addEventListener('click', () => {
+          const open = section.dataset.collapsed === 'true';
+          section.dataset.collapsed = open ? 'false' : 'true';
+          heading.setAttribute('aria-expanded', String(open));
+        });
+      }
       section.append(heading);
     }
-    items.forEach((geography) => {
+    items.forEach(([geography, sub]) => {
       const label = document.createElement('label'), input = document.createElement('input');
       input.type = 'checkbox';
       input.value = geography;
       input.checked = defaults.includes(geography);
-      label.dataset.search = normalizeName(geography);
+      if (sub) label.className = 'region-sub';
+      // A country also matches its region and subregion ("Africa" lists the African countries).
+      label.dataset.search = normalizeName([geography, ...(countryRegions[geography] || [])].join(' '));
       label.append(input, document.createTextNode(geography));
       section.append(label);
     });
@@ -1532,14 +1574,16 @@ export function buildRegionOptions(geographies, countries = [], defaults = ['Glo
   });
   const empty = document.createElement('p');
   empty.className = 'region-empty';
-  empty.textContent = 'No regions or countries match.';
+  empty.textContent = 'No places match.';
   empty.hidden = true;
-  box.replaceChildren(head, status, list, empty);
-
+  // Status and chosen places stay in the sticky head, visible however far the list is scrolled.
+  head.append(status, chips);
+  box.replaceChildren(head, list, empty);
   const search = head.querySelector('.region-search');
   const updateStatus = () => {
     const n = box.querySelectorAll('.region-list input:checked').length;
     status.textContent = `${n} of ${MAX_REGIONS} selected`;
+    renderRegionChips(box);
   };
   const filter = () => {
     const q = normalizeName(search.value.trim());
@@ -1552,6 +1596,7 @@ export function buildRegionOptions(geographies, countries = [], defaults = ['Glo
         if (match) shown++;
       });
       section.hidden = !shown;
+      section.classList.toggle('searching', !!q);
       if (shown) any = true;
     });
     empty.hidden = any;
@@ -1566,7 +1611,16 @@ export function buildRegionOptions(geographies, countries = [], defaults = ['Glo
     const first = [...list.querySelectorAll('label:not([hidden]) input')].find((input) => !input.checked);
     if (first) { first.click(); search.select(); }
   });
-  head.querySelector('.region-reset').addEventListener('click', () => {
+  head.querySelector('.region-all')?.addEventListener('click', () => {
+    // Every world region (they don't overlap, so they stack to Global).
+    const want = new Set(regionRows.filter(([, sub]) => !sub).map(([g]) => g)), inputs = [...list.querySelectorAll('input')];
+    inputs.forEach((input) => { input.checked = want.has(input.value); });
+    search.value = '';
+    filter();
+    inputs.find((input) => input.checked)?.dispatchEvent(new Event('change', { bubbles: true }));
+    updateStatus();
+  });
+  head.querySelector('.region-reset:not(.region-all)').addEventListener('click', () => {
     const inputs = [...list.querySelectorAll('input')];
     const keep = inputs.find((input) => input.value === 'Global') || inputs[0];
     inputs.forEach((input) => { input.checked = input === keep; });
@@ -1584,6 +1638,7 @@ export function buildRegionOptions(geographies, countries = [], defaults = ['Glo
   box.addEventListener('change', () => box.querySelector('.region-picker-status') && setTimeout(() => {
     const n = box.querySelectorAll('.region-list input:checked').length;
     box.querySelector('.region-picker-status').textContent = `${n} of ${MAX_REGIONS} selected`;
+    renderRegionChips(box);
   }));
   details.addEventListener('toggle', () => {
     const input = box.querySelector('.region-search'), state = box.querySelector('.region-picker-status');

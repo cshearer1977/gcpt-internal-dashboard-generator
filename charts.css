@@ -70,7 +70,7 @@
 .multi-region-picker summary::after { content: ""; position: absolute; right: 12px; top: 50%; width: 7px; height: 7px; border-right: 2px solid #5d6c71; border-bottom: 2px solid #5d6c71; transform: translateY(-70%) rotate(45deg); }
 .multi-region-picker details[open] summary { border-color: #016b83; }
 .multi-region-picker details[open] summary::after { transform: translateY(-20%) rotate(-135deg); }
-.multi-region-picker .region-checkboxes { width: min(380px, 86vw); max-height: 420px; padding: 0 0 8px; border-color: #cbcbcb; }
+.multi-region-picker .region-checkboxes { width: min(430px, 90vw); max-height: 420px; padding: 0 0 8px; border-color: #cbcbcb; }
 .region-picker-head { position: sticky; top: 0; z-index: 1; display: flex; gap: 6px; padding: 10px 10px 6px; background: #fff; }
 .region-search { flex: 1; min-width: 0; border: 1px solid #cbcbcb; border-radius: 0; padding: 8px 9px; color: #3a4a50; font: 400 .9rem "Plus Jakarta Sans", sans-serif; }
 .region-search:focus { outline: 2px solid #016b83; outline-offset: -1px; border-color: #016b83; }
@@ -79,6 +79,19 @@
 .region-picker-status { padding: 0 12px 6px; color: #5d6c71; font: 400 .82rem "Barlow Semi Condensed", sans-serif; }
 .region-group[hidden], .region-group label[hidden] { display: none !important; }
 .region-group-title { padding: 8px 12px 4px; color: #016b83; font: 700 .72rem "Plus Jakarta Sans", sans-serif; letter-spacing: .08em; text-transform: uppercase; }
+button.region-group-title { display: block; width: 100%; border: 0; background: none; text-align: left; cursor: pointer; }
+button.region-group-title::before { content: "▸ "; }
+button.region-group-title[aria-expanded="true"]::before { content: "▾ "; }
+.region-group[data-collapsed="true"]:not(.searching) label { display: none !important; }
+.multi-region-picker .region-checkboxes label.region-sub { padding-left: 30px; }
+.region-picker-head { flex-wrap: wrap; }
+.region-picker-head .region-picker-status, .region-picker-head .region-chips { flex-basis: 100%; padding-left: 0; padding-right: 0; }
+.region-picker-head .region-picker-status { padding-bottom: 0; }
+.region-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px 2px; }
+.region-chips[hidden] { display: none; }
+.region-chip { border: 1px solid #016b83; border-radius: 0; padding: 3px 8px; background: #f2f8f9; color: #016b83; font: 600 .8rem "Barlow Semi Condensed", sans-serif; cursor: pointer; }
+.region-chip:hover { background: #a5e9e4; }
+.region-chip span { margin-left: 2px; font-weight: 700; }
 .multi-region-picker .region-checkboxes label { padding: 5px 12px; }
 .multi-region-picker .region-checkboxes label:hover { background: #f2f2eb; }
 .region-empty { margin: 8px 12px; color: #5d6c71; font: 400 .9rem "Barlow Semi Condensed", sans-serif; }

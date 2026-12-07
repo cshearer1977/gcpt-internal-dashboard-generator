@@ -63,7 +63,7 @@ function ensureCompareControls() {
   single.id = 'single-region-wrap';
   single.className = 'multi-region-picker single-region-picker';
   single.hidden = true;
-  single.innerHTML = '<span>Region</span><details><summary id="single-region-summary">Global</summary><div id="single-region-options" class="region-checkboxes"></div></details>';
+  single.innerHTML = '<span>Place</span><details><summary id="single-region-summary">Global</summary><div id="single-region-options" class="region-checkboxes"></div></details>';
   picker.before(single);
   wirePickerClose(single);
   const singleBox = controlsEl('single-region-options');
@@ -131,16 +131,33 @@ function buildSingleRegionOptions(metadata) {
   const geographies = metadata.geographies || [], key = geographies.join('|');
   if (box.dataset.key === key) return;
   box.dataset.key = key;
-  const countries = new Set(metadata.countries || []), byName = (a, b) => a.localeCompare(b), isSub = (g) => g.includes(' — ');
-  const top = geographies.includes('Global') ? ['Global'] : [];
+  // Same sections as the Places picker: Global, Regions (subregions indented), Groups, then
+  // countries and provinces folded until opened or searched.
+  const have = new Set(geographies), countries = new Set(metadata.countries || []), byName = (a, b) => a.localeCompare(b), isSub = (g) => g.includes(' — ');
+  const tree = metadata.region_tree || {}, countryRegions = metadata.country_regions || {};
+  const globals = ['Global', 'Global minus China', 'Global minus China and India'].filter((g) => have.has(g));
+  const regionRows = Object.keys(tree).filter((r) => have.has(r)).sort(byName)
+    .flatMap((r) => [[r, false], ...(tree[r] || []).filter((s) => have.has(s)).sort(byName).map((s) => [s, true])]);
+  const regional = new Set(regionRows.map(([g]) => g));
   const groups = countries.size
-    ? [['Regions and groups', [...top, ...geographies.filter((g) => g !== 'Global' && !countries.has(g) && !isSub(g)).sort(byName)]],
-       ['Countries and areas', geographies.filter((g) => countries.has(g)).sort(byName)],
-       ['Provinces and states', geographies.filter(isSub).sort(byName)]]
-    : [['', [...top, ...geographies.filter((g) => g !== 'Global').sort(byName)]]];
-  box.innerHTML = '<div class="region-picker-head"><input type="search" class="region-search" placeholder="Type to search regions and countries" aria-label="Search regions and countries" autocomplete="off"></div>'
-    + `<div class="region-list">${groups.filter(([, list]) => list.length).map(([title, list]) => `<div class="region-group">${title ? `<div class="region-group-title">${title}</div>` : ''}${list.map((g) => `<label data-search="${htmlText(plainName(g))}"><input type="radio" name="single-region" value="${htmlText(g)}"> ${htmlText(g)}</label>`).join('')}</div>`).join('')}</div>`
-    + '<p class="region-empty" hidden>No regions or countries match.</p>';
+    ? [['Global', globals.map((g) => [g, false]), false],
+       ['Regions', regionRows, false],
+       ['Groups', geographies.filter((g) => !globals.includes(g) && !regional.has(g) && !countries.has(g) && !isSub(g)).sort(byName).map((g) => [g, false]), false],
+       ['Countries and areas', geographies.filter((g) => countries.has(g)).sort(byName).map((g) => [g, false]), true],
+       ['Provinces and states', geographies.filter(isSub).sort(byName).map((g) => [g, false]), true]]
+    : [['', [...globals, ...geographies.filter((g) => !globals.includes(g)).sort(byName)].map((g) => [g, false]), false]];
+  const row = ([g, sub]) => `<label${sub ? ' class="region-sub"' : ''} data-search="${htmlText(plainName([g, ...(countryRegions[g] || [])].join(' ')))}"><input type="radio" name="single-region" value="${htmlText(g)}"> ${htmlText(g)}</label>`;
+  const title = (name, list, folded) => !name ? '' : folded
+    ? `<button type="button" class="region-group-title" aria-expanded="false">${name} (${list.length})</button>`
+    : `<div class="region-group-title">${name}</div>`;
+  box.innerHTML = '<div class="region-picker-head"><input type="search" class="region-search" placeholder="Search, e.g. Africa or Shanxi" aria-label="Search places" autocomplete="off"></div>'
+    + `<div class="region-list">${groups.filter(([, list]) => list.length).map(([name, list, folded]) => `<div class="region-group"${folded ? ' data-collapsed="true"' : ''}>${title(name, list, folded)}${list.map(row).join('')}</div>`).join('')}</div>`
+    + '<p class="region-empty" hidden>No places match.</p>';
+  box.querySelectorAll('button.region-group-title').forEach((heading) => heading.addEventListener('click', () => {
+    const section = heading.parentElement, open = section.dataset.collapsed === 'true';
+    section.dataset.collapsed = open ? 'false' : 'true';
+    heading.setAttribute('aria-expanded', String(open));
+  }));
   const search = box.querySelector('.region-search'), empty = box.querySelector('.region-empty');
   search.addEventListener('change', (event) => event.stopPropagation());
   search.addEventListener('input', () => {
@@ -150,6 +167,7 @@ function buildSingleRegionOptions(metadata) {
       let shown = 0;
       section.querySelectorAll('label').forEach((label) => { const match = !q || label.dataset.search.includes(q); label.hidden = !match; if (match) shown++; });
       section.hidden = !shown;
+      section.classList.toggle('searching', !!q);
       if (shown) any = true;
     });
     empty.hidden = any;

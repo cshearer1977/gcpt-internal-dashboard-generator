@@ -65,9 +65,9 @@ LATEST_COLUMNS = [
     "Subnational unit (province, state)", "Plant name", "Unit name", "Wiki URL",
     "Capacity (MW)", "Status", "Start year", "Retired year", "Planned retirement",
     "Combustion technology", "Permit Parsed", "Captive", "Plant age (years)",
-    "Coal phaseout commitment", "Net-zero commitment",
+    "Coal phaseout commitment", "Net-zero commitment", "Region", "Subregion",
 ]
-OPTIONAL_LATEST_COLUMNS = {"Coal phaseout commitment", "Net-zero commitment"}
+OPTIONAL_LATEST_COLUMNS = {"Coal phaseout commitment", "Net-zero commitment", "Region", "Subregion"}
 
 STATUS_DERIVED = {
     "Operating + Mothballed": {"operating", "mothballed"},
@@ -174,8 +174,12 @@ def count_missing_statuses(frame: pd.DataFrame, columns: list[str]) -> int:
     ))
 
 
-def geography_labels(country: str, subnational: object) -> list[str]:
+def geography_labels(country: str, subnational: object, region: object = None, subregion: object = None) -> list[str]:
     labels = ["Global"]
+    # GEM's world regions and subregions (Region and Subregion columns), when the GCPT has them.
+    for area in (region, subregion):
+        if pd.notna(area) and str(area).strip() and str(area).strip() != country:
+            labels.append(str(area).strip())
     if country != "China":
         labels.append("Global minus China")
     if country not in {"China", "India"}:
@@ -340,11 +344,12 @@ def main() -> None:
     all_periods = periods + [args.latest_period]
 
     memberships = units[
-        ["GEM unit/phase ID", "Country/Area", "Subnational unit (province, state)"]
+        ["GEM unit/phase ID", "Country/Area", "Subnational unit (province, state)", "Region", "Subregion"]
     ].copy()
     memberships["geography"] = memberships.apply(
         lambda row: geography_labels(
-            str(row["Country/Area"]), row["Subnational unit (province, state)"]
+            str(row["Country/Area"]), row["Subnational unit (province, state)"],
+            row["Region"], row["Subregion"],
         ),
         axis=1,
     )
