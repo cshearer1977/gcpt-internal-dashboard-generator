@@ -735,7 +735,9 @@ function columnPlot(spec, x0, y0, w) {
   const sides = (r) => stackSeries.reduce(([p, q], s) => { const v = Number(r.values[s]) || 0; return v >= 0 ? [p + v, q] : [p, q + v]; }, [0, 0]);
   const segments = kind === 'stacked-v' && !spec.percent && (spec.stackLabels === 'segments' || spec.stackLabels === 'shares');
   const segShares = segments && spec.stackLabels === 'shares'; // each segment as a share of its column
-  const labelled = () => (kind === 'grouped' || segments ? rows.flatMap((r) => stackSeries.map((s) => Number(r.values[s]) || 0))
+  const segmentDisplay = (r, s) => { const v = Number(r.values[s]) || 0; if (!segShares) return v;
+    const total = stackSeries.reduce((t, x) => t + Math.abs(Number(r.values[x]) || 0), 0); return total ? (Math.abs(v) / total) * 100 : 0; };
+  const labelled = () => (kind === 'grouped' || segments ? rows.flatMap((r) => stackSeries.map((s) => segmentDisplay(r, s)))
     : kind === 'bar' ? rows.map(barValue) : rows.flatMap((r) => sides(r).filter((v, k) => v !== 0 || k === 0)));
   const which = spec.valueWhich || 'auto';
   let autoOff = false;
@@ -744,7 +746,7 @@ function columnPlot(spec, x0, y0, w) {
     else {
       const band0 = Math.max(80, w - 16) / Math.max(n, 1), { subx } = widths(band0);
       const room = kind === 'grouped' ? subx : segments ? widths(band0).bwx - 4 : band0 - 2;
-      autoOff = Math.max(0, ...labelled().map((v) => textWidth(fmtValue(v, true), 13, 600))) <= room;
+      autoOff = Math.max(0, ...labelled().map((v) => textWidth(segShares ? `${Math.round(v)}%` : fmtValue(v, true), 13, 600))) <= room;
     }
   }
   // A click on an axis overrides the automatic choice for this view.
@@ -830,7 +832,7 @@ function columnPlot(spec, x0, y0, w) {
     const atEnd = (x, v, fill) => (v >= 0 ? end(x, y(v) - 5, text(v), true, fill) : end(x, y(v) + 14, text(v), false, fill));
     // Automatic: every bar when the labels fit, otherwise just the latest period.
     const room = kind === 'grouped' ? sub : segments ? bw - 4 : band - 2;
-    const fitAll = Math.max(0, ...labelled().map((v) => textWidth(text(v), 13, 600))) <= room;
+    const fitAll = Math.max(0, ...labelled().map((v) => textWidth(segShares ? `${Math.round(v)}%` : text(v), 13, 600))) <= room;
     const pickBy = (vals) => (which === 'auto' ? new Set(fitAll ? vals.keys() : [n - 1]) : pickIndices(which, vals));
     const picked = pickBy(rows.map((r) => (kind === 'bar' ? barValue(r) : kind === 'grouped' ? 0 : totalOf(r))));
     const show = (i) => picked.has(i);
@@ -862,15 +864,14 @@ function columnPlot(spec, x0, y0, w) {
     }
     else if (segments) {
       // Min and max are found per series.
-      const per = Object.fromEntries(stackSeries.map((s) => [s, which === 'minmax' ? pickIndices(which, rows.map((r) => Number(r.values[s]) || 0)) : picked]));
+      const per = Object.fromEntries(stackSeries.map((s) => [s, which === 'minmax' ? pickIndices(which, rows.map((r) => segmentDisplay(r, s))) : picked]));
       rows.forEach((r, i) => {
       let pos = 0, neg = 0;
       stackSeries.forEach((s) => {
         const v = Number(r.values[s]) || 0;
         if (!v) return;
         const keep = per[s].has(i);
-        const colTotal = segShares ? stackSeries.reduce((t2, x) => t2 + Math.abs(Number(r.values[x]) || 0), 0) : 0;
-        const a = v > 0 ? pos : neg, b = a + v, t = segShares ? `${colTotal ? Math.round((Math.abs(v) / colTotal) * 100) : 0}%` : text(v), hh = Math.abs(y(a) - y(b));
+        const a = v > 0 ? pos : neg, b = a + v, t = segShares ? `${Math.round(segmentDisplay(r, s))}%` : text(v), hh = Math.abs(y(a) - y(b));
         if (v > 0) pos = b; else neg = b;
         if (keep && hh >= 16 && textWidth(t, 13, 600) <= bw - 4) svg += label(cx(i), (y(a) + y(b)) / 2 + 4.5, t, textOn(shade(i, colors[s])));
       });
