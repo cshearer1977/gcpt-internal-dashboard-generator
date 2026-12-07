@@ -16,7 +16,7 @@ let compareRerender = null;
 // Country rankings: the table ranks one status (the Status select); Bars can stack several (the picker).
 let rankBarsMode = false;
 document.addEventListener('gem:rankshow', (event) => {
-  rankBarsMode = event.detail === 'bars';
+  rankBarsMode = event.detail === 'bars' || event.detail === 'concentration'; // both can total several statuses
   const state = compareState.status_rank, select = controlsEl('filter-status');
   if (state && select) {
     // Bars start from the table's status if it was changed there; the table takes the first bar status.

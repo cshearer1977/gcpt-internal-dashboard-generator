@@ -345,7 +345,7 @@ function columnPlot(spec, x0, y0, w) {
   const barValue = (r) => (spec.signed ? Number(r.value) || 0 : Math.abs(Number(r.value) || 0));
   const totalOf = (r) => stackSeries.reduce((t, s) => t + (Number(r.values[s]) || 0), 0);
   const fmtValue = (v, withSuffix) => fmtLabel(v, spec.percent ? '%' : withSuffix ? suffix : '');
-  const widths = (b) => { const bwx = Math.min(56, Math.max(2, b * (b > 14 ? 0.7 : 0.82))), kk = Math.max(stackSeries.length, 1); return { bwx, subx: Math.min(b * 0.84, Math.max(bwx, 22 * kk)) / kk }; };
+  const widths = (b) => { const bwx = Math.min(spec.maxBarWidth || 56, Math.max(2, b * (b > 14 ? 0.7 : 0.82))), kk = Math.max(stackSeries.length, 1); return { bwx, subx: Math.min(b * 0.84, Math.max(bwx, 22 * kk)) / kk }; };
   // With values on, the axis is dropped when every bar can carry its own label (with its unit);
   // Shares always drop it. Otherwise the axis stays and only the latest period is labelled.
   // Stacks with segments on both sides of zero get two totals: one above, one below.
@@ -981,7 +981,8 @@ function rowOptionControls(spec) {
 // Country rankings figure: how many countries to show (title template uses {n}).
 const rankTopN = new Map(); // editKey -> n
 const rankPeriod = new Map(); // editKey -> 'both' or the index of the one period to show
-const rankShow = new Map(); // editKey -> 'table' | 'bars'
+const rankShow = new Map(); // editKey -> 'table' | 'bars' | 'concentration'
+const rankNamed = new Map(); // editKey -> how many leading places Concentration names (0–3)
 const rankLayout = new Map(); // editKey -> 'stacked' | 'grid' (Bars with several statuses)
 const rankCanGrid = (spec) => (spec.ranking.periods[0]?.panels?.length || 0) > 1;
 const rankAsGrid = (spec) => rankAsBars(spec) && rankCanGrid(spec) && rankLayout.get(spec.editKey) === 'grid';
@@ -1057,8 +1058,48 @@ function rankBars(spec, choice, n) {
     filename: `${spec.filename || 'gem-chart'}-top-${n}-bars-${String(period.label).toLowerCase().replace(/\s+/g, '-')}`,
   };
 }
+// Concentration: one stacked column per period - the latest period's leaders named, the rest of
+// each period's own top N, and everything else - with the top-N share in the title.
+const CONC_COLORS = ['#016B83', '#F0715A', '#E3A33B'];
+function rankConcentration(spec, n, k) {
+  const periods = spec.ranking.periods, last = periods.at(-1), place = spec.rankPlace || ['country', 'countries'];
+  const named = last.items.slice(0, k).map((x) => x.country);
+  const restTop = `Rest of top ${n}`, restAll = `Rest of ${spec.rankWithin || 'the world'}`;
+  const series = [...named, restTop, restAll];
+  const num = (x) => Number(x?.value) || 0;
+  const rows = periods.map((p) => {
+    const total = p.items.reduce((t, x) => t + num(x), 0), top = p.items.slice(0, n), topSum = top.reduce((t, x) => t + num(x), 0);
+    const byName = new Map(p.items.map((x) => [x.country, num(x)]));
+    const namedVals = named.map((c) => byName.get(c) || 0), namedInTop = top.filter((x) => named.includes(x.country)).reduce((t, x) => t + num(x), 0);
+    const namedOutside = namedVals.reduce((t, v) => t + v, 0) - namedInTop; // a leader today that was outside the earlier top N
+    return { label: p.label, total, topShare: total ? topSum / total : 0,
+      values: { ...Object.fromEntries(named.map((c, i) => [c, namedVals[i]])), [restTop]: topSum - namedInTop, [restAll]: Math.max(0, total - topSum - namedOutside) } };
+  });
+  const pct = (r) => `${Math.round(r.topShare * 100)}%`;
+  const what = (String(spec.title).match(/ by (.+)$/) || [])[1] || 'capacity';
+  const where = spec.rankWithin ? ` in ${spec.rankWithin}` : '';
+  const title = rows.length > 1
+    ? `${pct(rows.at(-1))} of ${what}${where} is in the top ${n} ${place[1]} in ${rows.at(-1).label}, compared to ${pct(rows[0])} in ${rows[0].label}`
+    : `${pct(rows[0])} of ${what}${where} is in the top ${n} ${place[1]}, ${rows[0].label}`;
+  const colors = { ...Object.fromEntries(named.map((c, i) => [c, CONC_COLORS[i]])), [restTop]: '#5D62B5', [restAll]: '#BECCCF' };
+  const unit = spec.rankNoun === 'capacity' ? spec.unit : '';
+  const tip = (i) => { const r = rows[i]; if (!r) return '';
+    return `<strong>${esc(r.label)}</strong>` + series.slice().reverse().map((s) => `<div class="tip-row"><i style="background:${colors[s]}"></i><span>${esc(s)}</span><b>${formatValue(r.values[s])}${unit ? ' ' + esc(unit) : ''} (${r.total ? Math.round(r.values[s] / r.total * 100) : 0}%)</b></div>`).join('')
+      + `<div class="tip-total">Top ${n} share <b>${pct(r)}</b></div>`; };
+  return {
+    ...spec, kind: 'stacked-v', series, colors, legendFromSeries: true, rows, topN: n, unit,
+    title, subtitle: [`${what.charAt(0).toUpperCase()}${what.slice(1)}${where} by ${place[0]}`, spec.ranking.subtitleTail, unit].filter(Boolean).join(' · '),
+    source: `${String(spec.source || '').replace(/Shares are of the .+? total in each period\./, '').replace(/\s{2,}/g, ' ').trim().replace(/\.?$/, '.')} The top ${n} are ranked separately in each period.`,
+    tooltip: tip, maxWidth: 760, plotHeight: 420, maxBarWidth: 170, // two wide columns, as in GEM's report figures
+    filename: `${spec.filename || 'gem-chart'}-top-${n}-concentration`,
+  };
+}
 function applyRanking(spec) {
   if (spec.kind !== 'rank-table') return spec;
+  if (rankShow.get(spec.editKey) === 'concentration') {
+    const n = Math.min(rankTopN.get(spec.editKey) || spec.defaultTop || 10, Math.max(1, ...spec.ranking.periods.map((p) => p.items.length)));
+    return rankConcentration(spec, n, Math.min(n - 1, rankNamed.get(spec.editKey) ?? 2));
+  }
   const choice = chosenPeriod(spec);
   if (rankAsBars(spec)) {
     const lengths = (choice === 'both' ? spec.ranking.periods : [spec.ranking.periods[choice]]).map((p) => p.items.length);
@@ -1081,8 +1122,13 @@ function applyRanking(spec) {
 function rankControls(spec) {
   if (spec.kind !== 'rank-table') return '';
   const n = rankTopN.get(spec.editKey) || spec.defaultTop || 10, choice = chosenPeriod(spec), periods = spec.ranking.periods;
-  const bars = rankAsBars(spec);
-  let html = `<div class="chart-display"><span class="chart-display-label">Show as</span><div class="chart-seg"><button type="button" data-rankshow="table" class="${bars ? '' : 'active'}">Table</button><button type="button" data-rankshow="bars" class="${bars ? 'active' : ''}">Bars</button></div><span class="chart-display-label">Show top</span><div class="chart-seg">${(spec.topOptions || [5, 10, 15, 20, 25]).map((k) => `<button type="button" data-top="${k}" class="${k === n ? 'active' : ''}">${k}</button>`).join('')}</div>`;
+  const bars = rankAsBars(spec), conc = rankShow.get(spec.editKey) === 'concentration';
+  let html = `<div class="chart-display"><span class="chart-display-label">Show as</span><div class="chart-seg"><button type="button" data-rankshow="table" class="${bars || conc ? '' : 'active'}">Table</button><button type="button" data-rankshow="bars" class="${bars ? 'active' : ''}">Bars</button><button type="button" data-rankshow="concentration" class="${conc ? 'active' : ''}">Concentration</button></div><span class="chart-display-label">Show top</span><div class="chart-seg">${(spec.topOptions || [5, 10, 15, 20, 25]).map((k) => `<button type="button" data-top="${k}" class="${k === n ? 'active' : ''}">${k}</button>`).join('')}</div>`;
+  if (conc) {
+    const k = rankNamed.get(spec.editKey) ?? 2;
+    html += `<span class="chart-display-label">Name</span><div class="chart-seg">${[0, 1, 2, 3].map((v) => `<button type="button" data-ranknamed="${v}" class="${v === k ? 'active' : ''}">${v}</button>`).join('')}</div>`;
+    return `${html}</div>`;
+  }
   if (bars && rankCanGrid(spec)) {
     const grid = rankLayout.get(spec.editKey) === 'grid';
     html += `<span class="chart-display-label">Layout</span><div class="chart-seg"><button type="button" data-ranklayout="stacked" class="${grid ? '' : 'active'}">Stacked</button><button type="button" data-ranklayout="grid" class="${grid ? 'active' : ''}">Grid</button></div>`;
@@ -1345,6 +1391,10 @@ export function renderChart(panel, spec) {
     rankTopN.set(spec.editKey, Number(button.dataset.top));
     renderChart(panel, spec);
   }));
+  panel.querySelectorAll('.chart-display button[data-ranknamed]').forEach((button) => button.addEventListener('click', () => {
+    rankNamed.set(spec.editKey, Number(button.dataset.ranknamed));
+    renderChart(panel, spec);
+  }));
   panel.querySelectorAll('.chart-display button[data-ranklayout]').forEach((button) => button.addEventListener('click', () => {
     rankLayout.set(spec.editKey, button.dataset.ranklayout);
     renderChart(panel, spec);
@@ -1418,7 +1468,8 @@ export function renderChart(panel, spec) {
       layer.innerHTML = g;
       let tooltipSpec = fig.hover.seriesNames ? { ...prepared, activeSeries: fig.hover.seriesNames(i) } : fig.hover.seriesName ? { ...prepared, activeSeries: [fig.hover.seriesName(i)] } : prepared;
       if (fig.hover.panelRows?.(i)) tooltipSpec = { ...tooltipSpec, rows: fig.hover.panelRows(i) };
-      let html = spec.tooltip ? spec.tooltip(fig.hover.rowIndex ? fig.hover.rowIndex(i) : i, tooltipSpec) : '';
+      const tipFn = prepared.tooltip || spec.tooltip; // views like Concentration bring their own
+      let html = tipFn ? tipFn(fig.hover.rowIndex ? fig.hover.rowIndex(i) : i, tooltipSpec) : '';
       for (const [key, label] of Object.entries(prepared.seriesLabels || {})) html = html.replaceAll(`<span>${key}</span>`, `<span>${esc(label)}</span>`);
       tooltip.innerHTML = html;
       tooltip.hidden = !tooltip.innerHTML;
