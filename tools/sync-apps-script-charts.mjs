@@ -81,6 +81,15 @@ assets.workerSource = assets.workerSource
     "    if (summary.latest_period !== period || summary.publish_ready !== true) {",
     `${schemaGuard}    if (summary.latest_period !== period || summary.publish_ready !== true) {`,
   );
+// Releases published before "All proposed"/"All development" were renamed are read with the new names.
+const rankRead = "rank=pd.read_csv(out/'status_rank_data.csv', dtype={'period':str})\n";
+const renameStart = worker.indexOf('# Releases built before the rename');
+const renameCode = worker.slice(renameStart, worker.indexOf("activity=pd.read_csv", renameStart));
+if (renameStart < 0) throw new Error('Could not find the status rename block.');
+if (!assets.workerSource.includes('# Releases built before the rename')) {
+  if (!assets.workerSource.includes(rankRead)) throw new Error('Could not find where the hosted worker reads rankings.');
+  assets.workerSource = assets.workerSource.replace(rankRead, rankRead + renameCode);
+}
 html = html.replace(assetsPattern, `$1${JSON.stringify(assets)}$3`);
 
 const inlineDrawStart = html.indexOf('function draw(data){');
@@ -96,7 +105,9 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.7.95');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.7.96');
 
+// The hosted copy's own app code and worker use the renamed combined statuses too.
+html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');
 fs.writeFileSync(outputPath, html);
 console.log(`Updated ${path.relative(root, outputPath)}`);

@@ -190,7 +190,7 @@ function statusChoices(view, metadata) {
   return view === 'status_changes' ? metadata.change_categories || [] : metadata.statuses || [];
 }
 
-// The plain statuses (operating, construction, …), without the combined ones (All development, …).
+// The plain statuses (operating, construction, …), without the combined ones (Active pipeline, …).
 const singleStatuses = (items) => items.filter((s) => !/[A-Z]/.test(String(s).charAt(0)));
 
 function buildStatusOptions(view, metadata) {

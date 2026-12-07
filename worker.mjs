@@ -44,6 +44,11 @@ out=Path('/work/output')
 summary=json.loads((out/'run_summary.json').read_text())
 agg=pd.read_csv(out/'dashboard_aggregates.csv', dtype={'period':str})
 rank=pd.read_csv(out/'status_rank_data.csv', dtype={'period':str})
+# Releases built before the rename use the old names for the two combined statuses.
+_renamed={'All '+'proposed':'Pre-construction','All '+'development':'Active pipeline'}
+agg['category']=agg['category'].replace(_renamed)
+rank['status']=rank['status'].replace(_renamed)
+for _old,_new in _renamed.items():rank['lookup_key']=rank['lookup_key'].astype(str).str.replace(_old+'|',_new+'|',regex=False)
 activity=pd.read_csv(out/'activity_by_year_data.csv', dtype={'year':str})
 commitments=pd.read_csv(out/'commitments.csv')
 units=pd.read_csv(out/'units_dashboard.csv')
@@ -99,7 +104,7 @@ json.dumps({'latest_period':summary['latest_period'],'periods':summary['historic
 'annual_periods':[str(x) for x in summary['annual_periods']],
 'activity_periods':activity_periods,
 'geographies':sorted(agg['geography'].dropna().astype(str).unique().tolist()),
-'statuses':['Operating + Mothballed','operating','mothballed','retired','All development','All proposed','announced','pre-permit','permitted','construction','shelved','cancelled','Shelved + Cancelled'],
+'statuses':['Operating + Mothballed','operating','mothballed','retired','Active pipeline','Pre-construction','announced','pre-permit','permitted','construction','shelved','cancelled','Shelved + Cancelled'],
 'change_categories':sorted(agg.loc[(agg.analysis=='change')&(~agg.category.isin(['XXX','No change','[check]'])),'category'].dropna().astype(str).unique().tolist()),
 'permit_years':permit_years,
 'region_tree':({str(r):sorted(units.loc[units['Region']==r,'Subregion'].dropna().astype(str).unique().tolist()) for r in sorted(units['Region'].dropna().unique())} if 'Region' in units.columns and 'Subregion' in units.columns else {}),
@@ -132,7 +137,7 @@ def selected(analysis):
 result={'cards':[],'chart':[],'columns':[],'rows':[]}
 if view=='overview':
     latest=selected('status'); latest=latest[latest.period==summary['latest_period']]
-    focus=latest[latest.category.isin(['operating','construction','All development','retired'])]
+    focus=latest[latest.category.isin(['operating','construction','Active pipeline','retired'])]
     result['cards']=[card('Units in latest GCPT',f"{summary['latest_rows']:,}"),card('Regions',f"{summary['geography_count']:,}"),card('QA', 'Passed' if summary['publish_ready'] else 'Review'),card('New unit IDs',f"{summary['new_ids']:,}")]
     result['chart']=[{'label':str(r.category).title(),'value':r.value} for r in focus.itertuples()]
     qa=pd.DataFrame(summary['qa'])
@@ -467,8 +472,8 @@ elif view=='age':
         if pt!='All':u=u[u['Plant type'].eq(pt)]
         normalized_status=u['Status'].fillna('').astype(str).str.lower()
         if status=='Operating + Mothballed':u=u[normalized_status.isin(['operating','mothballed'])]
-        elif status=='All proposed':u=u[normalized_status.isin(['announced','pre-permit','permitted'])]
-        elif status=='All development':u=u[normalized_status.isin(['announced','pre-permit','permitted','construction'])]
+        elif status=='Pre-construction':u=u[normalized_status.isin(['announced','pre-permit','permitted'])]
+        elif status=='Active pipeline':u=u[normalized_status.isin(['announced','pre-permit','permitted','construction'])]
         elif status=='Shelved + Cancelled':u=u[normalized_status.isin(['shelved','cancelled'])]
         else:u=u[normalized_status.eq(str(status).lower())]
         u['age']=pd.to_numeric(u['Plant age (years)'],errors='coerce');u=u[u.age.notna()&u.age.ge(0)].copy()

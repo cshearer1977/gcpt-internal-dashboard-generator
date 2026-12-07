@@ -71,8 +71,8 @@ OPTIONAL_LATEST_COLUMNS = {"Coal phaseout commitment", "Net-zero commitment", "R
 
 STATUS_DERIVED = {
     "Operating + Mothballed": {"operating", "mothballed"},
-    "All proposed": {"announced", "pre-permit", "permitted"},
-    "All development": {"announced", "pre-permit", "permitted", "construction"},
+    "Pre-construction": {"announced", "pre-permit", "permitted"},
+    "Active pipeline": {"announced", "pre-permit", "permitted", "construction"},
     "Shelved + Cancelled": {"shelved", "cancelled"},
 }
 CHANGE_DERIVED = {"New + Revived Proposed": {"Newly proposed", "Revived proposed"}}
@@ -525,7 +525,7 @@ def main() -> None:
         "Operating + Mothballed": "Operating + Mothballed",
         "announced": "Announced", "pre-permit": "Pre-permit", "permitted": "Permitted",
         "construction": "Construction", "shelved": "Shelved", "cancelled": "Cancelled",
-        "All proposed": "All proposed", "All development": "All development",
+        "Pre-construction": "Pre-construction", "Active pipeline": "Active pipeline",
         "Shelved + Cancelled": "Shelved + Cancelled",
     }
     rank_base = status_aggregates[

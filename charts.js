@@ -37,7 +37,7 @@ const SEMANTIC = {
 const STATUS_COLORS = {
   'Operating': '#5d0e1e', 'Construction': '#a93841', 'Permitted': '#CA4A50', 'Pre-permit': '#df8182', 'Announced': '#f6c9c6',
   'Mothballed': '#4c6267', 'Retired': '#6e8c91', 'Shelved': '#BECCCF', 'Cancelled': '#dce3e5',
-  'Operating + Mothballed': '#5d0e1e', 'All development': '#a93841', 'All proposed': '#df8182', 'Shelved + Cancelled': '#BECCCF',
+  'Operating + Mothballed': '#5d0e1e', 'Active pipeline': '#a93841', 'Pre-construction': '#df8182', 'Shelved + Cancelled': '#BECCCF',
 };
 // GEM Color Guide, "Positive, Negative, Neutral" for additions and retirements of dirty projects:
 // additions in the red ramp by stage, retirements and cancellations in the guide's greys,
@@ -1155,14 +1155,14 @@ function figureControls(spec, prepared, figSvg = '') {
 // Automatic text and layout for a view, before any text the user typed.
 // Statuses and changes stack in pipeline order (operating at the base), so the colour ramp reads as a pipeline.
 const SCHEME_ORDER = {
-  statuses: ['Operating', 'Operating + Mothballed', 'Mothballed', 'Construction', 'All development', 'Permitted', 'Pre-permit', 'All proposed', 'Announced', 'Shelved', 'Shelved + Cancelled', 'Cancelled', 'Retired'],
+  statuses: ['Operating', 'Operating + Mothballed', 'Mothballed', 'Construction', 'Active pipeline', 'Permitted', 'Pre-permit', 'Pre-construction', 'Announced', 'Shelved', 'Shelved + Cancelled', 'Cancelled', 'Retired'],
   tech: ['subcritical', 'supercritical', 'ultra-supercritical', 'IGCC', 'unknown'],
   changes: ['Newly operating', 'Revived operation', 'Started construction', 'Resumed construction', 'Proposal advanced', 'Permitted', 'Revived proposed', 'New + Revived Proposed', 'Newly proposed', 'Suspended construction', 'Mothballed', 'Shelved', 'Proposal regressed', 'Cancelled', 'Retired'],
 };
 function orderByScheme(spec) {
   const order = SCHEME_ORDER[spec.colorScheme];
   if (!order || !spec.series?.length) return spec;
-  // A split status ("All development excluding Announced") ranks with the status it came from.
+  // A split status ("Active pipeline excluding Announced") ranks with the status it came from.
   const rank = (x) => { const i = order.indexOf(spec.seriesBase?.[x] ?? x); return i < 0 ? order.length : i; };
   const out = { ...spec, series: [...spec.series].sort((a, b) => rank(a) - rank(b)) };
   // Stacked and Shares views draw from the precomputed stack, so reorder its series and base names
