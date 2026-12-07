@@ -224,13 +224,19 @@ function linePlot(spec, x0, y0, w) {
   const { rows, colors, unit } = spec;
   const series = spec.activeSeries || spec.series, name = (s) => spec.seriesLabels?.[s] ?? s;
   const n = rows.length, h = spec.plotHeight || 340;
-  const vals = rows.flatMap((r) => series.map((s) => Number(r.values[s]) || 0));
+  // Stacked area: each series sits on the ones before it (cum[i][k] is the top of series k at row i).
+  const stackedArea = spec.area === 'stacked' && series.length > 1;
+  const cum = stackedArea ? rows.map((r) => { let t = 0; return series.map((s) => (t += Number(r.values[s]) || 0)); }) : null;
+  const vals = stackedArea ? cum.map((c) => c.at(-1)) : rows.flatMap((r) => series.map((s) => Number(r.values[s]) || 0));
   const [dMin, dMax] = spec.yDomain || [Math.min(0, ...vals), Math.max(0, ...vals)];
   const { ticks, step, lo, hi } = niceTicks(dMin, dMax, spec.tickCount || 5, spec.integer);
   const decimals = spec.integer ? 0 : decimalsFor(step), suffix = axisSuffix(spec), fmtLabel = labelFormatter(spec);
   const yOff = spec.axisPrefs?.y === 'hide', xOff = spec.axisPrefs?.x === 'hide';
+  const topOf = (i, s) => (stackedArea ? cum[i][series.indexOf(s)] : Number(rows[i].values[s]) || 0);
   const axisW = yOff ? 0 : Math.max(...ticks.map((t) => textWidth(withUnit(formatValue(t, Math.min(decimals, decimalsFor(t))), suffix), 16))) + 12;
   const last = (s) => Number(rows.at(-1)?.values[s]) || 0;
+  // Where a series' end label points: its line end, or the middle of its band in a stacked area.
+  const endY = (s) => { if (!stackedArea || !n) return last(s); const k = series.indexOf(s), c = cum[n - 1]; return ((k ? c[k - 1] : 0) + c[k]) / 2; };
   const direct = series.length > 1 && series.length <= 6;
   const endText = (s) => fmtLabel(last(s), unit);
   const endW = direct
@@ -248,14 +254,18 @@ function linePlot(spec, x0, y0, w) {
   const labels = rows.map((r) => String(r.label));
   if (!xOff) svg += labelIndices(labels, slot).map((i) => `<text class="t-axis" x="${x(i)}" y="${top + h + 26}" text-anchor="middle">${esc(labels[i])}</text>`).join('') + axisHit(spec, 'x', left - 12, top + h + 8, pw + 24, 26);
   if (spec.highlightLatest && n > 1) svg += `<rect x="${r1(x(n - 1) - slot / 2)}" y="${top}" width="${r1(slot / 2 + 6)}" height="${h}" fill="#E7EEF0"/>`;
-  // One place on the Operating capacity page: a filled area under the line.
-  if (spec.area && series.length === 1 && n > 1) {
-    const s = series[0], base = r1(y(Math.max(lo, Math.min(0, hi))));
-    svg += `<polygon fill="${colors[s]}" fill-opacity="0.82" points="${x(0)},${base} ${rows.map((r, i) => `${x(i)},${r1(y(Number(r.values[s]) || 0))}`).join(' ')} ${x(n - 1)},${base}"/>`;
+  // Area: filled to the axis (one series), stacked bands, or light fills under each line.
+  if (spec.area && n > 1) {
+    const base = r1(y(Math.max(lo, Math.min(0, hi))));
+    series.forEach((s, k) => {
+      const topPts = rows.map((r, i) => `${x(i)},${r1(y(topOf(i, s)))}`);
+      const bottom = stackedArea && k ? rows.map((r, i) => `${x(i)},${r1(y(cum[i][k - 1]))}`).reverse() : [`${x(n - 1)},${base}`, `${x(0)},${base}`];
+      svg += `<polygon fill="${colors[s]}" fill-opacity="${spec.area === 'overlap' && series.length > 1 ? 0.18 : 0.82}" points="${[...topPts, ...bottom].join(' ')}"/>`;
+    });
   }
   svg += parisMark(spec, labels, x, top, h);
   series.forEach((s) => {
-    const pts = rows.map((r, i) => `${x(i)},${r1(y(Number(r.values[s]) || 0))}`).join(' ');
+    const pts = rows.map((r, i) => `${x(i)},${r1(y(topOf(i, s)))}`).join(' ');
     svg += `<polyline fill="none" stroke="${colors[s]}" stroke-width="${series.length === 1 ? 3 : 2.5}" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/>`;
   });
   if (n === 1) series.forEach((s) => { svg += `<circle cx="${x(0)}" cy="${r1(y(last(s)))}" r="4" fill="${colors[s]}"/>`; });
@@ -264,19 +274,19 @@ function linePlot(spec, x0, y0, w) {
     svg += `<circle cx="${x(n - 1)}" cy="${yy}" r="4.5" fill="${colors[s]}" stroke="#fff" stroke-width="1.5"/><text class="t-label" data-v="1" x="${x(n - 1) + 10}" y="${yy + 5}">${esc(endText(s))}</text>`;
   } else if (direct && n) {
     // Direct labels at line ends, nudged apart so they never collide.
-    const items = series.map((s) => ({ s, y: y(last(s)) })).sort((a, b) => a.y - b.y);
+    const items = series.map((s) => ({ s, y: y(endY(s)) })).sort((a, b) => a.y - b.y);
     for (let i = 1; i < items.length; i++) items[i].y = Math.max(items[i].y, items[i - 1].y + 19);
     const overflow = items.at(-1).y - (top + h);
     if (overflow > 0) items.forEach((it) => { it.y -= overflow; });
     for (let i = items.length - 2; i >= 0; i--) items[i].y = Math.min(items[i].y, items[i + 1].y - 19);
     items.forEach(({ s, y: ly }) => {
-      const ex = x(n - 1), ey = r1(y(last(s)));
+      const ex = x(n - 1), ey = r1(y(endY(s)));
       svg += `<circle cx="${ex}" cy="${ey}" r="4" fill="${colors[s]}"/><path d="M${ex + 6},${ey} L${ex + 12},${r1(ly)} L${ex + 18},${r1(ly)}" fill="none" stroke="${colors[s]}" stroke-width="1.5"/><text class="t-label" x="${ex + 22}" y="${r1(ly) + 5}" fill="${INK}">${esc(name(s))}</text>`;
     });
   }
   // Value labels on the chosen points (first and last by default). A single line already shows its
   // latest value at the end, so that point isn't labelled twice.
-  if (spec.showValues && n > 1) series.forEach((s) => {
+  if (spec.showValues && n > 1 && !stackedArea) series.forEach((s) => {
     // A single line gets the same large style as its end label; several lines keep small labels.
     const one = series.length === 1;
     const vals = rows.map((r) => Number(r.values[s]) || 0);
@@ -290,7 +300,7 @@ function linePlot(spec, x0, y0, w) {
     // Hover zones stay inside the plot so the axes remain clickable.
     regions: rows.map((_, i) => { const a = Math.max(left, x(i) - slot / 2), b = Math.min(left + pw, x(i) + slot / 2); return { x: a, y: top, w: Math.max(b - a, 1), h }; }),
     guide: (i) => ({ x: x(i), y1: top, y2: top + h }),
-    dots: (i) => series.map((s) => ({ x: x(i), y: y(Number(rows[i].values[s]) || 0), color: colors[s] })),
+    dots: (i) => series.map((s) => ({ x: x(i), y: y(topOf(i, s)), color: colors[s] })),
   };
   return { height: 30 + h + 36, svg, hover };
 }
@@ -673,6 +683,7 @@ function gridPlot(spec, x0, y0, w) {
       const seriesLabels = spec.measureOf ? { ...Object.fromEntries(members.map((m) => [m, spec.measureOf[m].measure])), ...(spec.seriesLabels || {}) } : spec.seriesLabels;
       const sub = {
         ...spec, kind: line ? 'lines' : 'stacked-v', series: members, activeSeries: members, markers: [], seriesLabels, rows: rowsOf || spec.rows,
+        area: line && spec.area ? (members.length > 1 ? 'overlap' : true) : false,
         overlaySeries: line || !spec.measureOf ? [] : members.filter((m) => spec.measureOf[m].measure === 'Net change'),
         // Show values applies to each region's panel (stack totals or segments, per Label and Stacks).
         plotHeight: spec.cellPlotHeight || (cols === 3 ? 150 : 180), yDomain: domain, hideYTitle: true, tickCount: 4, showValues: !!spec.showValues,
@@ -828,8 +839,18 @@ function applyDisplayMode(spec) {
     return { ...spec, kind: 'grid', displayMode: 'grid', gridChart: 'bar', gridScale: layout.scale, ...(own ? { subtitle: `${spec.subtitle} · Each region on its own scale` } : {}) };
   }
   // Grid: one panel per series; separate/stacked/combined do not apply.
-  if (layout.grid && several) return { ...spec, kind: 'grid', displayMode: 'grid', gridChart: mode === 'line' ? 'line' : 'bar', gridScale: layout.scale };
+  if (layout.grid && several) return { ...spec, kind: 'grid', displayMode: 'grid', gridChart: mode === 'line' || mode === 'area' ? 'line' : 'bar', area: mode === 'area', gridScale: layout.scale };
   if (mode === 'line') return { ...spec, displayMode: mode };
+  if (mode === 'area') {
+    // Area: one series filled; several stacked (nested places as remainders, as for stacked bars),
+    // or, when they can't be stacked, each filled lightly under its own line.
+    if (!several) return { ...spec, displayMode: 'area', area: true };
+    if (spec.stackBlocked || spec.rows.some((r) => spec.series.some((x) => Number(r.values[x]) < 0))) return { ...spec, displayMode: 'area', area: 'overlap' };
+    if (!spec.stack) return { ...spec, displayMode: 'area', area: 'stacked' };
+    const st = spec.stack, baseColors = seriesColors(spec.series, spec.colorScheme);
+    return { ...spec, displayMode: 'area', area: 'stacked', series: st.series, rows: st.rows, baseColors, stackInfo: st,
+      colors: Object.fromEntries(st.series.map((name, j) => [name, baseColors[st.base[j]]])), source: st.note ? appendNote(spec.source, st.note) : spec.source };
+  }
   let base = { ...spec, displayMode: mode, legendFromSeries: several };
   if (['stacked', 'combined', 'shares'].includes(mode) && spec.stack) {
     // Nested regions: stack the remainders ("Global excluding BRICS") so nothing is counted twice,
@@ -1091,7 +1112,7 @@ function resolveSpec(spec) { return withOverrides(autoSpec(spec)); }
 
 function displayControls(spec) {
   if (!spec.displayModes) return '';
-  const mode = displayMode(spec), several = spec.series.length > 1, isBar = mode !== 'line', layout = gridState(spec), grid = layout.grid && several;
+  const mode = displayMode(spec), several = spec.series.length > 1, isBar = mode !== 'line' && mode !== 'area', layout = gridState(spec), grid = layout.grid && several;
   const btn = (value, label, active, disabled = false, title = '') => `<button type="button" data-mode="${value}" class="${active ? 'active' : ''}"${disabled ? ' disabled' : ''}${title ? ` title="${esc(title)}"` : ''}>${label}</button>`;
   const opt = (attr, value, label, active) => `<button type="button" ${attr}="${value}" class="${active ? 'active' : ''}">${label}</button>`;
   let html = '<div class="chart-display">';
@@ -1100,7 +1121,7 @@ function displayControls(spec) {
     return `${html}<span class="chart-display-label">Scale</span><div class="chart-seg">${opt('data-scale', 'same', 'Same', layout.scale !== 'independent')}${opt('data-scale', 'independent', 'Independent', layout.scale === 'independent')}</div></div>${spec.stackBlocked ? `<p class="chart-display-note">${esc(spec.stackBlocked)}</p>` : ''}`;
   }
   if (several) html += `<span class="chart-display-label">Layout</span><div class="chart-seg">${opt('data-layout', 'single', 'Single', !grid)}${opt('data-layout', 'grid', 'Grid', grid)}</div>`;
-  html += `<span class="chart-display-label">Chart</span><div class="chart-seg">${btn('line', 'Line', !isBar)}${btn('bar', 'Bar', isBar)}</div>`;
+  html += `<span class="chart-display-label">Chart</span><div class="chart-seg">${btn('line', 'Line', mode === 'line')}${btn('area', 'Area', mode === 'area')}${btn('bar', 'Bar', isBar)}</div>`;
   if (grid) {
     html += `<span class="chart-display-label">Scale</span><div class="chart-seg">${opt('data-scale', 'same', 'Same', layout.scale !== 'independent')}${opt('data-scale', 'independent', 'Independent', layout.scale === 'independent')}</div></div>`;
     return html;
@@ -1293,7 +1314,7 @@ export function renderChart(panel, spec) {
   panel.querySelectorAll('.chart-display button[data-mode]').forEach((button) => button.addEventListener('click', () => {
     let mode = button.dataset.mode;
     if (mode === 'bar') mode = displayModes.get(`${spec.editKey}:lastBar`) || 'separate';
-    else if (mode !== 'line') displayModes.set(`${spec.editKey}:lastBar`, mode);
+    else if (mode !== 'line' && mode !== 'area') displayModes.set(`${spec.editKey}:lastBar`, mode);
     displayModes.set(spec.editKey, mode);
     renderChart(panel, spec);
   }));

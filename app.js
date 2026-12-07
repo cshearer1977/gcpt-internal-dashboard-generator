@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261206.87';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261206.87';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261207.88';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261207.88';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -53,7 +53,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261206.87',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261207.88',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -340,14 +340,13 @@ function chartSpec(data){
       note=view==='planned_retirements'?'Based on the planned retirement year field in the latest GCPT.':measureOf?'Years are taken from the latest GCPT start and retirement year fields.':`Years are taken from the latest GCPT ${measure==='Added'?'start':measure==='Retired'?'retirement':'start and retirement'} year fields.`;
     }
   }else if(type==='operating-history'){
-    // Operating capacity since 2000: one place as a filled area (as on the public dashboard), several
-    // as lines or stacked; the Paris Agreement marker is an Options checkbox (on by default here).
+    // Operating capacity since 2000: opens as an area (one place filled, several stacked); the Paris
+    // Agreement marker is an Options checkbox (on by default here).
     const structure=regionStructure(series,rows);
     const tip=(i,p)=>{const r=p.rows[i],names=(p.activeSeries||series).filter(s=>r.values[s]!=null);
       return tooltipTable(r.label,names.map(s=>({name:s,value:r.values[s],color:p.colors?.[s]||'#7F142A'})),unit);};
-    spec={...base,kind:'lines',timeSeries:true,displayModes:true,defaultMode:'line',area:true,parisDefault:true,seriesNoun:'Places',colors:series.length===1?{[series[0]]:'#7F142A'}:undefined,
+    spec={...base,kind:'lines',timeSeries:true,displayModes:true,defaultMode:'area',parisDefault:true,seriesNoun:'Places',colors:series.length===1?{[series[0]]:'#7F142A'}:undefined,
       stackBlocked:structure.blocked,stack:structure.stack,title:`Operating coal ${noun}, ${span}`,subtitle:['{series}',plantText],tooltip:tip};
-    note='Before 2015, values are rebuilt from start and retirement years and include mothballed capacity; from 2015 they are operating plus mothballed capacity in each H2 status snapshot.';
   }else if(type==='status-today'){
     // Status today: each period's units that made the chosen change, split by their status in the
     // latest GCPT; several regions side by side as a grid.
