@@ -377,7 +377,11 @@ function columnPlot(spec, x0, y0, w) {
   const top = y0 + 30 + (spec.topPad || 0), left = x0 + axisW, pw = Math.max(80, w - axisW - 8);
   const band = pw / Math.max(n, 1), bw = widths(band).bwx;
   const cx = (i) => left + band * (i + 0.5);
-  const y = (v) => top + ((hi - v) / (hi - lo)) * h;
+  // With no value axis there are no ticks to round to, so the bars use the full height (labels
+  // that would leave the plot get headroom below).
+  const tight = axisOff && (!spec.yDomain || spec._grown);
+  const yHi = tight ? Math.max(spec.yDomain ? spec.yDomain[1] : dMax, 1e-9) : hi, yLo = tight ? Math.min(spec.yDomain ? spec.yDomain[0] : dMin, 0) : lo;
+  const y = (v) => top + ((yHi - v) / (yHi - yLo)) * h;
   const bars = []; // drawn bars, so value labels can clear their neighbours
   const rect = (i, v0, v1, color, xc = cx(i), ww = bw) => {
     const a = y(v0), b = y(v1), yy = Math.min(a, b), hh = Math.abs(a - b);
@@ -519,8 +523,8 @@ function columnPlot(spec, x0, y0, w) {
   // A raised label that would leave the plot gets headroom instead (not where panels share a scale).
   const over = top - 2 - textTop, under = textBottom - (top + h + 6);
   if (!spec.yDomain && !spec._grown && (over > 0 || under > 0)) {
-    const per = (hi - lo) / h;
-    return columnPlot({ ...spec, _grown: true, yDomain: [Math.min(dMin, lo - Math.max(0, under) * per * 1.2), Math.max(dMax, hi + Math.max(0, over) * per * 1.2)] }, x0, y0, w);
+    const per = (yHi - yLo) / h;
+    return columnPlot({ ...spec, _grown: true, yDomain: [Math.min(dMin, yLo - Math.max(0, under) * per * 1.2), Math.max(dMax, yHi + Math.max(0, over) * per * 1.2)] }, x0, y0, w);
   }
   return { height: 30 + (spec.topPad || 0) + h + 36 + xTitleH, svg, hover };
 }
@@ -1102,7 +1106,7 @@ function rankConcentration(spec, n, k) {
     ...spec, kind: 'stacked-v', series, colors, legendFromSeries: true, rows, topN: n, unit,
     title, subtitle: [`${what.charAt(0).toUpperCase()}${what.slice(1)}${where} by ${place[0]}`, spec.ranking.subtitleTail, unit].filter(Boolean).join(' · '),
     source: `${String(spec.source || '').replace(/Shares are of the .+? total in each period\./, '').replace(/\s{2,}/g, ' ').trim().replace(/\.?$/, '.')} The top ${n} are ranked separately in each period.`,
-    tooltip: tip, maxWidth: 760, plotHeight: 420, maxBarWidth: 170, // two wide columns, as in GEM's report figures
+    tooltip: tip, maxWidth: 760, plotHeight: 420, maxBarWidth: 210, // two wide columns, as in GEM's report figures
     filename: `${spec.filename || 'gem-chart'}-top-${n}-concentration`,
   };
 }
