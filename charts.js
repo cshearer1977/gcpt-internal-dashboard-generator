@@ -227,7 +227,10 @@ function linePlot(spec, x0, y0, w) {
   // Stacked area: each series sits on the ones before it (cum[i][k] is the top of series k at row i).
   const stackedArea = spec.area === 'stacked' && series.length > 1;
   const cum = stackedArea ? rows.map((r) => { let t = 0; return series.map((s) => (t += Number(r.values[s]) || 0)); }) : null;
-  const vals = stackedArea ? cum.map((c) => c.at(-1)) : rows.flatMap((r) => series.map((s) => Number(r.values[s]) || 0));
+  // Reference line (e.g. "If only plant plans count"): a dashed line from each row's ref value.
+  const ref = spec.refLine && rows.some((r) => r.ref != null) ? spec.refLine : null, REF = '\u0000ref';
+  const refLast = ref ? Number(rows.at(-1)?.ref) || 0 : 0;
+  const vals = [...(stackedArea ? cum.map((c) => c.at(-1)) : rows.flatMap((r) => series.map((s) => Number(r.values[s]) || 0))), ...(ref ? rows.map((r) => Number(r.ref) || 0) : [])];
   const [dMin, dMax] = spec.yDomain || [Math.min(0, ...vals), Math.max(0, ...vals)];
   const { ticks, step, lo, hi } = niceTicks(dMin, dMax, spec.tickCount || 5, spec.integer);
   const decimals = spec.integer ? 0 : decimalsFor(step), suffix = axisSuffix(spec), fmtLabel = labelFormatter(spec);
@@ -240,7 +243,7 @@ function linePlot(spec, x0, y0, w) {
   const direct = series.length > 1 && series.length <= 6;
   const endText = (s) => fmtLabel(last(s), unit);
   const endW = direct
-    ? Math.max(...series.map((s) => textWidth(name(s), 16, 600))) + 30
+    ? Math.max(...series.map((s) => textWidth(name(s), 16, 600)), ref ? textWidth(ref.label, 16, 600) : 0) + 30
     : series.length === 1 ? textWidth(endText(series[0]), 16, 600) + 16 : 12;
   // Without a y-axis, leave room so the first x label stays inside the margin.
   const padL = yOff && !xOff && rows.length ? Math.ceil(textWidth(String(rows[0].label), 16) / 2) : 0;
@@ -266,22 +269,24 @@ function linePlot(spec, x0, y0, w) {
   svg += parisMark(spec, labels, x, top, h);
   series.forEach((s) => {
     const pts = rows.map((r, i) => `${x(i)},${r1(y(topOf(i, s)))}`).join(' ');
-    svg += `<polyline fill="none" stroke="${colors[s]}" stroke-width="${series.length === 1 ? 3 : 2.5}" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/>`;
+    svg += `<polyline fill="none" stroke="${String(colors[s]).replace('hatch:', '')}" stroke-width="${series.length === 1 ? 3 : 2.5}" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/>`;
   });
+  if (ref && n > 1) svg += `<polyline fill="none" stroke="${String(ref.color).replace('hatch:', '')}" stroke-width="2" stroke-dasharray="6 4" points="${rows.map((r, i) => `${x(i)},${r1(y(Number(r.ref) || 0))}`).join(' ')}"/>`;
   if (n === 1) series.forEach((s) => { svg += `<circle cx="${x(0)}" cy="${r1(y(last(s)))}" r="4" fill="${colors[s]}"/>`; });
   if (series.length === 1 && n) {
     const s = series[0], yy = r1(y(last(s)));
     svg += `<circle cx="${x(n - 1)}" cy="${yy}" r="4.5" fill="${colors[s]}" stroke="#fff" stroke-width="1.5"/><text class="t-label" data-v="1" x="${x(n - 1) + 10}" y="${yy + 5}">${esc(endText(s))}</text>`;
   } else if (direct && n) {
     // Direct labels at line ends, nudged apart so they never collide.
-    const items = series.map((s) => ({ s, y: y(endY(s)) })).sort((a, b) => a.y - b.y);
+    const items = [...series.map((s) => ({ s, y: y(endY(s)) })), ...(ref ? [{ s: REF, y: y(refLast) }] : [])].sort((a, b) => a.y - b.y);
+    const ink = (s) => String(s === REF ? ref.color : colors[s]).replace('hatch:', ''), nameOf = (s) => (s === REF ? ref.label : name(s));
     for (let i = 1; i < items.length; i++) items[i].y = Math.max(items[i].y, items[i - 1].y + 19);
     const overflow = items.at(-1).y - (top + h);
     if (overflow > 0) items.forEach((it) => { it.y -= overflow; });
     for (let i = items.length - 2; i >= 0; i--) items[i].y = Math.min(items[i].y, items[i + 1].y - 19);
     items.forEach(({ s, y: ly }) => {
-      const ex = x(n - 1), ey = r1(y(endY(s)));
-      svg += `<circle cx="${ex}" cy="${ey}" r="4" fill="${colors[s]}"/><path d="M${ex + 6},${ey} L${ex + 12},${r1(ly)} L${ex + 18},${r1(ly)}" fill="none" stroke="${colors[s]}" stroke-width="1.5"/><text class="t-label" x="${ex + 22}" y="${r1(ly) + 5}" fill="${INK}">${esc(name(s))}</text>`;
+      const ex = x(n - 1), ey = r1(y(s === REF ? refLast : endY(s)));
+      svg += `<circle cx="${ex}" cy="${ey}" r="4" fill="${ink(s)}"/><path d="M${ex + 6},${ey} L${ex + 12},${r1(ly)} L${ex + 18},${r1(ly)}" fill="none" stroke="${ink(s)}" stroke-width="1.5"/><text class="t-label" x="${ex + 22}" y="${r1(ly) + 5}" fill="${INK}">${esc(nameOf(s))}</text>`;
     });
   }
   // Value labels on the chosen points (first and last by default). A single line already shows its
@@ -528,7 +533,7 @@ function hbarPlot(spec, x0, y0, w) {
   const valueText = labelFormatter(spec);
   // Names give way (truncated) before the bars do in a narrow panel.
   const labelW = Math.min(230, Math.max(120, w * 0.42), Math.max(...rows.map((r) => textWidth(r.label, 16))) + 14);
-  const valueW = Math.max(...totals.map((t) => textWidth(valueText(t), 16, 600))) + 12;
+  const valueW = spec.noTotals ? 12 : Math.max(...totals.map((t) => textWidth(valueText(t), 16, 600))) + 12;
   const negW = diverging ? Math.max(...negs.filter((v) => v < 0).map((v) => textWidth(valueText(v), 16, 600))) + 12 : 0;
   const left = x0 + labelW + negW, pw = Math.max(80, w - labelW - negW - valueW);
   const max = spec.xMax || (Math.max(...totals, 0) + maxNeg) || 1, zero = left + (maxNeg / max) * pw; // zero = left when nothing is negative
@@ -543,7 +548,15 @@ function hbarPlot(spec, x0, y0, w) {
       stackSeries.forEach((s) => {
         const v = Number(r.values[s]) || 0, ww = (Math.abs(v) / max) * pw;
         if (!(ww > 0)) return;
-        if (v > 0) { svg += `<rect x="${r1(xx)}" y="${r1(cy - barH / 2)}" width="${r1(ww)}" height="${barH}" fill="${colors[s]}"/>`; xx += ww; }
+        if (v > 0) {
+          svg += `<rect x="${r1(xx)}" y="${r1(cy - barH / 2)}" width="${r1(ww)}" height="${barH}" fill="${colors[s]}"/>`;
+          // Segment labels (Closure commitments): the value inside each segment wide enough to hold it.
+          if (spec.segmentLabels) {
+            const t = spec.segmentLabels(v, s), hatched = String(colors[s]).startsWith('hatch:');
+            if (t && textWidth(t, 13, 600) + 10 <= ww) svg += `<text class="t-value" data-v="1" x="${r1(xx + ww / 2)}" y="${r1(cy + 4.5)}" text-anchor="middle" style="fill:${hatched ? INK : textOn(colors[s])}${hatched ? ';stroke:#fff;stroke-width:3px;paint-order:stroke' : ''}">${esc(t)}</text>`;
+          }
+          xx += ww;
+        }
         else { nx -= ww; svg += `<rect x="${r1(nx)}" y="${r1(cy - barH / 2)}" width="${r1(ww)}" height="${barH}" fill="${colors[s]}"/>`; }
       });
       if (negs[i] < 0) svg += `<text class="t-label" data-v="1" x="${r1(nx - 6)}" y="${r1(cy + 5)}" text-anchor="end">${esc(valueText(negs[i]))}</text>`;
@@ -553,7 +566,7 @@ function hbarPlot(spec, x0, y0, w) {
       svg += `<rect x="${left}" y="${r1(cy - barH / 2)}" width="${r1(Math.max(ww, totals[i] ? 1 : 0))}" height="${barH}" fill="${r.color || colors.value || PALETTE[0]}"/>`;
       xx += ww;
     }
-    svg += `<text class="t-label" data-v="1" x="${r1(xx + 6)}" y="${r1(cy + 5)}">${esc(valueText(totals[i]))}</text>`;
+    if (!spec.noTotals) svg += `<text class="t-label" data-v="1" x="${r1(xx + 6)}" y="${r1(cy + 5)}">${esc(valueText(totals[i]))}</text>`;
   });
   svg += `<line class="axis-zero" x1="${r1(zero)}" x2="${r1(zero)}" y1="${top}" y2="${top + rows.length * rowH}"/>`;
   const hover = { regions: rows.map((_, i) => ({ x: x0, y: top + i * rowH, w, h: rowH })), band: (i) => ({ x: x0, y: top + i * rowH, w, h: rowH }) };
@@ -670,7 +683,7 @@ function gridPlot(spec, x0, y0, w) {
   let domain = null;
   if (spec.gridScale !== 'independent') {
     const vals = spec.panels
-      ? spec.panels.flatMap((p) => p.rows.flatMap((r) => { let pos = 0, neg = 0; shownSeries.forEach((s) => { const v = value(r, s); if (v >= 0) pos += v; else neg += v; }); return [pos, neg]; }))
+      ? spec.panels.flatMap((p) => p.rows.flatMap((r) => { let pos = 0, neg = 0; shownSeries.forEach((s) => { const v = value(r, s); if (v >= 0) pos += v; else neg += v; }); return [pos, neg, Number(r.ref) || 0]; }))
       : spec.rows.flatMap((r) => shownSeries.map((s) => value(r, s)));
     domain = [Math.min(0, ...vals), Math.max(0, ...vals)];
   }
@@ -719,11 +732,11 @@ function gridPlot(spec, x0, y0, w) {
     svg += `<text class="t-label" x="${r1(cx)}" y="${y + 16}" style="font-family:'${HEAD}',sans-serif;font-size:16px;font-weight:700">${esc(title)}</text>`;
     if (groupTitle != null) {
       // A region's panel: its series stacked (net change as a line), or as lines named by measure.
-      const line = !spec.panels && spec.gridChart === 'line';
+      const line = (!spec.panels || spec.panelArea) && spec.gridChart === 'line';
       const seriesLabels = spec.measureOf ? { ...Object.fromEntries(members.map((m) => [m, spec.measureOf[m].measure])), ...(spec.seriesLabels || {}) } : spec.seriesLabels;
       const sub = {
         ...spec, kind: line ? 'lines' : 'stacked-v', series: members, activeSeries: members, markers: [], seriesLabels, rows: rowsOf || spec.rows,
-        area: line && spec.area ? (members.length > 1 ? 'overlap' : true) : false,
+        area: line && spec.area ? (members.length > 1 ? (spec.area === 'stacked' ? 'stacked' : 'overlap') : true) : false,
         overlaySeries: line || !spec.measureOf ? [] : members.filter((m) => spec.measureOf[m].measure === 'Net change'),
         // Show values applies to each region's panel (stack totals or segments, per Label and Stacks).
         plotHeight: spec.cellPlotHeight || (cols === 3 ? 150 : 180), yDomain: domain, hideYTitle: true, tickCount: 4, showValues: !!spec.showValues,
@@ -842,7 +855,12 @@ export function buildFigure(spec, width, { exportMode = false, logoHref = LOGO_U
   const height = Math.ceil(y);
   const hoverLayer = exportMode ? '' : `<g class="hover-layer" pointer-events="none"></g><g class="hit-layer">${plot.hover.regions.map((r, i) => `<rect class="hit" data-i="${i}" x="${r1(r.x)}" y="${r1(r.y)}" width="${r1(Math.max(r.w, 1))}" height="${r1(r.h)}" fill="transparent"/>`).join('')}</g>`;
   const editLayer = editable ? editTargets.map((t) => `<rect class="edit-target" data-field="${t.field}" x="${P - 6}" y="${r1(t.y)}" width="${r1(t.w ?? inner + 12)}" height="${r1(t.h)}"><title>Click to edit the ${t.field === 'source' ? 'source line' : t.field}</title></rect>`).join('') : '';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="gem-chart" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc(spec.title)}">${svgStyle(fontCss)}<rect width="${width}" height="${height}" fill="#FFFFFF"/>${body}${hoverLayer}${editLayer}</svg>`;
+  const hatches = new Set();
+  const paint = (s) => s.replace(/fill="hatch:#([0-9a-fA-F]{6})"/g, (m, hex) => { hatches.add(hex); return `fill="url(#gem-hatch-${hex})"`; })
+    .replace(/(stroke|stop-color)="hatch:(#[0-9a-fA-F]{6})"/g, '$1="$2"').replace(/background:hatch:(#[0-9a-fA-F]{6})/g, 'background:$1');
+  body = paint(body);
+  const defs = hatches.size ? `<defs>${[...hatches].map((hex) => `<pattern id="gem-hatch-${hex}" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="${lighten('#' + hex, 0.78)}"/><rect width="3" height="7" fill="#${hex}"/></pattern>`).join('')}</defs>` : '';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="gem-chart" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc(spec.title)}">${defs}${svgStyle(fontCss)}<rect width="${width}" height="${height}" fill="#FFFFFF"/>${body}${hoverLayer}${editLayer}</svg>`;
   return { svg, width, height, hover: plot.hover };
 }
 

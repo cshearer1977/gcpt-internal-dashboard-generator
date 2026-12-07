@@ -181,3 +181,6 @@ button.region-group-title[aria-expanded="true"]::before { content: "▾ "; }
 .filter-bar #frequency-filter-wrap { order: 7; }
 .filter-bar #period-filter-wrap, .filter-bar #start-filter-wrap, .filter-bar #start-year-filter-wrap, .filter-bar #activity-year-filter-wrap { order: 8; }
 .filter-bar #period2-filter-wrap, .filter-bar #end-filter-wrap, .filter-bar #end-year-filter-wrap { order: 9; }
+/* Closure commitments: the "Count US coal phaseout" checkbox sits in the filter row like a select. */
+.check-filter .check-row { display: flex; align-items: center; gap: 6px; min-height: 38px; font-weight: 400; white-space: nowrap; }
+.check-filter input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: #016b83; }

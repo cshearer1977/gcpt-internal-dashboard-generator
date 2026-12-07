@@ -107,6 +107,7 @@ json.dumps({'latest_period':summary['latest_period'],'periods':summary['historic
 'statuses':['Operating + Mothballed','operating','mothballed','retired','Active pipeline','Pre-construction','announced','pre-permit','permitted','construction','shelved','cancelled','Shelved + Cancelled'],
 'change_categories':sorted(agg.loc[(agg.analysis=='change')&(~agg.category.isin(['XXX','No change','[check]'])),'category'].dropna().astype(str).unique().tolist()),
 'permit_years':permit_years,
+'us_phaseout':bool(all(c in units.columns for c in ['Coal phaseout commitment','Country/Area','Status']) and pd.to_numeric(units.loc[(units['Country/Area'].astype(str)=='United States')&units['Status'].astype(str).str.lower().isin(['operating','mothballed','construction']),'Coal phaseout commitment'],errors='coerce').le(2050).any()),
 'region_tree':({str(r):sorted(units.loc[units['Region']==r,'Subregion'].dropna().astype(str).unique().tolist()) for r in sorted(units['Region'].dropna().unique())} if 'Region' in units.columns and 'Subregion' in units.columns else {}),
 'country_regions':({str(c):[str(x) for x in g[['Region','Subregion']].dropna().iloc[0].tolist()] for c,g in units.groupby('Country/Area') if len(g[['Region','Subregion']].dropna())} if 'Region' in units.columns and 'Subregion' in units.columns and 'Country/Area' in units.columns else {}),
 'addition_years':[str(y) for y in range(2000,actual_end+1)],
@@ -342,6 +343,46 @@ elif view=='permits':
                 cols=['rank','place']+statuses+['Total']
                 result['columns']=[{'key':'rank','label':'Rank','numeric':True},{'key':'place','label':singular.capitalize()}]+[{'key':c,'label':c,'numeric':True} for c in statuses+['Total']];result['rows']=records(p[cols])
         result['permitStationsSplit']=stations_split
+elif view=='commitments':
+    # Closure commitments: today's operating, mothballed and construction capacity by the firmest
+    # commitment to close it (the plant's own planned retirement, else its country's coal phaseout
+    # pledge, else a net-zero target only, else none), and what stays online each year to 2050 if
+    # plans and pledges hold. No lifetime is assumed; net-zero targets are not closure dates.
+    need=['Planned retirement','Coal phaseout commitment','Net-zero commitment','Capacity (MW)','Status']
+    geos=q.get('geographies') or [geo];count_us=bool(q.get('count_us_phaseout',True));show=q.get('commit_show','today');capacity_unit=q.get('capacity_unit','gw')
+    if any(c not in units.columns for c in need):
+        result['error']='Closure commitments are not in this release. Rebuild or republish it from the latest GCPT to see this page.'
+    else:
+        import numpy as np
+        horizon=2050;first=release_year;years=list(range(first,horizon+1))
+        f=units[units['Status'].astype(str).str.lower().isin(['operating','mothballed','construction'])].copy()
+        if pt in ('Grid','Captive') and 'Plant type' in f.columns:f=f[f['Plant type'].astype(str)==pt]
+        div=1000 if capacity_unit=='gw' else 1;series_unit='GW' if capacity_unit=='gw' else 'MW'
+        f['v']=pd.to_numeric(f['Capacity (MW)'],errors='coerce').fillna(0)/div
+        plan=pd.to_numeric(f['Planned retirement'],errors='coerce');pledge=pd.to_numeric(f['Coal phaseout commitment'],errors='coerce');nz=pd.to_numeric(f['Net-zero commitment'],errors='coerce')
+        if not count_us and 'Country/Area' in f.columns:pledge=pledge.where(f['Country/Area'].astype(str)!='United States')
+        f['tier']=np.select([plan.le(horizon),pledge.le(horizon),nz.notna()],['plan','pledge','nz'],'none')
+        f['year']=np.where(f['tier']=='plan',plan,np.where(f['tier']=='pledge',pledge,np.nan))
+        names={'plan':'Plant planned retirement','pledge':'Country phaseout pledge only','nz':'Net-zero target only','none':'No commitment'}
+        panels=[]
+        for g in geos:
+            x=f if g=='Global' else f[f[region_column].astype(str).map(lambda s:g in s.split(' | '))]
+            tiers={names[t]:float(x.loc[x.tier==t,'v'].sum()) for t in names}
+            plan_left=[float(x.loc[(x.tier=='plan')&~(x.year<y),'v'].sum()) for y in years]
+            pledge_left=[float(x.loc[(x.tier=='pledge')&~(x.year<y),'v'].sum()) for y in years]
+            panels.append({'title':g,'tiers':tiers,'total':float(x.v.sum()),'years':[str(y) for y in years],'plan':plan_left,'pledge':pledge_left})
+        for p in panels:
+            t=p['total'];dated=p['tiers'][names['plan']]+p['tiers'][names['pledge']]
+            result['cards'].append(card(f"{p['title']} · has a dated plan or pledge to close, of {fmt(t)} {series_unit} operating, mothballed or under construction",'—' if not t else f'{dated/t:.0%}'))
+        result['chartType']='commitments';result['commitPanels']=panels;result['commitTiers']=[names[t] for t in names];result['commitShow']=show;result['commitUnit']=series_unit
+        result['commitUsCounted']=count_us;result['chart']=panels
+        if show=='time':
+            rows=[{'year':y,'place':p['title'],names['plan']:p['plan'][i],names['pledge']:p['pledge'][i],names['nz']:p['tiers'][names['nz']],names['none']:p['tiers'][names['none']],'Total':p['plan'][i]+p['pledge'][i]+p['tiers'][names['nz']]+p['tiers'][names['none']]} for p in panels for i,y in enumerate(p['years'])]
+            result['columns']=[{'key':'year','label':'Year'},{'key':'place','label':'Place'}]+[{'key':names[t],'label':f"{names[t]} ({series_unit})",'numeric':True} for t in names]+[{'key':'Total','label':f'Total ({series_unit})','numeric':True}]
+        else:
+            rows=[{'place':p['title'],**{names[t]:p['tiers'][names[t]] for t in names},'Total':p['total'],**{names[t]+' share':(f"{p['tiers'][names[t]]/p['total']:.1%}" if p['total'] else '') for t in names}} for p in panels]
+            result['columns']=[{'key':'place','label':'Place'}]+[{'key':names[t],'label':f"{names[t]} ({series_unit})",'numeric':True} for t in names]+[{'key':'Total','label':f'Total ({series_unit})','numeric':True}]+[{'key':names[t]+' share','label':f'{names[t]} (share)'} for t in names]
+        result['rows']=records(pd.DataFrame(rows)) if rows else []
 elif view in ['additions_retirements','planned_retirements']:
     years=([str(y) for y in range(2000,release_year+1)] if view=='additions_retirements' else [str(y) for y in range(release_year+(1 if summary['latest_period'].startswith('H2') else 0),2101)])
     start=q.get('start_year',years[0]);end=q.get('end_year',years[-1]);low,high=sorted([int(start),int(end)]);visible_years=[str(y) for y in range(low,high+1)]
