@@ -131,6 +131,8 @@ button.region-group-title[aria-expanded="true"]::before { content: "▾ "; }
 /* In-figure legend editing: click a name to rename, its colour box to change the colour or hide it (screen only). */
 .gem-chart .legend-rename { fill: transparent; cursor: text; }
 .gem-chart .legend-swatch { fill: transparent; cursor: pointer; }
+.gem-chart .xlabel-edit { fill: transparent; cursor: text; }
+.gem-chart .xlabel-edit:hover { fill: rgba(1, 107, 131, .06); stroke: #016b83; stroke-width: 1; stroke-dasharray: 4 3; }
 .gem-chart .legend-swatch:hover { stroke: #016b83; stroke-width: 1; }
 .gem-chart .legend-rename:hover { fill: rgba(1, 107, 131, .06); stroke: #016b83; stroke-width: 1; stroke-dasharray: 4 3; }
 .gem-chart .legend-toggle { fill: transparent; cursor: pointer; }

@@ -206,6 +206,8 @@ function pickIndices(which, vals) {
   }
   return new Set([0, n - 1]);
 }
+const xEdit = (spec, labels, idx, xAt, yy) => (spec._editable ? idx.map((i) => { const t = spec.xLabels?.[labels[i]] ?? labels[i], w = textWidth(t, 16) + 10; return `<rect class="xlabel-edit" data-field="xlabel" data-label="${esc(labels[i])}" x="${r1(xAt(i) - w / 2)}" y="${yy - 18}" width="${r1(w)}" height="24"><title>Click to rename</title></rect>`; }).join('') : '');
+const xShown = (spec, labels) => labels.map((l) => spec.xLabels?.[l] ?? l);
 // Click targets for hiding an axis (screen only).
 function axisHit(spec, axis, x, y, w, h) {
   return spec._editable && w > 0 ? `<rect class="axis-toggle" data-axis="${axis}" x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}"><title>Click to hide the ${axis}-axis</title></rect>` : '';
@@ -268,8 +270,8 @@ function linePlot(spec, x0, y0, w) {
   if (!yOff) svg += yAxis(x0, left, left + pw, y, trimmed.shown, decimals, suffix) + axisHit(spec, 'y', x0, top - 12, axisW - 6, h + 24);
   if (!yOff && lo !== 0 && hi !== 0 && !ticks.includes(0)) svg += `<line class="axis-zero" x1="${left}" x2="${left + pw}" y1="${r1(y(0))}" y2="${r1(y(0))}"/>`;
   const labels = rows.map((r) => String(r.label));
-  if (!xOff) svg += labelIndices(labels, slot).map((i) => `<text class="t-axis" x="${x(i)}" y="${top + h + 26}" text-anchor="middle">${esc(labels[i])}</text>`).join('') + axisHit(spec, 'x', left - 12, top + h + 8, pw + 24, 26);
-  if (spec.highlightLatest && n > 1) svg += `<rect x="${r1(x(n - 1) - slot / 2)}" y="${top}" width="${r1(slot / 2 + 6)}" height="${h}" fill="#dce3e5" fill-opacity=".6"/>`;
+  if (!xOff) svg += (() => { const shownL = xShown(spec, labels), idx = labelIndices(shownL, slot); return idx.map((i) => `<text class="t-axis" x="${x(i)}" y="${top + h + 26}" text-anchor="middle">${esc(shownL[i])}</text>`).join('') + xEdit(spec, labels, idx, x, top + h + 26); })() + axisHit(spec, 'x', left - 12, top + h + 8, pw + 24, 26);
+  if (spec.partialLatest && n > 1) svg += `<rect x="${r1(x(n - 1) - slot / 2)}" y="${top}" width="${r1(slot / 2 + 6)}" height="${h}" fill="#dce3e5" fill-opacity=".6"/>`;
   // Area: filled to the axis (one series), stacked bands, or light fills under each line.
   if (spec.area && n > 1) {
     const base = r1(y(Math.max(lo, Math.min(0, hi))));
@@ -284,6 +286,7 @@ function linePlot(spec, x0, y0, w) {
     const pts = rows.map((r, i) => `${x(i)},${r1(y(topOf(i, s)))}`).join(' ');
     svg += `<polyline fill="none" stroke="${String(colors[s]).replace('hatch:', '')}" stroke-width="${series.length === 1 ? 3 : 2.5}" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/>`;
   });
+  if (spec.highlightLatest && n > 1) series.forEach((s) => { svg += `<circle cx="${x(n - 1)}" cy="${r1(y(topOf(n - 1, s)))}" r="7" fill="${series.length === 1 ? '#FE4F2D' : String(colors[s]).replace('hatch:', '')}" stroke="#fff" stroke-width="2"/>`; });
   if (ref && n > 1) svg += `<polyline fill="none" stroke="${String(ref.color).replace('hatch:', '')}" stroke-width="2" stroke-dasharray="6 4" points="${rows.map((r, i) => `${x(i)},${r1(y(Number(r.ref) || 0))}`).join(' ')}"/>`;
   if (n === 1) series.forEach((s) => { svg += `<circle cx="${x(0)}" cy="${r1(y(last(s)))}" r="4" fill="${colors[s]}"/>`; });
   if (series.length === 1 && n) {
@@ -339,8 +342,16 @@ function columnPlot(spec, x0, y0, w) {
   const n = rows.length, h = spec.plotHeight || 340;
   // Highlight latest lightens the last period's bars, except where a lighter tint already means
   // something (retirements in region panels): there a grey band sits behind the period instead.
-  const bandHighlight = !!(spec.highlightLatest && (spec.measureOf || (spec.panels && spec.colorScheme)));
-  const shade = (i, color) => (spec.highlightLatest && !bandHighlight && i === n - 1 ? lighten(color) : color);
+  const bandHighlight = !!(spec.partialLatest && (spec.measureOf || (spec.panels && spec.colorScheme)));
+  const POP = '#FE4F2D', oneSeries = kind === 'bar' || (kind !== 'mixed' && stackSeries.length === 1);
+  const shade = (i, color) => {
+    if (spec.partialLatest && !bandHighlight && i === n - 1) return lighten(color);
+    if (spec.highlightLatest && n > 1) {
+      if (oneSeries) return i === n - 1 ? (String(color).toUpperCase() === POP ? '#002430' : POP) : color;
+      return i === n - 1 ? color : lighten(color, 0.6);
+    }
+    return color;
+  };
   let vals;
   const off = spec.hiddenMeasures || new Set(); // Added / Retired / Net change hidden from the legend
   if (kind === 'mixed') vals = rows.flatMap((r) => [off.has('Added') ? 0 : Number(r.added) || 0, off.has('Retired') ? 0 : Number(r.retired) || 0, off.has('Net change') ? 0 : Number(r.net) || 0]);
@@ -523,7 +534,7 @@ function columnPlot(spec, x0, y0, w) {
     }
   }
   const labels = rows.map((r) => String(r.label));
-  if (!xOff) svg += labelIndices(labels, band).map((i) => `<text class="t-axis" x="${r1(cx(i))}" y="${top + h + 26}" text-anchor="middle">${esc(labels[i])}</text>`).join('') + axisHit(spec, 'x', left, top + h + 8, pw, 26);
+  if (!xOff) svg += (() => { const shownL = xShown(spec, labels), idx = labelIndices(shownL, band); return idx.map((i) => `<text class="t-axis" x="${r1(cx(i))}" y="${top + h + 26}" text-anchor="middle">${esc(shownL[i])}</text>`).join('') + xEdit(spec, labels, idx, (k) => r1(cx(k)), top + h + 26); })() + axisHit(spec, 'x', left, top + h + 8, pw, 26);
   // Optional x-axis title, centred under the labels (e.g. "Years" for age profiles).
   const xTitleH = spec.xTitle && !xOff ? 24 : 0;
   if (xTitleH) svg += `<text class="t-axis-title" x="${r1(left + pw / 2)}" y="${top + h + 50}" text-anchor="middle">${esc(spec.xTitle)}</text>`;
@@ -1167,7 +1178,8 @@ function rankControls(spec) {
 }
 
 // Figure options per view: value labels, a lighter latest period, and retirements drawn below zero.
-const figureOptions = new Map(); // editKey -> { values, highlight, negative }
+const figureOptions = new Map(); // editKey -> { values, highlight, partial, negative }
+const xLabelOverrides = new Map(); // editKey -> { original x-axis label: shown label }
 const axisPrefs = new Map(); // editKey -> { y: 'show' | 'hide', x: 'hide' }
 const measureHidden = new Map(); // editKey -> Set of hidden measures ('Added', 'Retired', 'Net change')
 const valueFormats = new Map(); // editKey -> { prefix, suffix, decimals }
@@ -1203,7 +1215,7 @@ function applyFigureOptions(spec) {
     const from = Number(o.ageGroup);
     spec = { ...spec, rows: collapseAges(spec.rows, from), ...(spec.panels ? { panels: spec.panels.map((p) => ({ ...p, rows: collapseAges(p.rows, from) })) } : {}) };
   }
-  const s = { ...spec, paris: o.paris ?? !!spec.parisDefault, hideLegend: !!o.hideLegend, noValues: !!o.hideAll, showValues: !!o.values && !o.hideAll, valueWhich: o.which || 'auto', stackLabels: o.stackLabels || 'totals', highlightLatest: !!o.highlight && !!spec.timeSeries, axisPrefs: axisPrefs.get(spec.editKey) || {}, valueFormat: valueFormats.get(spec.editKey) || {} };
+  const s = { ...spec, paris: o.paris ?? !!spec.parisDefault, hideLegend: !!o.hideLegend, noValues: !!o.hideAll, showValues: !!o.values && !o.hideAll, valueWhich: o.which || 'auto', stackLabels: o.stackLabels || 'totals', highlightLatest: !!o.highlight && !o.partial && !!spec.timeSeries, partialLatest: !!o.partial && !!spec.timeSeries, axisPrefs: axisPrefs.get(spec.editKey) || {}, valueFormat: valueFormats.get(spec.editKey) || {} };
   // Retirements are shown as positive by default whatever sign the data carries; the toggle
   // draws them below zero.
   const target = retirementTargets(spec), sign = o.negative ? -1 : 1;
@@ -1226,7 +1238,10 @@ function figureControls(spec, prepared, figSvg = '') {
   // Paris Agreement marker on charts whose years include 2015.
   if (prepared.parisAvailable) items.push(['paris', 'Show Paris Agreement', !!prepared.paris]);
 
-  if (spec.timeSeries && (VALUE_KINDS.has(prepared.kind) || prepared.kind === 'mixed')) items.push(['highlight', 'Highlight latest', o.highlight]);
+  // Highlight latest follows the GEM Color Guide's "pop and background": the latest period stands out
+  // (GEM orange for one series; full colour against faded earlier periods for several). Mark latest as
+  // partial is the opposite - a lighter latest period, for an H1 figure shown beside full years.
+  if (spec.timeSeries && (VALUE_KINDS.has(prepared.kind) || prepared.kind === 'mixed')) items.push(['highlight', 'Highlight latest', !!o.highlight && !o.partial], ['partial', 'Mark latest as partial', !!o.partial]);
   if (retirementTargets(spec)) items.push(['negative', 'Retirements as negative', o.negative]);
   const ax = axisPrefs.get(spec.editKey) || {};
   // Offer "Show …-axis" whenever an axis is missing, whether hidden by a click or by "Show values".
@@ -1400,6 +1415,7 @@ function prepare(spec) {
   const labels = (s.editKey != null && legendLabels.get(s.editKey)) || {};
   const named = (name, fallback = name) => labels[name] ?? fallback;
   s.seriesLabels = labels;
+  s.xLabels = (s.editKey != null && xLabelOverrides.get(s.editKey)) || null;
   if (s.series?.length) {
     s.colors = { ...seriesColors(s.series, s.colorScheme), ...(s.colors || {}) };
     // Region panels: each region keeps its colour, full for added, a light tint for retired and a
@@ -1468,7 +1484,7 @@ export function renderChart(panel, spec) {
   const width = Math.min(chartWidth(panel), wide ? (prepared.maxWidth || Infinity) : Math.min(800, prepared.maxWidth || 800));
   const fig = buildFigure(prepared, width);
   // One line of help: what can be clicked in this particular figure.
-  const clickable = ['the title, subtitle or source', prepared.legend?.length && 'the legend', AXIS_KINDS.has(prepared.kind) && 'an axis', /data-v="1"/.test(fig.svg) && 'a value label'].filter(Boolean);
+  const clickable = ['the title, subtitle or source', prepared.legend?.length && 'the legend', AXIS_KINDS.has(prepared.kind) && 'an axis or its labels', /data-v="1"/.test(fig.svg) && 'a value label'].filter(Boolean);
   const hint = `${spec.hint || 'Hover for values'} · Click ${clickable.length > 1 ? `${clickable.slice(0, -1).join(', ')} or ${clickable.at(-1)}` : clickable[0]} to edit it${prepared.panels || (prepared.measureOf && prepared.kind === 'grid') ? ' · Click a key item to hide or show it' : ''}${colourable(prepared) && (prepared.legend?.length || (prepared.panels && !prepared.measureOf)) ? ' · Click a colour square to change it' : ''}`;
   // One quiet row: how the chart is drawn on the left; options, reset and download on the right.
   const fc = figureControls(spec, prepared, fig.svg);
@@ -1496,6 +1512,7 @@ export function renderChart(panel, spec) {
   svg.querySelectorAll('.edit-target').forEach((target) => target.addEventListener('click', () => openTextEditor(panel, spec, target, prepared)));
   panel.querySelector('.chart-reset')?.addEventListener('click', () => { textOverrides.delete(spec.editKey); legendLabels.delete(spec.editKey); renderChart(panel, spec); });
   svg.querySelectorAll('.legend-rename').forEach((target) => target.addEventListener('click', () => openTextEditor(panel, spec, target, prepared)));
+  svg.querySelectorAll('.xlabel-edit').forEach((target) => target.addEventListener('click', () => openTextEditor(panel, spec, target, prepared)));
   svg.querySelectorAll('.legend-swatch').forEach((target) => target.addEventListener('click', (event) => openColourEditor(panel, spec, prepared, target.dataset.series, event)));
   svg.querySelectorAll('.legend-toggle').forEach((target) => target.addEventListener('click', () => {
     if (prepared.measureToggle) {
@@ -1539,7 +1556,8 @@ export function renderChart(panel, spec) {
   }));
   // Clickable labels and axis zones sit above the hover layer so clicks reach them.
   const top = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-  svg.querySelectorAll('[data-v], .axis-toggle').forEach((el) => {
+  // x-axis label targets go last, above the axis's hide-on-click zone.
+  [...svg.querySelectorAll('[data-v], .axis-toggle'), ...svg.querySelectorAll('.xlabel-edit')].forEach((el) => {
     const g = el.closest('g[transform]'), t = g && g !== svg ? g.getAttribute('transform') : null;
     if (t) { const w = document.createElementNS('http://www.w3.org/2000/svg', 'g'); w.setAttribute('transform', t); w.append(el); top.append(w); } else top.append(el);
   });
@@ -1637,6 +1655,7 @@ function openTextEditor(panel, spec, target, prepared) {
   if (panel.querySelector('.chart-text-editor')) return;
   const field = target.dataset.field, seriesName = target.dataset.series;
   const legendItem = field === 'legend' ? (prepared.legend || []).find((item) => item.name === seriesName) : null;
+  const xLabel = field === 'xlabel' ? target.dataset.label : null;
   const svg = panel.querySelector('svg');
   const box = target.getBoundingClientRect(), host = panel.getBoundingClientRect();
   const scale = svg.getBoundingClientRect().width / Number(svg.getAttribute('width'));
@@ -1644,14 +1663,14 @@ function openTextEditor(panel, spec, target, prepared) {
   const input = document.createElement(field === 'source' ? 'textarea' : 'input');
   if (field === 'source') input.rows = 2; else input.type = 'text';
   input.className = `chart-text-editor ${field}`;
-  input.value = legendItem ? legendItem.label : prepared[field] || '';
-  const sizes = { title: [28, 40], subtitle: [18, 30], source: [14, 24], legend: [16, 26] }, [fontPx, minH] = sizes[field] || sizes.subtitle;
-  input.placeholder = { title: 'Chart title', subtitle: 'Subtitle (leave empty to remove)', source: 'Source line (leave empty for the standard one)', legend: 'Category name (leave empty to restore)' }[field];
-  input.setAttribute('aria-label', { title: 'Chart title', subtitle: 'Chart subtitle', source: 'Chart source line', legend: 'Legend category name' }[field]);
+  input.value = legendItem ? legendItem.label : xLabel != null ? (prepared.xLabels?.[xLabel] ?? xLabel) : prepared[field] || '';
+  const sizes = { title: [28, 40], subtitle: [18, 30], source: [14, 24], legend: [16, 26], xlabel: [16, 26] }, [fontPx, minH] = sizes[field] || sizes.subtitle;
+  input.placeholder = { title: 'Chart title', subtitle: 'Subtitle (leave empty to remove)', source: 'Source line (leave empty for the standard one)', legend: 'Category name (leave empty to restore)', xlabel: 'Axis label (leave empty to restore)' }[field];
+  input.setAttribute('aria-label', { title: 'Chart title', subtitle: 'Chart subtitle', source: 'Chart source line', legend: 'Legend category name', xlabel: 'X-axis label' }[field]);
   Object.assign(input.style, {
     left: `${box.left - host.left + panel.scrollLeft}px`,
     top: `${box.top - host.top + panel.scrollTop}px`,
-    width: `${field === 'legend' ? Math.max(box.width, 200) : box.width}px`,
+    width: `${field === 'legend' ? Math.max(box.width, 200) : field === 'xlabel' ? Math.max(box.width, 160) : box.width}px`,
     height: `${Math.max(box.height, minH * scale)}px`,
     fontSize: `${fontPx * scale}px`,
     ...(field === 'source' ? { lineHeight: `${20 * scale}px`, resize: 'none', padding: '2px 4px', height: `${Math.max(box.height, 2 * 20 * scale + 8)}px` } : {}),
@@ -1663,7 +1682,11 @@ function openTextEditor(panel, spec, target, prepared) {
   const finish = (save) => {
     if (done) return;
     done = true;
-    if (save && legendItem) {
+    if (save && xLabel != null) {
+      const value = input.value.trim(), labels = { ...(xLabelOverrides.get(spec.editKey) || {}) };
+      if (!value || value === xLabel) delete labels[xLabel]; else labels[xLabel] = value;
+      if (Object.keys(labels).length) xLabelOverrides.set(spec.editKey, labels); else xLabelOverrides.delete(spec.editKey);
+    } else if (save && legendItem) {
       const value = input.value.trim(), labels = { ...(legendLabels.get(spec.editKey) || {}) };
       if (!value || value === legendItem.defaultLabel) delete labels[seriesName];
       else labels[seriesName] = value;
