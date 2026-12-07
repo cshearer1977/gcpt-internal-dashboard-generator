@@ -75,7 +75,7 @@ STATUS_DERIVED = {
     "Active pipeline": {"announced", "pre-permit", "permitted", "construction"},
     "Shelved + Cancelled": {"shelved", "cancelled"},
 }
-CHANGE_DERIVED = {"New + Revived Proposed": {"Newly proposed", "Revived proposed"}}
+CHANGE_DERIVED = {"Proposed (new or revived)": {"Newly proposed", "Re-proposed"}}
 
 # Database exports sometimes include inferred-status annotations. For dashboard
 # calculations, these are the same canonical statuses as their unannotated forms.
@@ -558,8 +558,8 @@ def main() -> None:
     ]]
 
     activity_categories = [
-        "Newly proposed", "Revived proposed", "Started construction",
-        "Resumed construction", "Newly operating", "Retired", "Cancelled",
+        "Newly proposed", "Re-proposed", "Started construction",
+        "Resumed construction", "Started operating", "Retired", "Cancelled",
     ]
     activity_base = aggregates[
         aggregates["analysis"].eq("annual_change")

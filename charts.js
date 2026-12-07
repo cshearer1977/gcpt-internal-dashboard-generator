@@ -22,8 +22,8 @@ export const MAX_REGIONS = 9;
 export const PALETTE = ['#016B83', '#FE4F2D', '#4A57A8', '#7F142A', '#65BD8B', '#099ED8', '#CA4A50', '#004F61', '#061F5F', '#8A9599'];
 // Fixed colours for categories that recur across views, so a category keeps its colour everywhere.
 const SEMANTIC = {
-  'Newly proposed': '#099ED8', 'Revived proposed': '#4A57A8', 'Permitted': '#65BD8B',
-  'Started construction': '#016B83', 'Resumed construction': '#004F61', 'Newly operating': '#061F5F',
+  'Newly proposed': '#099ED8', 'Re-proposed': '#4A57A8', 'Permitted': '#65BD8B',
+  'Started construction': '#016B83', 'Resumed construction': '#004F61', 'Started operating': '#061F5F',
   'Retired': '#FE4F2D', 'Cancelled': '#7F142A',
   // Statuses, for stacking several statuses in one region (Compare: Statuses).
   'Announced': '#099ED8', 'Pre-permit': '#4A57A8', 'Construction': '#016B83', 'Operating': '#061F5F',
@@ -43,11 +43,11 @@ const STATUS_COLORS = {
 // additions in the red ramp by stage, retirements and cancellations in the guide's greys,
 // stalls in the neutral purple ramp.
 const CHANGE_COLORS = {
-  'Newly operating': '#5d0e1e', 'Revived operation': '#7F142A',
+  'Started operating': '#5d0e1e', 'Resumed operating': '#7F142A',
   'Started construction': '#a93841', 'Resumed construction': '#CA4A50',
-  'Proposal advanced': '#df8182', 'Permitted': '#df8182', 'Revived proposed': '#eaa5a3', 'Newly proposed': '#f6c9c6', 'New + Revived Proposed': '#f6c9c6',
+  'Proposal advanced': '#df8182', 'Permitted': '#df8182', 'Re-proposed': '#eaa5a3', 'Newly proposed': '#f6c9c6', 'Proposed (new or revived)': '#f6c9c6',
   'Retired': '#6e8c91', 'Cancelled': '#BECCCF', // GEM greys: retired darker, cancelled lighter
-  'Mothballed': '#412e7a', 'Suspended construction': '#6c51bd', 'Shelved': '#9d88dd', 'Proposal regressed': '#cec3ee',
+  'Mothballed': '#412e7a', 'Suspended construction': '#6c51bd', 'Shelved': '#9d88dd', 'Proposal moved back': '#cec3ee',
 };
 // Combustion technology (age profiles): the fossil red ramp by efficiency, darkest for the least
 // efficient (subcritical); unknown and any other technology in greys.
@@ -72,7 +72,7 @@ function lighten(hex, amount = 0.42) {
 // Pale shades vanish as thin lines, so line charts use a deeper step for those categories.
 const LINE_COLORS = {
   statuses: { 'Announced': '#eaa5a3', 'Shelved': '#9aabaf', 'Cancelled': '#BECCCF', 'Shelved + Cancelled': '#9aabaf' },
-  changes: { 'Newly proposed': '#eaa5a3', 'New + Revived Proposed': '#eaa5a3', 'Revived proposed': '#e7928f', 'Proposal regressed': '#b3a5e4' },
+  changes: { 'Newly proposed': '#eaa5a3', 'Proposed (new or revived)': '#eaa5a3', 'Re-proposed': '#e7928f', 'Proposal moved back': '#b3a5e4' },
 };
 function textOn(hex) {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(hex));
@@ -112,7 +112,7 @@ export function seriesColors(series, scheme) {
   const free = (SCHEME_FALLBACK[scheme] || PALETTE).filter((c) => !taken.has(c));
   let k = 0;
   // Two series that share a scheme colour in one chart (Proposal advanced and Permitted, Newly
-  // proposed and New + Revived Proposed) would be indistinguishable: later ones get a darker shade.
+  // proposed and Proposed (new or revived)) would be indistinguishable: later ones get a darker shade.
   const used = new Set();
   return Object.fromEntries(series.map((s) => {
     let c = map[s] || free[k++ % free.length];
@@ -1175,7 +1175,7 @@ function figureControls(spec, prepared, figSvg = '') {
 const SCHEME_ORDER = {
   statuses: ['Operating', 'Operating + Mothballed', 'Mothballed', 'Construction', 'Active pipeline', 'Permitted', 'Pre-permit', 'Pre-construction', 'Announced', 'Shelved', 'Shelved + Cancelled', 'Cancelled', 'Retired'],
   tech: ['subcritical', 'supercritical', 'ultra-supercritical', 'IGCC', 'unknown'],
-  changes: ['Newly operating', 'Revived operation', 'Started construction', 'Resumed construction', 'Proposal advanced', 'Permitted', 'Revived proposed', 'New + Revived Proposed', 'Newly proposed', 'Suspended construction', 'Mothballed', 'Shelved', 'Proposal regressed', 'Cancelled', 'Retired'],
+  changes: ['Started operating', 'Resumed operating', 'Started construction', 'Resumed construction', 'Proposal advanced', 'Permitted', 'Re-proposed', 'Proposed (new or revived)', 'Newly proposed', 'Suspended construction', 'Mothballed', 'Shelved', 'Proposal moved back', 'Cancelled', 'Retired'],
 };
 function orderByScheme(spec) {
   const order = SCHEME_ORDER[spec.colorScheme];

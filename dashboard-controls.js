@@ -276,7 +276,7 @@ export function syncCompareControls(view, metadata, rerender) {
       // Status changes opens on the changes most often reported: new and revived proposals, and
       // construction starts, stacked.
       const find = (name) => valid.find((v) => String(v).toLowerCase() === name.toLowerCase());
-      const proposals = find('New + Revived Proposed') ? [find('New + Revived Proposed')] : ['Newly proposed', 'Revived proposed'].map(find).filter(Boolean);
+      const proposals = find('Proposed (new or revived)') ? [find('Proposed (new or revived)')] : ['Newly proposed', 'Re-proposed'].map(find).filter(Boolean);
       const usual = [...proposals, find('Started construction')].filter(Boolean);
       // Status trends opens on the active fleet and the pipeline (fewer cards than every status).
       const trends = [find('Operating + Mothballed') || find('operating'), ...['construction', 'permitted', 'pre-permit', 'announced'].map(find)].filter(Boolean);

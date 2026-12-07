@@ -94,6 +94,14 @@ const rankRead = "rank=pd.read_csv(out/'status_rank_data.csv', dtype={'period':s
 const renameStart = worker.indexOf('# Releases built before the rename');
 const renameCode = worker.slice(renameStart, worker.indexOf("activity=pd.read_csv", renameStart));
 if (renameStart < 0) throw new Error('Could not find the status rename block.');
+const unitsRead = "units=pd.read_csv(out/'units_dashboard.csv')\n";
+const changeStart = worker.indexOf('# Releases built before the status-change rename');
+if (changeStart < 0) throw new Error('Could not find the status-change rename block.');
+const changeCode = worker.slice(changeStart, worker.indexOf('activity=activity.rename(columns=_renamed_changes)\n', changeStart) + 'activity=activity.rename(columns=_renamed_changes)\n'.length);
+if (!assets.workerSource.includes('# Releases built before the status-change rename')) {
+  if (!assets.workerSource.includes(unitsRead)) throw new Error('Could not find where the hosted worker reads units.');
+  assets.workerSource = assets.workerSource.replace(unitsRead, unitsRead + changeCode);
+}
 if (!assets.workerSource.includes('# Releases built before the rename')) {
   if (!assets.workerSource.includes(rankRead)) throw new Error('Could not find where the hosted worker reads rankings.');
   assets.workerSource = assets.workerSource.replace(rankRead, rankRead + renameCode);
@@ -113,9 +121,10 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.7.99');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.7.100');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');
+for (const [from, to] of [['New + Revived Proposed', 'Proposed (new or revived)'], ['Revived proposed', 'Re-proposed'], ['Proposal regressed', 'Proposal moved back'], ['Newly operating', 'Started operating'], ['Revived operation', 'Resumed operating']]) html = html.replaceAll(from, to);
 fs.writeFileSync(outputPath, html);
 console.log(`Updated ${path.relative(root, outputPath)}`);

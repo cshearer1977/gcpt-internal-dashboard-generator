@@ -52,6 +52,18 @@ for _old,_new in _renamed.items():rank['lookup_key']=rank['lookup_key'].astype(s
 activity=pd.read_csv(out/'activity_by_year_data.csv', dtype={'year':str})
 commitments=pd.read_csv(out/'commitments.csv')
 units=pd.read_csv(out/'units_dashboard.csv')
+# Releases built before the status-change rename use the old change names (also as prefixes,
+# e.g. "<old name> | operating", and as Activity by year columns).
+_renamed_changes={'New + Revived '+'Proposed':'Proposed (new or revived)','Revived '+'proposed':'Re-proposed','Proposal '+'regressed':'Proposal moved back','Newly '+'operating':'Started operating','Revived '+'operation':'Resumed operating'}
+def _renamed_change(v):
+    s=str(v)
+    for _old,_new in _renamed_changes.items():
+        if s==_old or s.startswith(_old+' | '):return _new+s[len(_old):]
+    return v
+_cats={c:_renamed_change(c) for c in agg['category'].dropna().unique()}
+_cats={k:v for k,v in _cats.items() if v!=k}
+if _cats:agg['category']=agg['category'].replace(_cats)
+activity=activity.rename(columns=_renamed_changes)
 countries=sorted(rank['country'].dropna().astype(str).unique().tolist())
 region_column='Regions' if 'Regions' in units.columns else 'Geographies'
 activity_entities=sorted(set(countries)|set(agg.loc[agg.geography.astype(str).str.contains(' — ',regex=False),'geography'].dropna().astype(str)))
@@ -484,7 +496,7 @@ elif view=='status_rank':
     place_words=(['province','provinces'] if sub_country=='China' else ['state','states']) if sub_country else ['country','countries'];result['rankPlace']=place_words;result['rankArea']=area
     result['columns']=[{'key':'p1_rank','label':f'{period} rank','numeric':True},{'key':'p1_country','label':place_words[0].capitalize()},{'key':'p1_value','label':f'{period} total','numeric':True},{'key':'p1_share','label':f'{area} share'},{'key':'p1_cumulative_share','label':'Cumulative share'},{'key':'p2_rank','label':f'{p2} rank','numeric':True},{'key':'p2_country','label':place_words[0].capitalize()},{'key':'p2_value','label':f'{p2} total','numeric':True},{'key':'p2_share','label':f'{area} share'},{'key':'p2_cumulative_share','label':'Cumulative share'}];result['rows']=records(comparison)
 elif view=='activity':
-    activity_label=str(q.get('activity_year',summary['annual_periods'][-1]));year=activity_label[-4:];categories=['Newly proposed','Revived proposed','Permitted','Started construction','Resumed construction','Newly operating','Retired','Cancelled'];scope=q.get('activity_scope','all_regions')
+    activity_label=str(q.get('activity_year',summary['annual_periods'][-1]));year=activity_label[-4:];categories=['Newly proposed','Re-proposed','Permitted','Started construction','Resumed construction','Started operating','Retired','Cancelled'];scope=q.get('activity_scope','all_regions')
     # Provinces and states are stored as 'China — Shanxi'; their views list one country's and drop the prefix.
     prefixes={'china_provinces':'China — ','india_states':'India — ','us_states':'United States — '};prefix=prefixes.get(scope,'')
     entities=countries_in(q.get('within') or 'Global') if scope=='countries' else [e for e in activity_entities if e.startswith(prefix)] if prefix else activity_entities

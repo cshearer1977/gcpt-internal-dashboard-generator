@@ -1,5 +1,5 @@
 Status,Key
-announcedoperating,Newly operating
+announcedoperating,Started operating
 announcedannounced,No change
 announcedcancelled,Cancelled
 announcedconstruction,Started construction
@@ -7,19 +7,19 @@ announcedpermitted,Proposal advanced
 announcedpre-permit,Proposal advanced
 announcedretired,Retired
 announcedshelved,Shelved
-cancelledannounced,Revived proposed
+cancelledannounced,Re-proposed
 cancelledcancelled,No change
 cancelledconstruction,Resumed construction
-cancelledoperating,Newly operating
-cancelledpermitted,Revived proposed
-cancelledpre-permit,Revived proposed
+cancelledoperating,Started operating
+cancelledpermitted,Re-proposed
+cancelledpre-permit,Re-proposed
 cancelledretired,[check]
 cancelledshelved,Shelved
 constructionannounced,[check]
 constructioncancelled,Cancelled
 constructionconstruction,No change
 constructionmothballed,Mothballed
-constructionoperating,Newly operating
+constructionoperating,Started operating
 constructionpermitted,[check]
 constructionpre-permit,[check]
 constructionretired,[check]
@@ -33,19 +33,19 @@ operatingpermitted,[check]
 operatingpre-permit,[check]
 operatingretired,Retired
 operatingshelved,[check]
-permittedannounced,Proposal regressed
+permittedannounced,Proposal moved back
 permittedcancelled,Cancelled
 permittedconstruction,Started construction
 permittedmothballed,[check]
-permittedoperating,Newly operating
+permittedoperating,Started operating
 permittedpermitted,No change
-permittedpre-permit,Proposal regressed
+permittedpre-permit,Proposal moved back
 permittedretired,[check]
 permittedshelved,Shelved
-pre-permitannounced,Proposal regressed
+pre-permitannounced,Proposal moved back
 pre-permitcancelled,Cancelled
 pre-permitconstruction,Started construction
-pre-permitoperating,Newly operating
+pre-permitoperating,Started operating
 pre-permitpermitted,Proposal advanced
 pre-permitpre-permit,No change
 pre-permitretired,[check]
@@ -53,21 +53,21 @@ pre-permitshelved,Shelved
 retiredannounced,[check]
 retiredcancelled,[check]
 retiredconstruction,[check]
-retiredmothballed,Revived operation
-retiredoperating,Revived operation
+retiredmothballed,Resumed operating
+retiredoperating,Resumed operating
 retiredpermitted,[check]
 retiredpre-permit,[check]
 retiredretired,No change
 retiredshelved,[check]
-shelvedannounced,Revived proposed
+shelvedannounced,Re-proposed
 shelvedcancelled,Cancelled
 shelvedconstruction,Resumed construction
-shelvedoperating,Newly operating
-shelvedpermitted,Revived proposed
-shelvedpre-permit,Revived proposed
+shelvedoperating,Started operating
+shelvedpermitted,Re-proposed
+shelvedpre-permit,Re-proposed
 shelvedretired,[check]
 shelvedshelved,No change
-mothballedoperating,Revived operation
+mothballedoperating,Resumed operating
 mothballedretired,Retired
 mothballedmothballed,No change
 mothballedannounced,[check]
@@ -82,7 +82,7 @@ XXXpermitted,Newly proposed
 XXXconstruction,Started construction
 XXXshelved,Shelved
 XXXcancelled,Cancelled
-XXXoperating,Newly operating
+XXXoperating,Started operating
 XXXretired,Retired
 XXXmothballed,Mothballed
 XXXXXX,No change
