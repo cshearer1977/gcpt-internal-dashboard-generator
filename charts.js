@@ -19,7 +19,9 @@ const FONT_FILES = [
 // GEM categorical palette (colour-blind friendly): core five, then extended.
 // Most regions (and statuses or changes) that can be compared at once: a full 3 × 3 grid.
 export const MAX_REGIONS = 9;
-export const PALETTE = ['#016B83', '#FE4F2D', '#4A57A8', '#7F142A', '#65BD8B', '#099ED8', '#CA4A50', '#004F61', '#061F5F', '#8A9599'];
+// Source: GEM data visualization style guide, core (5) and extended (4) categorical palettes, then
+// the GEM Color Guide's medium grey.
+export const PALETTE = ['#016B83', '#FE4F2D', '#4A57A8', '#7F142A', '#65BD8B', '#099ED8', '#CA4A50', '#004F61', '#061F5F', '#6e8c91'];
 // Fixed colours for categories that recur across views, so a category keeps its colour everywhere.
 const SEMANTIC = {
   'Newly proposed': '#099ED8', 'Re-proposed': '#4A57A8', 'Permitted': '#65BD8B',
@@ -27,10 +29,10 @@ const SEMANTIC = {
   'Retired': '#FE4F2D', 'Cancelled': '#7F142A',
   // Statuses, for stacking several statuses in one region (Compare: Statuses).
   'Announced': '#099ED8', 'Pre-permit': '#4A57A8', 'Construction': '#016B83', 'Operating': '#061F5F',
-  'Mothballed': '#8A9599', 'Shelved': '#CA4A50',
-  'subcritical': '#FE4F2D', 'supercritical': '#4A57A8', 'ultra-supercritical': '#016B83', 'IGCC': '#65BD8B', 'unknown': '#BFC5C7',
+  'Mothballed': '#6e8c91', 'Shelved': '#CA4A50',
+  'subcritical': '#FE4F2D', 'supercritical': '#4A57A8', 'ultra-supercritical': '#016B83', 'IGCC': '#65BD8B', 'unknown': '#BECCCF',
   'Added': '#016B83', 'Net change': '#002430',
-  'increased': '#016B83', 'decreased': '#FE4F2D', 'unchanged': '#8A9599',
+  'increased': '#016B83', 'decreased': '#FE4F2D', 'unchanged': '#6e8c91',
 };
 // GEM Color Guide, "Single hue-scales, for Operating Status": the fossil red ramp for the pipeline
 // (darker = operating, then further along), greys for inactive capacity.
@@ -45,7 +47,7 @@ const STATUS_COLORS = {
 const CHANGE_COLORS = {
   'Started operating': '#5d0e1e', 'Resumed operating': '#7F142A',
   'Started construction': '#a93841', 'Resumed construction': '#CA4A50',
-  'Proposal advanced': '#df8182', 'Permitted': '#df8182', 'Re-proposed': '#eaa5a3', 'Newly proposed': '#f6c9c6', 'Proposed (new or revived)': '#f6c9c6',
+  'Proposal advanced': '#df8182', 'Permitted': '#df8182', 'Re-proposed': '#eaa5a3' /* between #df8182 and #f6c9c6, so it differs from Newly proposed */, 'Newly proposed': '#f6c9c6', 'Proposed (new or revived)': '#f6c9c6',
   'Retired': '#6e8c91', 'Cancelled': '#BECCCF', // GEM greys: retired darker, cancelled lighter
   'Mothballed': '#412e7a', 'Suspended construction': '#6c51bd', 'Shelved': '#9d88dd', 'Proposal moved back': '#cec3ee',
 };
@@ -69,10 +71,12 @@ function lighten(hex, amount = 0.42) {
   const n = parseInt(m[1], 16), mix = (c) => Math.round(c + (255 - c) * amount);
   return `#${[n >> 16, (n >> 8) & 255, n & 255].map((c) => mix(c).toString(16).padStart(2, '0')).join('')}`;
 }
-// Pale shades vanish as thin lines, so line charts use a deeper step for those categories.
+// Pale shades vanish as thin lines, so line charts use a deeper step for those categories. The guide
+// has no step there, so these sit between two guide shades (marked "between"); Proposal moved back
+// uses the guide's neutrals4b purple.
 const LINE_COLORS = {
-  statuses: { 'Announced': '#eaa5a3', 'Shelved': '#9aabaf', 'Cancelled': '#BECCCF', 'Shelved + Cancelled': '#9aabaf' },
-  changes: { 'Newly proposed': '#eaa5a3', 'Proposed (new or revived)': '#eaa5a3', 'Re-proposed': '#e7928f', 'Proposal moved back': '#b3a5e4' },
+  statuses: { 'Announced': '#eaa5a3', 'Shelved': '#9aabaf', 'Cancelled': '#BECCCF', 'Shelved + Cancelled': '#9aabaf' }, // between, between, guide, between
+  changes: { 'Newly proposed': '#eaa5a3', 'Proposed (new or revived)': '#eaa5a3', 'Re-proposed': '#e7928f', 'Proposal moved back': '#9780db' }, // between, between, between, guide
 };
 function textOn(hex) {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(hex));
@@ -216,8 +220,8 @@ function parisMark(spec, labels, xAt, top, h) {
   const i = labels.findIndex((l) => l === '2015' || l === 'H2 2015');
   if (i < 0) return '';
   const px = r1(xAt(i));
-  return `<line x1="${px}" x2="${px}" y1="${top}" y2="${top + h}" stroke="#2F3E46" stroke-width="1.5" stroke-dasharray="4 4"/>`
-    + `<text class="t-annot" x="${px}" y="${top - 8}" text-anchor="middle" style="font-family:'${BODY}',sans-serif;font-size:14px;font-weight:700;fill:#2F3E46">Paris Agreement</text>`;
+  return `<line x1="${px}" x2="${px}" y1="${top}" y2="${top + h}" stroke="#3A4A50" stroke-width="1.5" stroke-dasharray="4 4"/>`
+    + `<text class="t-annot" x="${px}" y="${top - 8}" text-anchor="middle" style="font-family:'${BODY}',sans-serif;font-size:14px;font-weight:700;fill:#3A4A50">Paris Agreement</text>`;
 }
 
 function linePlot(spec, x0, y0, w) {
@@ -256,7 +260,7 @@ function linePlot(spec, x0, y0, w) {
   if (!yOff && lo !== 0 && hi !== 0 && !ticks.includes(0)) svg += `<line class="axis-zero" x1="${left}" x2="${left + pw}" y1="${r1(y(0))}" y2="${r1(y(0))}"/>`;
   const labels = rows.map((r) => String(r.label));
   if (!xOff) svg += labelIndices(labels, slot).map((i) => `<text class="t-axis" x="${x(i)}" y="${top + h + 26}" text-anchor="middle">${esc(labels[i])}</text>`).join('') + axisHit(spec, 'x', left - 12, top + h + 8, pw + 24, 26);
-  if (spec.highlightLatest && n > 1) svg += `<rect x="${r1(x(n - 1) - slot / 2)}" y="${top}" width="${r1(slot / 2 + 6)}" height="${h}" fill="#E7EEF0"/>`;
+  if (spec.highlightLatest && n > 1) svg += `<rect x="${r1(x(n - 1) - slot / 2)}" y="${top}" width="${r1(slot / 2 + 6)}" height="${h}" fill="#dce3e5" fill-opacity=".6"/>`;
   // Area: filled to the axis (one series), stacked bands, or light fills under each line.
   if (spec.area && n > 1) {
     const base = r1(y(Math.max(lo, Math.min(0, hi))));
@@ -390,7 +394,7 @@ function columnPlot(spec, x0, y0, w) {
     const ly = hi <= 0 ? top + h - 8 - (m.kind === 'netzero' ? 20 : 0) : top + 16 + (m.kind === 'netzero' ? 20 : 0);
     svg += `<line x1="${mx}" x2="${mx}" y1="${top}" y2="${top + h}" stroke="${c}" stroke-width="1.5" stroke-dasharray="5 4"/><text class="t-label" x="${flip ? mx - 6 : mx + 6}" y="${ly}" text-anchor="${flip ? 'end' : 'start'}" fill="${c}" style="fill:${c}">${esc(label)}</text>`;
   });
-  if (bandHighlight && n) svg += `<rect x="${r1(left + band * (n - 1))}" y="${top}" width="${r1(band)}" height="${h}" fill="#e6ebec"/>`;
+  if (bandHighlight && n) svg += `<rect x="${r1(left + band * (n - 1))}" y="${top}" width="${r1(band)}" height="${h}" fill="#dce3e5" fill-opacity=".6"/>`;
   rows.forEach((r, i) => {
     if (kind === 'mixed') svg += (off.has('Added') ? '' : rect(i, 0, Number(r.added) || 0, shade(i, colors.Added))) + (off.has('Retired') ? '' : rect(i, 0, Number(r.retired) || 0, shade(i, colors.Retired)));
     else if (kind === 'stacked-v') {
@@ -599,7 +603,7 @@ function rankGridPlot(spec, x0, y0, w) {
     drawn.forEach(({ p, cx, sub }) => {
       svg += `<text class="t-label" x="${r1(cx)}" y="${y + 18}" style="font-family:'${HEAD}',sans-serif;font-size:16px;font-weight:700">${esc(truncate(p.name, 16, 700, HEAD, cw))}</text>`;
       svg += sub.svg;
-      if (p.restNote) svg += `<text class="t-axis" x="${r1(cx)}" y="${r1(y + head + rowH + 14)}" style="font-size:14px;fill:#5b6b73">${esc(truncate(p.restNote, 14, 400, BODY, cw))}</text>`;
+      if (p.restNote) svg += `<text class="t-axis" x="${r1(cx)}" y="${r1(y + head + rowH + 14)}" style="font-size:14px;fill:#3A4A50">${esc(truncate(p.restNote, 14, 400, BODY, cw))}</text>`;
       sub.hover.regions.forEach((reg, i) => { regions.push(reg); bands.push(sub.hover.band(i)); });
     });
     y += head + rowH + (panels.some((p) => p.restNote) ? 22 : 0) + gapY;
@@ -1062,7 +1066,7 @@ function rankBars(spec, choice, n) {
 }
 // Concentration: one stacked column per period - the latest period's leaders named, the rest of
 // each period's own top N, and everything else - with the top-N share in the title.
-const CONC_COLORS = ['#016B83', '#F0715A', '#E3A33B'];
+const CONC_COLORS = ['#016B83', '#FE4F2D', '#7F142A']; // guide: teal, orange, deep red
 function rankConcentration(spec, n, k) {
   const periods = spec.ranking.periods, last = periods.at(-1), place = spec.rankPlace || ['country', 'countries'];
   const named = last.items.slice(0, k).map((x) => x.country);
@@ -1086,7 +1090,7 @@ function rankConcentration(spec, n, k) {
   const title = rows.length > 1
     ? `${pct(rows.at(-1))} of ${what}${where} is in the top ${n} ${place[1]} in ${rows.at(-1).label}, compared to ${pct(rows[0])} in ${rows[0].label}`
     : `${pct(rows[0])} of ${what}${where} is in the top ${n} ${place[1]}, ${rows[0].label}`;
-  const colors = { ...Object.fromEntries(named.map((c, i) => [c, CONC_COLORS[i]])), [restTop]: '#5D62B5', [restAll]: '#BECCCF' };
+  const colors = { ...Object.fromEntries(named.map((c, i) => [c, CONC_COLORS[i]])), [restTop]: '#4A57A8', [restAll]: '#BECCCF' }; // guide: indigo, grey
   const unit = spec.rankNoun === 'capacity' ? spec.unit : '';
   const tip = (i) => { const r = rows[i]; if (!r) return '';
     return `<strong>${esc(r.label)}</strong>` + series.slice().reverse().map((s) => `<div class="tip-row"><i style="background:${colors[s]}"></i><span>${esc(s)}</span><b>${formatValue(r.values[s])}${unit ? ' ' + esc(unit) : ''} (${r.total ? Math.round(r.values[s] / r.total * 100) : 0}%)</b></div>`).join('')
@@ -1291,9 +1295,21 @@ const capitalize = (name) => String(name).charAt(0).toUpperCase() + String(name)
 // ---------- colours chosen by the user ----------
 // Per page (the view part of editKey), remembered in this browser: a preset for the whole figure and
 // colours for single series. Hatched series stay hatched in their new colour.
-const GEM_PALETTE = ['#016B83', '#004F61', '#099ED8', '#4A57A8', '#5D62B5', '#65BD8B', '#2E7D4F', '#E3A33B', '#F0715A', '#FE4F2D', '#df8182', '#7F142A', '#412e7a', '#9d88dd', '#6e8c91', '#BECCCF', '#002430', '#8a8a8a'];
-const CB_PALETTE = ['#0072B2', '#E69F00', '#009E73', '#D55E00', '#CC79A7', '#56B4E9', '#F0E442', '#000000']; // Okabe–Ito
-const COLOUR_PRESETS = [['gem', 'GEM'], ['mono', 'One colour'], ['highlight', 'Highlight one'], ['cb', 'Colour-blind safe']];
+// Every colour offered is from GEM's guides: the style guide's categorical palettes (core and
+// extended), then the GEM Color Guide's secondary colours, fossil red ramp, neutral purples and greys.
+const GEM_PALETTE = [
+  '#016B83', '#FE4F2D', '#4A57A8', '#7F142A', '#65BD8B', '#099ED8', '#CA4A50', '#004F61', '#061F5F', // categorical
+  '#004A63', '#002430', '#FFE366', '#95E6AF', '#A0AAE5', '#5d0e1e', '#a93841', '#df8182', '#f6c9c6', // brand + secondary, fossil ramp
+  '#412e7a', '#6c51bd', '#9d88dd', '#4c6267', '#6e8c91', '#BECCCF', // neutral purples, greys
+];
+// "One colour": the GEM Color Guide's four-step blue ramp (renewables4), stretched when there are more series.
+const MONO_RAMP = ['#015F74', '#058BB8', '#1EAEE6', '#8CD3EF'];
+const COLOUR_PRESETS = [['gem', 'GEM'], ['mono', 'One colour'], ['highlight', 'Highlight one'], ['cb', 'Categorical (colour-blind friendly)']];
+function rampAt(ramp, t) { // t in 0..1 along the ramp's stops
+  const hex = (h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16)), x = Math.max(0, Math.min(1, t)) * (ramp.length - 1), i = Math.min(Math.floor(x), ramp.length - 2), f = x - i;
+  const a = hex(ramp[i]), b = hex(ramp[i + 1]);
+  return `#${a.map((v, k) => Math.round(v + (b[k] - v) * f).toString(16).padStart(2, '0')).join('')}`;
+}
 const colourChoices = new Map(); // page -> { preset, highlight, overrides: { series: hex } }
 try { Object.entries(JSON.parse(localStorage.getItem('gem-chart-colours') || '{}')).forEach(([k, v]) => colourChoices.set(k, v)); } catch (e) { /* storage unavailable */ }
 const saveColours = () => { try { localStorage.setItem('gem-chart-colours', JSON.stringify(Object.fromEntries(colourChoices))); } catch (e) { /* storage unavailable */ } };
@@ -1313,9 +1329,10 @@ function applyColourChoices(s) {
   const names = colourNames(s), colors = { ...s.colors };
   (s.legend || []).forEach((it) => { if (colors[it.name] == null && it.color) colors[it.name] = it.color; });
   const keep = (orig, hex) => (String(orig ?? '').startsWith('hatch:') ? `hatch:${hex}` : hex);
-  if (cc.preset === 'mono') names.forEach((nm, i) => { colors[nm] = keep(colors[nm], lighten('#016B83', names.length > 1 ? (i / (names.length - 1)) * 0.72 : 0)); });
+  if (cc.preset === 'mono') names.forEach((nm, i) => { colors[nm] = keep(colors[nm], names.length <= MONO_RAMP.length ? MONO_RAMP[i] : rampAt(MONO_RAMP, i / (names.length - 1))); });
   if (cc.preset === 'highlight') { const hi = names.includes(cc.highlight) ? cc.highlight : names[0]; names.forEach((nm) => { if (nm !== hi) colors[nm] = keep(colors[nm], '#BECCCF'); }); }
-  if (cc.preset === 'cb') names.forEach((nm, i) => { colors[nm] = keep(colors[nm], CB_PALETTE[i % CB_PALETTE.length]); });
+  // GEM's categorical palette is chosen to be colour-blind friendly (style guide), in its own order.
+  if (cc.preset === 'cb') names.forEach((nm, i) => { colors[nm] = keep(colors[nm], PALETTE[i % PALETTE.length]); });
   Object.entries(cc.overrides || {}).forEach(([nm, hex]) => { if (names.includes(nm)) colors[nm] = keep(colors[nm], hex); });
   s.colors = colors;
   s.legend = s.legend?.map((it) => ({ ...it, color: colors[it.name] ?? it.color }));

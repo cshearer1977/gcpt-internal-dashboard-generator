@@ -188,7 +188,7 @@ button.region-group-title[aria-expanded="true"]::before { content: "▾ "; }
 .check-filter input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: #016b83; }
 
 /* Colours: the popover's palette and the Options list of series. */
-.colour-swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.colour-swatches { display: grid; grid-template-columns: repeat(9, 1fr); gap: 5px; }
 .colour-swatches button { height: 24px; border: 1px solid rgba(0, 0, 0, .12); border-radius: 0; padding: 0; cursor: pointer; }
 .colour-swatches button.on { outline: 2px solid #002430; outline-offset: 1px; }
 .chart-colours { border-top: 1px solid #e3e6e6; margin-top: 6px; padding-top: 8px; display: grid; gap: 6px; }
