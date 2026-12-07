@@ -902,7 +902,7 @@ function rankBars(spec, choice, n) {
   const restShare = Number.isFinite(cum) ? Math.max(0, 1 - cum / 100) : rest.reduce((t, x) => t + (Number(x.shareNum) || 0), 0);
   const noun = spec.rankNoun || 'capacity';
   const restNote = rest.length && restShare > 0
-    ? `The remaining ${formatValue(restShare * 100, restShare < 0.01 ? 1 : 0)}% of ${noun === 'capacity' ? 'capacity' : noun} is spread across ${rest.length} ${rest.length === 1 ? 'country' : 'countries'}.`
+    ? `The remaining ${formatValue(restShare * 100, restShare < 0.01 ? 1 : 0)}% of ${noun === 'capacity' ? 'capacity' : noun} is spread across ${rest.length} ${rest.length === 1 ? 'country' : 'countries'}${spec.rankWithin ? ` in ${spec.rankWithin}` : ''}.`
     : '';
   if (rankAsGrid(spec)) {
     // One panel per status, each its own top N on its own scale; no stacking, so nothing is split.
@@ -910,20 +910,20 @@ function rankBars(spec, choice, n) {
     const order = (SCHEME_ORDER[spec.colorScheme] || []).map((x) => x.toLowerCase()), at = (name) => { const i = order.indexOf(String(name).toLowerCase()); return i < 0 ? order.length : i; };
     const panels = [...period.panels].sort((a, b) => at(a.name) - at(b.name)).map((p) => {
       const cum = parseFloat(String(p.items[n - 1]?.cumulative ?? '').replace('%', '')), others = p.items.length - Math.min(n, p.items.length);
-      return { name: p.name, rows: p.items.slice(0, n).map((x) => ({ label: x.country, values: { [p.name]: x.value } })), restNote: others > 0 && Number.isFinite(cum) ? `Other ${others} ${others === 1 ? 'country' : 'countries'}: ${formatValue(Math.max(0, 100 - cum), 0)}% of the global total` : '' };
+      return { name: p.name, rows: p.items.slice(0, n).map((x) => ({ label: x.country, values: { [p.name]: x.value } })), restNote: others > 0 && Number.isFinite(cum) ? `Other ${others} ${others === 1 ? 'country' : 'countries'}: ${formatValue(Math.max(0, 100 - cum), 0)}% of the ${spec.rankWithin || 'global'} total` : '' };
     });
     return {
       ...spec, kind: 'rank-grid', series: panels.map((p) => p.name), seriesBase: undefined, rankPanels: panels, topN: n,
       rows: panels.flatMap((p) => p.rows),
       title: String(spec.title).replaceAll('{n}', n),
       subtitle: [period.label, spec.ranking.subtitleTail, noun === 'capacity' && spec.unit, 'Each status on its own scale'].filter(Boolean).join(' · '),
-      source: String(spec.source || '').replace('Shares are of the global total in each period.', '').replace(/“[^”]*” (is|are) calculated by subtracting[^.]*\./, '').replace(/\s{2,}/g, ' ').trim(),
+      source: String(spec.source || '').replace(/Shares are of the .+? total in each period\./, '').replace(/“[^”]*” (is|are) calculated by subtracting[^.]*\./, '').replace(/\s{2,}/g, ' ').trim(),
       maxWidth: panels.length === 2 ? 1100 : 1280,
       filename: `${spec.filename || 'gem-chart'}-top-${n}-grid-${String(period.label).toLowerCase().replace(/\s+/g, '-')}`,
     };
   }
   const series = spec.series?.length ? spec.series : ['value'];
-  const source = String(spec.source || '').replace('Shares are of the global total in each period.', restNote).replace(/\s{2,}/g, ' ').trim();
+  const source = String(spec.source || '').replace(/Shares are of the .+? total in each period\./, restNote).replace(/\s{2,}/g, ' ').trim();
   return {
     ...spec, kind: 'stacked-h', series, topN: n,
     rows: top.map((x) => ({ label: x.country, values: x.values || { [series[0]]: x.value } })),
@@ -950,7 +950,7 @@ function applyRanking(spec) {
     out.subtitle = [label, spec.ranking.subtitleTail].filter(Boolean).join(' · ');
     out.filename += `-${String(label).toLowerCase().replace(/\s+/g, '-')}`;
     out.maxWidth = 760; // one table reads better compact than stretched across the page
-    if (out.source) out.source = out.source.replace('Shares are of the global total in each period.', 'Shares are of the global total.');
+    if (out.source) out.source = out.source.replace(/Shares are of the (.+?) total in each period\./, 'Shares are of the $1 total.');
   }
   return out;
 }

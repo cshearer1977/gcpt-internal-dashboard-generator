@@ -70,6 +70,12 @@ _members={}
 for _a,_regions in zip(_m['atom'],_m[region_column].astype(str)):
     for _g in _regions.split(' | '):_members.setdefault(_g,set()).add(_atoms[_a])
 geography_members={g:sorted(v) for g,v in _members.items()}
+# Countries within a region, subregion or group (Country rankings and Activity by year "Within").
+def countries_in(area):
+    if not area or area=='Global' or 'Country/Area' not in units.columns:return countries
+    m=units[[region_column,'Country/Area']].dropna()
+    inside=set(m.loc[m[region_column].astype(str).map(lambda s:area in s.split(' | ')),'Country/Area'].astype(str))
+    return [c for c in countries if c in inside]
 # Permits page: one row per unit and geography with a permit year (Permit Parsed) and its status today.
 _permit_cache={}
 def permit_units():
@@ -372,11 +378,11 @@ elif view=='country_compare':
     result['chartType']='country-summary';result['chart']=[{'label':'Increased','value':increased,'kind':'increased'},{'label':'Decreased','value':decreased,'kind':'decreased'},{'label':'No change','value':unchanged,'kind':'unchanged'}]
     result['columns']=[{'key':'country','label':'Country'},{'key':period,'label':period,'numeric':True},{'key':p2,'label':p2,'numeric':True},{'key':'Net change','label':'Net change','numeric':True}];result['rows']=records(p)
 elif view=='status_rank':
-    status=q['status'];p2=q['period2'];capacity_unit=q.get('capacity_unit','mw')
+    status=q['status'];p2=q['period2'];capacity_unit=q.get('capacity_unit','mw');within=q.get('within') or 'Global';pool=countries_in(within)
     def ranking(selected_period,prefix):
-        d=agg[(agg.analysis=='status')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==status)&(agg.period==selected_period)&(agg.geography.isin(countries))][['geography','value']].rename(columns={'geography':'country'})
+        d=agg[(agg.analysis=='status')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==status)&(agg.period==selected_period)&(agg.geography.isin(pool))][['geography','value']].rename(columns={'geography':'country'})
         d=d[d.value>0].sort_values('value',ascending=False).reset_index(drop=True);d['rank']=d.index+1
-        total=float(agg[(agg.analysis=='status')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==status)&(agg.period==selected_period)&(agg.geography=='Global')].value.sum())
+        total=float(agg[(agg.analysis=='status')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==status)&(agg.period==selected_period)&(agg.geography==within)].value.sum())
         d['percent']=d.value/total if total else 0;d['cumulative']=d['percent'].cumsum()
         if metric=='capacity_mw' and capacity_unit=='gw':d['value']=d.value/1000
         d['share']=d['percent'].map(lambda x:f'{x:.1%}');d['cumulative_share']=d['cumulative'].map(lambda x:f'{x:.1%}')
@@ -388,12 +394,12 @@ elif view=='status_rank':
     series_unit={'capacity_mw':('GW' if capacity_unit=='gw' else 'MW'),'units':'units','power_stations':'power stations'}[metric]
     result['cards']=[card(f'{period} total ({series_unit})',fmt(left_total)),card(f'{period} top 10 share',f'{left_top_ten:.1%}'),card(f'{p2} total ({series_unit})',fmt(right_total)),card(f'{p2} top 10 share',f'{right_top_ten:.1%}')]
     result['chartType']='none'
-    result['columns']=[{'key':'p1_rank','label':f'{period} rank','numeric':True},{'key':'p1_country','label':'Country'},{'key':'p1_value','label':f'{period} total','numeric':True},{'key':'p1_share','label':'Global share'},{'key':'p1_cumulative_share','label':'Cumulative share'},{'key':'p2_rank','label':f'{p2} rank','numeric':True},{'key':'p2_country','label':'Country'},{'key':'p2_value','label':f'{p2} total','numeric':True},{'key':'p2_share','label':'Global share'},{'key':'p2_cumulative_share','label':'Cumulative share'}];result['rows']=records(comparison)
+    result['columns']=[{'key':'p1_rank','label':f'{period} rank','numeric':True},{'key':'p1_country','label':'Country'},{'key':'p1_value','label':f'{period} total','numeric':True},{'key':'p1_share','label':f'{within} share'},{'key':'p1_cumulative_share','label':'Cumulative share'},{'key':'p2_rank','label':f'{p2} rank','numeric':True},{'key':'p2_country','label':'Country'},{'key':'p2_value','label':f'{p2} total','numeric':True},{'key':'p2_share','label':f'{within} share'},{'key':'p2_cumulative_share','label':'Cumulative share'}];result['rows']=records(comparison)
 elif view=='activity':
     activity_label=str(q.get('activity_year',summary['annual_periods'][-1]));year=activity_label[-4:];categories=['Newly proposed','Revived proposed','Permitted','Started construction','Resumed construction','Newly operating','Retired','Cancelled'];scope=q.get('activity_scope','all_regions')
     # Provinces and states are stored as 'China — Shanxi'; their views list one country's and drop the prefix.
     prefixes={'china_provinces':'China — ','india_states':'India — ','us_states':'United States — '};prefix=prefixes.get(scope,'')
-    entities=countries if scope=='countries' else [e for e in activity_entities if e.startswith(prefix)] if prefix else activity_entities
+    entities=countries_in(q.get('within') or 'Global') if scope=='countries' else [e for e in activity_entities if e.startswith(prefix)] if prefix else activity_entities
     d=agg[(agg.analysis=='annual_change')&(agg.period.astype(str)==str(year))&(agg.metric==metric)&(agg.plant_type==pt)&(agg.geography.isin(entities))&(agg.category.isin(categories))][['geography','category','value']].copy()
     permitted=agg[(agg.analysis=='permit')&(agg.period.astype(str)==str(year))&(agg.metric==metric)&(agg.plant_type==pt)&(agg.geography.isin(entities))][['geography','category','value']].copy()
     d=pd.concat([d,permitted],ignore_index=True)
