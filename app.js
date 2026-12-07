@@ -470,7 +470,7 @@ function chartSpec(data){
     spec={...base,kind:'rank-table',rows:[],unit:valueUnit,valueLabel:metric==='capacity_mw'?`Capacity (${valueUnit})`:sentence(noun),
       // Periods are named by GCPT release (H1 2026 = July 2026, H2 2026 = January 2027).
       ranking:{periods:rankP,subtitleTail:plantText},topOptions:[5,10,15,20,25],defaultTop:10,
-      hint:'Choose how many countries and which periods to show; the table below lists all of them',
+      hint:'Choose how many regions and which periods to show; the table below lists all of them',
       title:`Top {n} ${(data.rankPlace||['country','countries'])[1]}${within!=='Global'?` in ${within}`:''} by ${data.rankMulti?listJoin(data.rankMulti.names).toLowerCase():statusText.toLowerCase()} coal ${noun}`,rankWithin:within!=='Global'?within:'',rankPlace:data.rankPlace,subtitle:[p1===p2?releaseLabel(p1):`${releaseLabel(p1)} and ${releaseLabel(p2)}`,plantText],
       // Bars (Show as) or several statuses: ranked horizontal bars, one segment per status.
       series:names,seriesBase:rankBase||undefined,rankNote,rankNoun:noun,colorScheme:'statuses',
