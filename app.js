@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261207.88';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261207.88';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261207.89';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261207.89';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -27,7 +27,7 @@ const descriptions = {
   half_totals:'Capacity, units, or power stations over time for the selected status.',
   status_changes:'Status changes over time, shown half-yearly or as H2-to-H2 annual changes.',
   status_today:'What became of the units that made one status change in each period: their status in the latest GCPT, for one region or several side by side.',
-  operating_history:'Operating coal capacity each year since 2000: rebuilt from start and retirement years before 2015, then the status history.',
+  operating_history:'Operating + mothballed coal capacity each year since 2000: rebuilt from start and retirement years before 2015, then the status history.',
   additions_retirements:'Additions, retirements, and net change based on the latest GCPT year fields.',
   planned_retirements:'Planned retirements by year based on the latest GCPT planned retirement field.',
   country_compare:'Compare a selected status across two reporting periods for every country.',
@@ -53,7 +53,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261207.88',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261207.89',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -346,7 +346,8 @@ function chartSpec(data){
     const tip=(i,p)=>{const r=p.rows[i],names=(p.activeSeries||series).filter(s=>r.values[s]!=null);
       return tooltipTable(r.label,names.map(s=>({name:s,value:r.values[s],color:p.colors?.[s]||'#7F142A'})),unit);};
     spec={...base,kind:'lines',timeSeries:true,displayModes:true,defaultMode:'area',parisDefault:true,seriesNoun:'Places',colors:series.length===1?{[series[0]]:'#7F142A'}:undefined,
-      stackBlocked:structure.blocked,stack:structure.stack,title:`Operating coal ${noun}, ${span}`,subtitle:['{series}',plantText],tooltip:tip};
+      stackBlocked:structure.blocked,stack:structure.stack,title:`Operating + mothballed coal ${noun}, ${span}`,subtitle:['{series}',plantText],tooltip:tip};
+    note='Values before 2015 are estimated from start and retirement years.';
   }else if(type==='status-today'){
     // Status today: each period's units that made the chosen change, split by their status in the
     // latest GCPT; several regions side by side as a grid.
