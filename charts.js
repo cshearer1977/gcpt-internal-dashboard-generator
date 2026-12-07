@@ -531,7 +531,7 @@ function hbarPlot(spec, x0, y0, w) {
   const valueW = Math.max(...totals.map((t) => textWidth(valueText(t), 16, 600))) + 12;
   const negW = diverging ? Math.max(...negs.filter((v) => v < 0).map((v) => textWidth(valueText(v), 16, 600))) + 12 : 0;
   const left = x0 + labelW + negW, pw = Math.max(80, w - labelW - negW - valueW);
-  const max = (Math.max(...totals, 0) + maxNeg) || 1, zero = left + (maxNeg / max) * pw; // zero = left when nothing is negative
+  const max = spec.xMax || (Math.max(...totals, 0) + maxNeg) || 1, zero = left + (maxNeg / max) * pw; // zero = left when nothing is negative
   const rowH = spec.rowHeight || 30, barH = Math.min(20, rowH - 10), top = y0 + 4;
   let svg = '';
   rows.forEach((r, i) => {
@@ -576,7 +576,10 @@ function rankGridPlot(spec, x0, y0, w) {
     const row = panels.slice(r * cols, r * cols + cols);
     const drawn = row.map((p, c) => {
       const cx = x0 + c * (cw + gapX);
-      const sub = hbarPlot({ ...spec, kind: 'hbar', rows: p.rows.map((x) => ({ ...x, value: x.values[p.name], color: spec.colors[p.name] })), activeSeries: [p.name] }, cx, y + head, cw);
+      // A panel per status (one colour, own scale), or a panel per period (stacked by status, shared scale).
+      const sub = p.series
+        ? hbarPlot({ ...spec, kind: 'stacked-h', rows: p.rows, activeSeries: p.series, xMax: spec.rankShared }, cx, y + head, cw)
+        : hbarPlot({ ...spec, kind: 'hbar', rows: p.rows.map((x) => ({ ...x, value: x.values[p.name], color: spec.colors[p.name] })), activeSeries: [p.name] }, cx, y + head, cw);
       return { p, cx, sub };
     });
     const rowH = Math.max(...drawn.map((d) => d.sub.height));
@@ -968,11 +971,36 @@ const rankAsBars = (spec) => rankShow.get(spec.editKey) === 'bars';
 function chosenPeriod(spec) {
   const choice = rankPeriod.get(spec.editKey), periods = spec.ranking.periods;
   if (periods.length > 1 && Number.isInteger(choice) && periods[choice]) return choice;
-  return rankAsBars(spec) ? periods.length - 1 : 'both'; // bars show one period, the latest by default
+  // Bars open on the latest period; Both puts the two periods' rankings side by side (not in the
+  // status grid, which already has a panel per status).
+  if (choice === 'both' && periods.length > 1 && !rankAsGrid(spec)) return 'both';
+  return rankAsBars(spec) ? periods.length - 1 : 'both';
 }
 // Bars: the top N countries as ranked horizontal bars, one segment per status, for one period. The
 // source note says how much of the global total the countries left out hold.
 function rankBars(spec, choice, n) {
+  if (choice === 'both') {
+    // Both periods: each period's own top N, side by side on one scale, so leaders and sizes compare.
+    const series = spec.series?.length ? spec.series : ['value'], periods = spec.ranking.periods;
+    const total = (x) => series.reduce((t, s) => t + (Number((x.values || { [series[0]]: x.value })[s]) || 0), 0);
+    const panels = periods.map((p) => {
+      const top = p.items.slice(0, n), others = p.items.length - top.length;
+      const cum = parseFloat(String(top.at(-1)?.cumulative ?? '').replace('%', ''));
+      return { name: p.label, series, rows: top.map((x) => ({ label: x.country, values: x.values || { [series[0]]: x.value } })),
+        restNote: others > 0 && Number.isFinite(cum) ? `Other ${others} ${(spec.rankPlace || ['country', 'countries'])[others === 1 ? 0 : 1]}: ${formatValue(Math.max(0, 100 - cum), 0)}% of the ${spec.rankWithin || 'global'} total` : '' };
+    });
+    const noun = spec.rankNoun || 'capacity';
+    return {
+      ...spec, kind: 'rank-grid', series, rankPanels: panels, topN: n, legendFromSeries: series.length > 1,
+      rankShared: Math.max(1e-9, ...periods.flatMap((p) => p.items.slice(0, n).map(total))),
+      rows: panels.flatMap((p) => p.rows),
+      title: String(spec.title).replaceAll('{n}', n),
+      subtitle: [periods.map((p) => p.label).join(' and '), spec.ranking.subtitleTail, noun === 'capacity' && spec.unit].filter(Boolean).join(' · '),
+      source: String(spec.source || '').replace(/Shares are of the .+? total in each period\./, '').replace(/\s{2,}/g, ' ').trim(),
+      maxWidth: 1100,
+      filename: `${spec.filename || 'gem-chart'}-top-${n}-bars-both-periods`,
+    };
+  }
   const period = spec.ranking.periods[choice], items = period.items, top = items.slice(0, n), rest = items.slice(n);
   // Same as the table's "Remaining" row: whatever the top N don't hold of the global total.
   const cum = parseFloat(String(top.at(-1)?.cumulative ?? '').replace('%', ''));
@@ -1015,7 +1043,8 @@ function applyRanking(spec) {
   if (spec.kind !== 'rank-table') return spec;
   const choice = chosenPeriod(spec);
   if (rankAsBars(spec)) {
-    const n = Math.min(rankTopN.get(spec.editKey) || spec.defaultTop || 10, Math.max(1, spec.ranking.periods[choice].items.length));
+    const lengths = (choice === 'both' ? spec.ranking.periods : [spec.ranking.periods[choice]]).map((p) => p.items.length);
+    const n = Math.min(rankTopN.get(spec.editKey) || spec.defaultTop || 10, Math.max(1, ...lengths));
     return rankBars(spec, choice, n);
   }
   const periods = choice === 'both' ? spec.ranking.periods : [spec.ranking.periods[choice]];
@@ -1041,7 +1070,7 @@ function rankControls(spec) {
     html += `<span class="chart-display-label">Layout</span><div class="chart-seg"><button type="button" data-ranklayout="stacked" class="${grid ? '' : 'active'}">Stacked</button><button type="button" data-ranklayout="grid" class="${grid ? 'active' : ''}">Grid</button></div>`;
   }
   if (periods.length > 1) {
-    html += `<span class="chart-display-label">Periods</span><div class="chart-seg">${bars ? '' : `<button type="button" data-period="both" class="${choice === 'both' ? 'active' : ''}">Both</button>`}${periods.map((p, i) => `<button type="button" data-period="${i}" class="${choice === i ? 'active' : ''}">${esc(p.label)}</button>`).join('')}</div>`;
+    html += `<span class="chart-display-label">Periods</span><div class="chart-seg">${bars && rankAsGrid(spec) ? '' : `<button type="button" data-period="both" class="${choice === 'both' ? 'active' : ''}">Both</button>`}${periods.map((p, i) => `<button type="button" data-period="${i}" class="${choice === i ? 'active' : ''}">${esc(p.label)}</button>`).join('')}</div>`;
   }
   return `${html}</div>`;
 }
