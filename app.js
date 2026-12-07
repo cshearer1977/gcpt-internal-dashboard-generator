@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261206.82';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261206.82';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261206.83';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261206.83';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -30,7 +30,7 @@ const descriptions = {
   additions_retirements:'Additions, retirements, and net change based on the latest GCPT year fields.',
   planned_retirements:'Planned retirements by year based on the latest GCPT planned retirement field.',
   country_compare:'Compare a selected status across two reporting periods for every country.',
-  status_rank:'Compare country rankings, global shares, and cumulative shares across two reporting periods.',
+  status_rank:'Compare country rankings, shares and cumulative shares across two reporting periods, worldwide or within a region, subregion or group.',
   permits:'Coal plant permits by permit year, from the permit dates in the latest GCPT, for China and India or by province and state.',
   activity:'Countries with the most recorded annual status-change activity.',
   age:'Plant age by five-year range and combustion technology, with summary age statistics.',
@@ -52,7 +52,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261206.82',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261206.83',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -459,7 +459,7 @@ function chartSpec(data){
         names.forEach(n=>{r[`p${i}|${n}`]=Number(x.values[n])||0;});r[`p${i}|total`]=x.value;r[`p${i}|share`]=x.share;}));
       const lastRank=new Map(last.items.map(x=>[x.country,x.rank]));
       data.rows=[...byC.values()].map(r=>({rank:lastRank.get(r.country)??'',...r})).sort((x,y)=>(Number(y[`p${rankP.length-1}|total`])||0)-(Number(x[`p${rankP.length-1}|total`])||0));
-      data.columns=[{key:'rank',label:`${last.label} rank`,numeric:true},{key:'country',label:'Country'},...rankP.flatMap((p,i)=>[...names.map(n=>({key:`p${i}|${n}`,label:`${p.label} ${n}`,numeric:true})),{key:`p${i}|total`,label:`${p.label} total`,numeric:true},{key:`p${i}|share`,label:`${p.label} global share`}])];
+      data.columns=[{key:'rank',label:`${last.label} rank`,numeric:true},{key:'country',label:'Country'},...rankP.flatMap((p,i)=>[...names.map(n=>({key:`p${i}|${n}`,label:`${p.label} ${n}`,numeric:true})),{key:`p${i}|total`,label:`${p.label} total`,numeric:true},{key:`p${i}|share`,label:`${p.label} ${within==='Global'?'global':within} share`}])];
     }
     spec={...base,kind:'rank-table',rows:[],unit:valueUnit,valueLabel:metric==='capacity_mw'?`Capacity (${valueUnit})`:sentence(noun),
       // Periods are named by GCPT release (H1 2026 = July 2026, H2 2026 = January 2027).
