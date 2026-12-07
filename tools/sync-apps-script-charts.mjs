@@ -67,6 +67,20 @@ assets.workerSource = assets.workerSource.slice(0, hostedMetadataStart) + metada
 const refreshedStatusStart = assets.workerSource.indexOf("elif view=='status_changes':");
 const refreshedStatusEnd = assets.workerSource.indexOf("elif view in ['additions_retirements','planned_retirements']:", refreshedStatusStart);
 assets.workerSource = assets.workerSource.slice(0, refreshedStatusStart) + statusChangesCode + assets.workerSource.slice(refreshedStatusEnd);
+const schemaAssignment = "# Increment this whenever published viewers require newly retained fields or aggregates.\nrelease_summary['viewer_schema'] = 2\n";
+const schemaGuard = "    if (summary.viewer_schema !== 2) {\n      throw new Error('This published dashboard was created by an older version. Use New update, rebuild it from the two source files, and publish it again.');\n    }\n";
+// Normalize first so running this sync repeatedly produces byte-for-byte identical output.
+assets.workerSource = assets.workerSource
+  .replaceAll(schemaAssignment, '')
+  .replaceAll(schemaGuard, '')
+  .replace(
+    "]}\n(out/'release_summary.json').write_text(json.dumps(release_summary))",
+    `]}\n${schemaAssignment}(out/'release_summary.json').write_text(json.dumps(release_summary))`,
+  )
+  .replace(
+    "    if (summary.latest_period !== period || summary.publish_ready !== true) {",
+    `${schemaGuard}    if (summary.latest_period !== period || summary.publish_ready !== true) {`,
+  );
 html = html.replace(assetsPattern, `$1${JSON.stringify(assets)}$3`);
 
 const inlineDrawStart = html.indexOf('function draw(data){');
@@ -82,7 +96,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.7.90');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.7.92');
 
 fs.writeFileSync(outputPath, html);
 console.log(`Updated ${path.relative(root, outputPath)}`);
