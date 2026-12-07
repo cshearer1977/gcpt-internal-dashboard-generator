@@ -833,19 +833,21 @@ export function buildFigure(spec, width, { exportMode = false, logoHref = LOGO_U
   let y = P;
   let body = '';
   const editable = spec.editable && !exportMode, editTargets = [];
-  const titleLines = wrapText(spec.title, 28, 700, HEAD, inner);
-  titleLines.forEach((line, i) => { body += `<text class="t-title" x="${P}" y="${y + 27 + i * 34}">${esc(line)}</text>`; });
-  editTargets.push({ field: 'title', y: y - 2, h: titleLines.length * 34 + 6 });
-  y += titleLines.length * 34;
-  if (spec.subtitle) {
-    y += 8;
+  if (!spec.hideTitle) {
+    const titleLines = wrapText(spec.title, 28, 700, HEAD, inner);
+    titleLines.forEach((line, i) => { body += `<text class="t-title" x="${P}" y="${y + 27 + i * 34}">${esc(line)}</text>`; });
+    editTargets.push({ field: 'title', y: y - 2, h: titleLines.length * 34 + 6 });
+    y += titleLines.length * 34;
+  }
+  if (spec.hideSubtitle) { /* left out */ } else if (spec.subtitle) {
+    if (!spec.hideTitle) y += 8;
     const lines = wrapText(spec.subtitle, 18, 400, HEAD, inner);
     lines.forEach((line, i) => { body += `<text class="t-sub" x="${P}" y="${y + 19 + i * 26}">${esc(line)}</text>`; });
     editTargets.push({ field: 'subtitle', y: y - 2, h: lines.length * 26 + 6 });
     y += lines.length * 26;
   } else if (editable) {
     // Screen-only placeholder so a removed subtitle can be added back; never exported.
-    y += 8;
+    if (!spec.hideTitle) y += 8;
     body += `<text class="t-sub" x="${P}" y="${y + 19}" style="fill:#9AA6AA">Click to add a subtitle</text>`;
     editTargets.push({ field: 'subtitle', y: y - 2, h: 32 });
     y += 26;
@@ -854,7 +856,7 @@ export function buildFigure(spec, width, { exportMode = false, logoHref = LOGO_U
   // out. Line charts carry their names as end labels, so their legend is a screen-only control.
   const legend = (spec.legend || []).filter((item) => !(exportMode && (item.inactive || spec.legendScreenOnly)));
   if (legend.length) {
-    y += 22;
+    if (y > P) y += 22; // no gap above when the title and subtitle are hidden
     let lx = P, ly = y;
     legend.forEach((item) => {
       const text = item.label ?? item.name, tw = textWidth(text, 16), iw = (item.shape === 'line' ? 22 : 17.6) + 4 + tw;
@@ -871,7 +873,7 @@ export function buildFigure(spec, width, { exportMode = false, logoHref = LOGO_U
     });
     y = ly + 18;
   }
-  y += 24;
+  if (y > P) y += 24;
   const plot = PLOTS[spec.kind]({ ...spec, _editable: editable }, P, y, inner);
   // "None" (or turning Show values off, or Hide values on a label) removes every value label,
   // including the ones a chart draws on its own (a single line's end value, bar totals).
@@ -1215,7 +1217,7 @@ function applyFigureOptions(spec) {
     const from = Number(o.ageGroup);
     spec = { ...spec, rows: collapseAges(spec.rows, from), ...(spec.panels ? { panels: spec.panels.map((p) => ({ ...p, rows: collapseAges(p.rows, from) })) } : {}) };
   }
-  const s = { ...spec, paris: o.paris ?? !!spec.parisDefault, hideLegend: !!o.hideLegend, noValues: !!o.hideAll, showValues: !!o.values && !o.hideAll, valueWhich: o.which || 'auto', stackLabels: o.stackLabels || 'totals', highlightLatest: !!o.highlight && !o.partial && !!spec.timeSeries, partialLatest: !!o.partial && !!spec.timeSeries, axisPrefs: axisPrefs.get(spec.editKey) || {}, valueFormat: valueFormats.get(spec.editKey) || {} };
+  const s = { ...spec, paris: o.paris ?? !!spec.parisDefault, hideLegend: !!o.hideLegend, hideTitle: !!o.hideTitle, hideSubtitle: !!o.hideSubtitle, noValues: !!o.hideAll, showValues: !!o.values && !o.hideAll, valueWhich: o.which || 'auto', stackLabels: o.stackLabels || 'totals', highlightLatest: !!o.highlight && !o.partial && !!spec.timeSeries, partialLatest: !!o.partial && !!spec.timeSeries, axisPrefs: axisPrefs.get(spec.editKey) || {}, valueFormat: valueFormats.get(spec.editKey) || {} };
   // Retirements are shown as positive by default whatever sign the data carries; the toggle
   // draws them below zero.
   const target = retirementTargets(spec), sign = o.negative ? -1 : 1;
@@ -1234,6 +1236,8 @@ function figureControls(spec, prepared, figSvg = '') {
   const o = figureOptions.get(spec.editKey) || {}, items = [];
   // Show values also comes back for any chart whose labels were hidden, so they can be restored.
   if ((VALUE_KINDS.has(prepared.kind) && !prepared.measureOf) || o.hideAll) items.push(['values', 'Show values', o.values && !o.hideAll]);
+  // Hide title / subtitle: the figure closes up, so the chart starts higher (title-less figures for slides).
+  items.push(['hideTitle', 'Hide title', !!o.hideTitle], ['hideSubtitle', 'Hide subtitle', !!o.hideSubtitle]);
   if (prepared.hasLegend || o.hideLegend) items.push(['hideLegend', 'Hide legend', !!o.hideLegend]);
   // Paris Agreement marker on charts whose years include 2015.
   if (prepared.parisAvailable) items.push(['paris', 'Show Paris Agreement', !!prepared.paris]);
