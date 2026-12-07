@@ -1462,8 +1462,10 @@ export function renderChart(panel, spec) {
   if (panel._chart && panel._chart.spec.editKey !== spec.editKey) { textOverrides.clear(); legendLabels.clear(); }
   const edited = textOverrides.has(spec.editKey) || Object.keys(legendLabels.get(spec.editKey) || {}).length > 0;
   const prepared = prepare({ ...resolveSpec(spec), editable: spec.editKey != null });
-  // GEM style guide: figures are at most 800px wide (header and footer included); tables may be wider.
-  const width = Math.min(chartWidth(panel), prepared.kind === 'rank-table' ? (prepared.maxWidth || Infinity) : Math.min(800, prepared.maxWidth || 800));
+  // GEM style guide: figures are at most 800px wide (header and footer included).
+  // Grids (several panels) and tables keep their wider layouts so panels sit side by side.
+  const wide = ['rank-table', 'grid', 'rank-grid'].includes(prepared.kind);
+  const width = Math.min(chartWidth(panel), wide ? (prepared.maxWidth || Infinity) : Math.min(800, prepared.maxWidth || 800));
   const fig = buildFigure(prepared, width);
   // One line of help: what can be clicked in this particular figure.
   const clickable = ['the title, subtitle or source', prepared.legend?.length && 'the legend', AXIS_KINDS.has(prepared.kind) && 'an axis', /data-v="1"/.test(fig.svg) && 'a value label'].filter(Boolean);
