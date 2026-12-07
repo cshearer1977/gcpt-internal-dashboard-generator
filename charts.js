@@ -366,8 +366,10 @@ function columnPlot(spec, x0, y0, w) {
   const band = pw / Math.max(n, 1), bw = widths(band).bwx;
   const cx = (i) => left + band * (i + 0.5);
   const y = (v) => top + ((hi - v) / (hi - lo)) * h;
+  const bars = []; // drawn bars, so value labels can clear their neighbours
   const rect = (i, v0, v1, color, xc = cx(i), ww = bw) => {
     const a = y(v0), b = y(v1), yy = Math.min(a, b), hh = Math.abs(a - b);
+    if (hh > 0) bars.push({ x1: xc - ww / 2, x2: xc + ww / 2, top: yy, bottom: yy + hh });
     return hh > 0 ? `<rect x="${r1(xc - ww / 2)}" y="${r1(yy)}" width="${r1(ww)}" height="${r1(Math.max(hh, 0.5))}" fill="${color}"/>` : '';
   };
   const k = Math.max(stackSeries.length, 1), groupW = Math.min(band * 0.84, Math.max(bw, 22 * k)), sub = groupW / k;
@@ -408,6 +410,7 @@ function columnPlot(spec, x0, y0, w) {
     if (n <= 40) svg += rows.map((r, i) => `<circle cx="${r1(cx(i))}" cy="${r1(y(Number(r.values[s]) || 0))}" r="3" fill="${colors[s]}"/>`).join('');
   });
 
+  let textTop = Infinity, textBottom = -Infinity;
   // Redraw the zero line on top of the bars so the baseline stays crisp.
   if (lo <= 0 && hi >= 0) svg += `<line class="axis-zero" x1="${left}" x2="${left + pw}" y1="${r1(y(0))}" y2="${r1(y(0))}"/>`;
   // Value labels: every bar (with its unit) when the axis is dropped, otherwise just the latest
@@ -415,7 +418,27 @@ function columnPlot(spec, x0, y0, w) {
   if (spec.showValues && kind !== 'mixed') {
     const text = (v) => fmtValue(v, axisOff);
     const label = (x, yy, t, fill = INK) => `<text class="t-value" data-v="1" x="${r1(x)}" y="${r1(yy)}" text-anchor="middle" style="fill:${fill}">${esc(t)}</text>`;
-    const atEnd = (x, v) => (v >= 0 ? label(x, y(v) - 5, text(v)) : label(x, y(v) + 14, text(v)));
+    // A label wider than its bar is raised (or, below zero, lowered) past any bar its text crosses.
+    // Labels already placed count too, so labels over a group of bars stack rather than collide.
+    const placed = [];
+    const clear = (x, yy, t, up) => {
+      const hw = textWidth(t, 13, 600) / 2 + 2;
+      const boxes = [...bars, ...placed];
+      for (let moved = true, guard = 0; moved && guard < 20; guard++) {
+        moved = false;
+        boxes.forEach((b) => {
+          if (b.x2 <= x - hw || b.x1 >= x + hw) return;
+          if (up && b.top < yy + 3 && b.bottom > yy - 12) { yy = b.top - 5; moved = true; }
+          if (!up && b.bottom > yy - 14 && b.top < yy + 3) { yy = b.bottom + 14; moved = true; }
+        });
+      }
+      placed.push({ x1: x - hw + 3, x2: x + hw - 3, top: yy - 12, bottom: yy + 3 }); // exact text width, so labels that fit side by side never stack
+      if (up) textTop = Math.min(textTop, yy - 12);
+      else textBottom = Math.max(textBottom, yy + 3);
+      return yy;
+    };
+    const end = (x, yy, t, up, fill) => label(x, clear(x, yy, t, up), t, fill);
+    const atEnd = (x, v, fill) => (v >= 0 ? end(x, y(v) - 5, text(v), true, fill) : end(x, y(v) + 14, text(v), false, fill));
     // Automatic: every bar when the labels fit, otherwise just the latest period.
     const room = kind === 'grouped' ? sub : segments ? bw - 4 : band - 2;
     const fitAll = Math.max(0, ...labelled().map((v) => textWidth(text(v), 13, 600))) <= room;
@@ -423,11 +446,19 @@ function columnPlot(spec, x0, y0, w) {
     const picked = pickBy(rows.map((r) => (kind === 'bar' ? barValue(r) : kind === 'grouped' ? 0 : totalOf(r))));
     const show = (i) => picked.has(i);
     if (kind === 'bar') rows.forEach((r, i) => { if (show(i)) svg += atEnd(cx(i), barValue(r)); });
-    else if (kind === 'grouped') stackSeries.forEach((s, j) => {
-      // Min and max are found per series.
-      const vals = rows.map((r) => Number(r.values[s]) || 0), each = which === 'minmax' ? pickIndices(which, vals) : picked;
-      rows.forEach((r, i) => { if (each.has(i)) svg += atEnd(cx(i) - groupW / 2 + sub * (j + 0.5), vals[i]); });
-    });
+    else if (kind === 'grouped') {
+      // Min and max are found per series. Within a period the tallest bar is labelled first, so the
+      // others stack above it; with several series each label takes its series' colour (deepened
+      // where the colour is pale) so a stacked label still says which bar it belongs to.
+      const items = [];
+      stackSeries.forEach((s, j) => {
+        const vals = rows.map((r) => Number(r.values[s]) || 0), each = which === 'minmax' ? pickIndices(which, vals) : picked;
+        rows.forEach((r, i) => { if (each.has(i)) items.push({ i, s, x: cx(i) - groupW / 2 + sub * (j + 0.5), v: vals[i] }); });
+      });
+      const ink = (s) => { const col = shade(n - 1, colors[s]); return textOn(col) === '#FFFFFF' ? col : darken(col, 0.4); };
+      items.sort((a, b) => a.i - b.i || Math.abs(b.v) - Math.abs(a.v))
+        .forEach((d) => { svg += atEnd(d.x, d.v, stackSeries.length > 1 ? ink(d.s) : undefined); });
+    }
     else if (kind === 'stacked-v' && spec.percent) {
       // Automatic labels every segment that fits; otherwise the chosen periods, with min and max per series.
       const per = Object.fromEntries(stackSeries.map((s) => [s, which === 'auto' ? new Set(rows.keys()) : which === 'minmax' ? pickIndices(which, rows.map((r) => Number(r.values[s]) || 0)) : picked]));
@@ -460,8 +491,8 @@ function columnPlot(spec, x0, y0, w) {
       const all = rows.map(sides), mm = which === 'minmax';
       const posPick = mm ? pickIndices(which, all.map(([p]) => p)) : picked, negPick = mm ? pickIndices(which, all.map(([, q]) => q)) : picked;
       all.forEach(([pos, neg], i) => {
-        if (posPick.has(i) && (pos > 0 || !neg)) svg += label(cx(i), y(pos) - 5, text(pos));
-        if (negPick.has(i) && neg < 0) svg += label(cx(i), y(neg) + 14, text(neg));
+        if (posPick.has(i) && (pos > 0 || !neg)) svg += end(cx(i), y(pos) - 5, text(pos), true);
+        if (negPick.has(i) && neg < 0) svg += end(cx(i), y(neg) + 14, text(neg), false);
       });
     }
   }
@@ -473,6 +504,12 @@ function columnPlot(spec, x0, y0, w) {
   const hover = { regions: rows.map((_, i) => ({ x: left + band * i, y: top, w: band, h })), band: (i) => ({ x: left + band * i, y: top, w: band, h }) };
   // Bars: the marker sits after 2015's bar (the agreement came at the end of 2015), not across it.
   svg += parisMark(spec, rows.map((r) => String(r.label)), (i) => cx(i) + band / 2, top, h);
+  // A raised label that would leave the plot gets headroom instead (not where panels share a scale).
+  const over = top - 2 - textTop, under = textBottom - (top + h + 6);
+  if (!spec.yDomain && !spec._grown && (over > 0 || under > 0)) {
+    const per = (hi - lo) / h;
+    return columnPlot({ ...spec, _grown: true, yDomain: [Math.min(dMin, lo - Math.max(0, under) * per * 1.2), Math.max(dMax, hi + Math.max(0, over) * per * 1.2)] }, x0, y0, w);
+  }
   return { height: 30 + (spec.topPad || 0) + h + 36 + xTitleH, svg, hover };
 }
 

@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged} from './charts.js?v=20261207.93';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261207.93';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged} from './charts.js?v=20261207.94';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261207.94';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -53,7 +53,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261207.93',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261207.94',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
