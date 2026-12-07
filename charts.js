@@ -1476,7 +1476,7 @@ function chartWidth(panel) {
 export function renderChart(panel, spec) {
   panel.hidden = false;
   if (panel._chart && panel._chart.spec.editKey !== spec.editKey) { textOverrides.clear(); legendLabels.clear(); }
-  const edited = textOverrides.has(spec.editKey) || Object.keys(legendLabels.get(spec.editKey) || {}).length > 0;
+  const edited = textOverrides.has(spec.editKey) || Object.keys(legendLabels.get(spec.editKey) || {}).length > 0 || Object.keys(xLabelOverrides.get(spec.editKey) || {}).length > 0;
   const prepared = prepare({ ...resolveSpec(spec), editable: spec.editKey != null });
   // GEM style guide: figures are at most 800px wide (header and footer included).
   // Grids (several panels) and tables keep their wider layouts so panels sit side by side.
@@ -1510,7 +1510,7 @@ export function renderChart(panel, spec) {
   const svg = panel.querySelector('svg'), layer = svg.querySelector('.hover-layer'), tooltip = panel.querySelector('.gem-tooltip');
   svg.style.maxWidth = `${width}px`;
   svg.querySelectorAll('.edit-target').forEach((target) => target.addEventListener('click', () => openTextEditor(panel, spec, target, prepared)));
-  panel.querySelector('.chart-reset')?.addEventListener('click', () => { textOverrides.delete(spec.editKey); legendLabels.delete(spec.editKey); renderChart(panel, spec); });
+  panel.querySelector('.chart-reset')?.addEventListener('click', () => { textOverrides.delete(spec.editKey); legendLabels.delete(spec.editKey); xLabelOverrides.delete(spec.editKey); renderChart(panel, spec); });
   svg.querySelectorAll('.legend-rename').forEach((target) => target.addEventListener('click', () => openTextEditor(panel, spec, target, prepared)));
   svg.querySelectorAll('.xlabel-edit').forEach((target) => target.addEventListener('click', () => openTextEditor(panel, spec, target, prepared)));
   svg.querySelectorAll('.legend-swatch').forEach((target) => target.addEventListener('click', (event) => openColourEditor(panel, spec, prepared, target.dataset.series, event)));
