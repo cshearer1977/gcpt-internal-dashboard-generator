@@ -473,6 +473,22 @@ def main() -> None:
         event["category"] = source_column
         year_event_frames.append(event)
     year_event_base = pd.concat(year_event_frames, ignore_index=True)
+
+    # Operating capacity page: what was running at the end of each year since 2000, rebuilt from
+    # start and retirement years (operating, mothballed and retired units; no start year means
+    # before 2000). Mothballing isn't recorded before the status history, so this is operating +
+    # mothballed; the dashboard uses it for the years before 2015 and the status history after.
+    running_status = units["Status"].astype("string").str.strip().str.lower()
+    ever_ran = units[running_status.isin(["operating", "mothballed", "retired"])].copy()
+    ever_ran["start"] = pd.to_numeric(ever_ran["Start year"], errors="coerce").fillna(1999)
+    ever_ran["retired"] = pd.to_numeric(ever_ran["Retired year"], errors="coerce")
+    running_frames = []
+    for year in range(2000, int(latest_year) + 1):
+        alive = ever_ran[(ever_ran["start"] <= year) & (ever_ran["retired"].isna() | (ever_ran["retired"] > year))].copy()
+        alive["period"] = str(year)
+        alive["category"] = "Operating + Mothballed"
+        running_frames.append(alive)
+    running_base = pd.concat(running_frames, ignore_index=True)
     status_aggregates = aggregate(status_base, memberships, "category", "period", "status", STATUS_DERIVED)
     permit_aggregates = aggregate(
         permit_base, memberships, "category", "period", "permit", {}
@@ -487,6 +503,7 @@ def main() -> None:
         permit_aggregates,
         year_event_aggregates,
         aggregate(outcome_base(change_base), memberships, "category", "period", "change_outcome", {}),
+        aggregate(running_base, memberships, "category", "period", "running", {}),
         aggregate(outcome_base(annual_change_base), memberships, "category", "period", "annual_change_outcome", {}),
     ], ignore_index=True)
 

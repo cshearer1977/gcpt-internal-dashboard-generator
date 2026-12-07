@@ -210,6 +210,16 @@ function yAxis(x0, plotLeft, plotRight, y, ticks, decimals, suffix = '') {
 // ---------- plot types ----------
 // Each plot returns { height, svg, hover } where hover describes the interaction regions.
 
+// Paris Agreement marker: a dashed line at 2015 (or H2 2015) with a label above the plot.
+function parisMark(spec, labels, xAt, top, h) {
+  if (!spec.paris) return '';
+  const i = labels.findIndex((l) => l === '2015' || l === 'H2 2015');
+  if (i < 0) return '';
+  const px = r1(xAt(i));
+  return `<line x1="${px}" x2="${px}" y1="${top}" y2="${top + h}" stroke="#2F3E46" stroke-width="1.5" stroke-dasharray="4 4"/>`
+    + `<text class="t-annot" x="${px}" y="${top - 8}" text-anchor="middle" style="font-family:'${BODY}',sans-serif;font-size:14px;font-weight:700;fill:#2F3E46">Paris Agreement</text>`;
+}
+
 function linePlot(spec, x0, y0, w) {
   const { rows, colors, unit } = spec;
   const series = spec.activeSeries || spec.series, name = (s) => spec.seriesLabels?.[s] ?? s;
@@ -238,6 +248,12 @@ function linePlot(spec, x0, y0, w) {
   const labels = rows.map((r) => String(r.label));
   if (!xOff) svg += labelIndices(labels, slot).map((i) => `<text class="t-axis" x="${x(i)}" y="${top + h + 26}" text-anchor="middle">${esc(labels[i])}</text>`).join('') + axisHit(spec, 'x', left - 12, top + h + 8, pw + 24, 26);
   if (spec.highlightLatest && n > 1) svg += `<rect x="${r1(x(n - 1) - slot / 2)}" y="${top}" width="${r1(slot / 2 + 6)}" height="${h}" fill="#E7EEF0"/>`;
+  // One place on the Operating capacity page: a filled area under the line.
+  if (spec.area && series.length === 1 && n > 1) {
+    const s = series[0], base = r1(y(Math.max(lo, Math.min(0, hi))));
+    svg += `<polygon fill="${colors[s]}" fill-opacity="0.82" points="${x(0)},${base} ${rows.map((r, i) => `${x(i)},${r1(y(Number(r.values[s]) || 0))}`).join(' ')} ${x(n - 1)},${base}"/>`;
+  }
+  svg += parisMark(spec, labels, x, top, h);
   series.forEach((s) => {
     const pts = rows.map((r, i) => `${x(i)},${r1(y(Number(r.values[s]) || 0))}`).join(' ');
     svg += `<polyline fill="none" stroke="${colors[s]}" stroke-width="${series.length === 1 ? 3 : 2.5}" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/>`;
@@ -445,6 +461,8 @@ function columnPlot(spec, x0, y0, w) {
   const xTitleH = spec.xTitle && !xOff ? 24 : 0;
   if (xTitleH) svg += `<text class="t-axis-title" x="${r1(left + pw / 2)}" y="${top + h + 50}" text-anchor="middle">${esc(spec.xTitle)}</text>`;
   const hover = { regions: rows.map((_, i) => ({ x: left + band * i, y: top, w: band, h })), band: (i) => ({ x: left + band * i, y: top, w: band, h }) };
+  // Bars: the marker sits after 2015's bar (the agreement came at the end of 2015), not across it.
+  svg += parisMark(spec, rows.map((r) => String(r.label)), (i) => cx(i) + band / 2, top, h);
   return { height: 30 + (spec.topPad || 0) + h + 36 + xTitleH, svg, hover };
 }
 
@@ -1006,7 +1024,7 @@ function applyFigureOptions(spec) {
     const from = Number(o.ageGroup);
     spec = { ...spec, rows: collapseAges(spec.rows, from), ...(spec.panels ? { panels: spec.panels.map((p) => ({ ...p, rows: collapseAges(p.rows, from) })) } : {}) };
   }
-  const s = { ...spec, hideLegend: !!o.hideLegend, noValues: !!o.hideAll, showValues: !!o.values && !o.hideAll, valueWhich: o.which || 'auto', stackLabels: o.stackLabels || 'totals', highlightLatest: !!o.highlight && !!spec.timeSeries, axisPrefs: axisPrefs.get(spec.editKey) || {}, valueFormat: valueFormats.get(spec.editKey) || {} };
+  const s = { ...spec, paris: o.paris ?? !!spec.parisDefault, hideLegend: !!o.hideLegend, noValues: !!o.hideAll, showValues: !!o.values && !o.hideAll, valueWhich: o.which || 'auto', stackLabels: o.stackLabels || 'totals', highlightLatest: !!o.highlight && !!spec.timeSeries, axisPrefs: axisPrefs.get(spec.editKey) || {}, valueFormat: valueFormats.get(spec.editKey) || {} };
   // Retirements are shown as positive by default whatever sign the data carries; the toggle
   // draws them below zero.
   const target = retirementTargets(spec), sign = o.negative ? -1 : 1;
@@ -1026,6 +1044,8 @@ function figureControls(spec, prepared, figSvg = '') {
   // Show values also comes back for any chart whose labels were hidden, so they can be restored.
   if ((VALUE_KINDS.has(prepared.kind) && !prepared.measureOf) || o.hideAll) items.push(['values', 'Show values', o.values && !o.hideAll]);
   if (prepared.hasLegend || o.hideLegend) items.push(['hideLegend', 'Hide legend', !!o.hideLegend]);
+  // Paris Agreement marker on charts whose years include 2015.
+  if (prepared.parisAvailable) items.push(['paris', 'Show Paris Agreement', !!prepared.paris]);
 
   if (spec.timeSeries && (VALUE_KINDS.has(prepared.kind) || prepared.kind === 'mixed')) items.push(['highlight', 'Highlight latest', o.highlight]);
   if (retirementTargets(spec)) items.push(['negative', 'Retirements as negative', o.negative]);
@@ -1142,6 +1162,8 @@ function prepare(spec) {
   // Options → Hide legend: the legend (or a grid's key) is left out; series hidden from it stay hidden.
   s.hasLegend = !!(s.legend?.length || (s.panels && s.series?.length > 1) || (s.measureOf && s.gridChart !== 'line'));
   if (s.hideLegend) s.legend = undefined;
+  s.parisAvailable = ['lines', 'bar', 'mixed', 'stacked-v', 'grouped', 'grid'].includes(s.kind)
+    && (s.panels?.[0]?.rows || s.rows || []).some((r) => ['2015', 'H2 2015'].includes(String(r.label)));
   if (s.legend && !s.hideable) s.legend = s.legend.map((item) => ({ ...item, defaultLabel: item.defaultLabel ?? item.label ?? item.name, label: named(item.name, item.label ?? item.name) }));
   // Added / Retired / Net change can be hidden: from the legend of the single-region chart, or from
   // the key of the region grid (every panel at once).

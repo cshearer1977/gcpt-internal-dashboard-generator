@@ -174,6 +174,41 @@ elif view=='status_changes':
     result['cards']=[card(f'{g} percent change · {selected_start}–{selected_end}',('—' if not float(p[g].iloc[0]) else f"{(float(p[g].iloc[-1])-float(p[g].iloc[0]))/abs(float(p[g].iloc[0])):.1%}")) for g in geos]
     result['chartType']='multi-line';result['series']=geos;result['chart']=[{'label':str(idx),'values':{g:row[g] for g in geos},'unit':series_unit} for idx,row in p.iterrows()]
     result['columns']=[{'key':'period','label':'Period'}]+[{'key':g,'label':g,'numeric':True} for g in geos];result['rows']=records(table[['period']+geos])
+elif view=='operating_history':
+    # Operating capacity since 2000: rebuilt from start and retirement years before 2015, then the
+    # status history (operating + mothballed at each H2, or the latest half for the current year).
+    capacity_unit=q.get('capacity_unit','gw');geos=q.get('geographies') or ['Global']
+    lo,hi=sorted([int(q.get('start_year') or 2000),int(q.get('end_year') or release_year)]);years=[str(y) for y in range(max(lo,2000),hi+1)]
+    status_periods=set(summary['historical_periods']+[summary['latest_period']])
+    base=agg[(agg.metric==metric)&(agg.plant_type==pt)&(agg.geography.isin(geos))&(agg.category=='Operating + Mothballed')]
+    running=base[base.analysis=='running'].pivot_table(index='period',columns='geography',values='value',aggfunc='sum',fill_value=0)
+    snaps=base[base.analysis=='status'].pivot_table(index='period',columns='geography',values='value',aggfunc='sum',fill_value=0)
+    def source(y):
+        if int(y)>=2015:
+            if f'H2 {y}' in status_periods:return f'H2 {y}',y
+            if summary['latest_period']==f'H1 {y}':return summary['latest_period'],summary['latest_period']
+        return None,y
+    rows=[]
+    for y in years:
+        snap,label=source(y)
+        table=snaps if snap else running;key=snap or y
+        vals={g:float(table.loc[key,g]) if key in table.index and g in table.columns else 0.0 for g in geos}
+        rows.append({'label':label,'year':y,'values':vals})
+    div=1;series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
+    if metric=='capacity_mw' and capacity_unit=='gw':div=1000;series_unit='GW'
+    for r in rows:r['values']={g:v/div for g,v in r['values'].items()};r['unit']=series_unit
+    result['chartType']='operating-history';result['series']=geos;result['chart']=[{k:r[k] for k in ('label','values','unit')} for r in rows]
+    by_year={r['year']:r for r in rows};last=rows[-1] if rows else None
+    def change_since(g,y):
+        if y not in by_year or not last:return '—'
+        d=last['values'][g]-by_year[y]['values'][g];return ('+' if d>=0 else '−')+f'{fmt(abs(d))} {series_unit}'
+    result['cards']=[]
+    for g in geos[:4]:
+        if not last:break
+        result['cards'].append(card(f"{g} · Operating, {last['label']}",f"{fmt(last['values'][g])} {series_unit}"))
+        if len(geos)<=2:result['cards'].append(card(f"{g} · Change since 2015",change_since(g,'2015')))
+    result['columns']=[{'key':'year','label':'Year'}]+[{'key':g,'label':g,'numeric':True} for g in geos]
+    result['rows']=[{'year':r['label'],**r['values']} for r in rows]
 elif view=='status_today':
     # Status today: the units that made one status change in each period, split by their status in
     # the latest GCPT. '<change> | Total' counts each power station once.
