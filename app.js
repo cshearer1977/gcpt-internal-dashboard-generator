@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261207.90';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261207.90';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261207.92';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261207.92';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -53,7 +53,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261207.90',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261207.92',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -333,7 +333,7 @@ function chartSpec(data){
     if(yearView){
       // Additions & retirements and Planned retirements with several regions: one measure, regions as series.
       const what=measure==='Planned retirement'?'Planned coal retirements':measureOf?`Coal ${noun} added and retired`:measure==='Net change'?`Net change in coal ${noun}`:`Coal ${noun} ${measure.toLowerCase()}`;
-      spec={...spec,timeSeries:view==='additions_retirements',defaultMode:'line',title:`${what}, ${span}`,subtitle:['{series}',plantText]};
+      spec={...spec,timeSeries:view==='additions_retirements',defaultMode:'line',allowArea:true,parisOption:view==='additions_retirements',title:`${what}, ${span}`,subtitle:['{series}',plantText]};
       // Additions & retirements with several regions: one panel per region (added and retired bars,
       // net change line), with a one-line key in the first panel instead of a legend.
       if(measureOf){const geosM=[...new Set(series.map(s=>measureOf[s].geo))];spec={...spec,measureOf,forceGrid:true,noLegend:true,subtitle:[geosM.length<=4?geosM.join(', '):`${geosM.length} regions`,plantText]};}
@@ -345,7 +345,7 @@ function chartSpec(data){
     const structure=regionStructure(series,rows);
     const tip=(i,p)=>{const r=p.rows[i],names=(p.activeSeries||series).filter(s=>r.values[s]!=null);
       return tooltipTable(r.label,names.map(s=>({name:s,value:r.values[s],color:p.colors?.[s]||'#7F142A'})),unit);};
-    spec={...base,kind:'lines',timeSeries:true,displayModes:true,defaultMode:'area',parisDefault:true,seriesNoun:'Places',colors:series.length===1?{[series[0]]:'#7F142A'}:undefined,
+    spec={...base,kind:'lines',timeSeries:true,displayModes:true,defaultMode:'area',allowArea:true,parisOption:true,parisDefault:true,seriesNoun:'Places',colors:series.length===1?{[series[0]]:'#7F142A'}:undefined,
       stackBlocked:structure.blocked,stack:structure.stack,title:`Operating coal ${noun}, ${span}`,subtitle:['{series}',plantText],tooltip:tip};
     note='Operating includes mothballed capacity.';
   }else if(type==='status-today'){
@@ -409,7 +409,7 @@ function chartSpec(data){
       subtitle:[plantText,span,annual?'Annual':'Half-yearly'],tooltip:i=>tooltipTable(rows[i].label,[{name:'Countries',value:rows[i].value,color:'#016B83'}],'')};
   }else if(type==='mixed'){
     const legend=[{name:'Added',color:'#016B83'},{name:'Retired',color:'#FE4F2D'},{name:'Net change',color:'#002430',shape:'line'}];
-    spec={...base,kind:'mixed',timeSeries:true,legend,colors:{Added:'#016B83',Retired:'#FE4F2D','Net change':'#002430'},title:`Coal ${noun} added and retired, ${span}`,subtitle:[geo,plantText],
+    spec={...base,kind:'mixed',timeSeries:true,parisOption:true,legend,colors:{Added:'#016B83',Retired:'#FE4F2D','Net change':'#002430'},title:`Coal ${noun} added and retired, ${span}`,subtitle:[geo,plantText],
       // Measures hidden from the legend are left out of the tooltip too.
       tooltip:(i,p)=>tooltipTable(rows[i].label,[{name:'Added',value:rows[i].added,color:'#016B83'},{name:'Retired',value:rows[i].retired,color:'#FE4F2D'},{name:'Net change',value:rows[i].net,color:'#002430'}].filter(x=>!p?.hiddenMeasures?.has(x.name)),unit)};
     note='Retirements are shown as negative values. Years are taken from the latest GCPT start and retirement year fields.';

@@ -824,7 +824,8 @@ const displayModes = new Map(); // editKey -> 'line' | 'separate' | 'stacked' | 
 const gridLayouts = new Map(); // editKey -> { grid: boolean, scale: 'same' | 'independent' }
 function gridState(spec) { return gridLayouts.get(spec.editKey) || { grid: false, scale: 'same' }; }
 function displayMode(spec) {
-  const chosen = displayModes.get(spec.editKey) || spec.defaultMode || 'line';
+  let chosen = displayModes.get(spec.editKey) || spec.defaultMode || 'line';
+  if (chosen === 'area' && !spec.allowArea) chosen = 'line'; // Area is offered on a few pages only
   const several = (spec.series || []).length > 1;
   if (['stacked', 'combined', 'shares'].includes(chosen) && (!several || spec.stackBlocked)) return 'separate';
   return chosen;
@@ -1121,7 +1122,7 @@ function displayControls(spec) {
     return `${html}<span class="chart-display-label">Scale</span><div class="chart-seg">${opt('data-scale', 'same', 'Same', layout.scale !== 'independent')}${opt('data-scale', 'independent', 'Independent', layout.scale === 'independent')}</div></div>${spec.stackBlocked ? `<p class="chart-display-note">${esc(spec.stackBlocked)}</p>` : ''}`;
   }
   if (several) html += `<span class="chart-display-label">Layout</span><div class="chart-seg">${opt('data-layout', 'single', 'Single', !grid)}${opt('data-layout', 'grid', 'Grid', grid)}</div>`;
-  html += `<span class="chart-display-label">Chart</span><div class="chart-seg">${btn('line', 'Line', mode === 'line')}${btn('area', 'Area', mode === 'area')}${btn('bar', 'Bar', isBar)}</div>`;
+  html += `<span class="chart-display-label">Chart</span><div class="chart-seg">${btn('line', 'Line', mode === 'line')}${spec.allowArea ? btn('area', 'Area', mode === 'area') : ''}${btn('bar', 'Bar', isBar)}</div>`;
   if (grid) {
     html += `<span class="chart-display-label">Scale</span><div class="chart-seg">${opt('data-scale', 'same', 'Same', layout.scale !== 'independent')}${opt('data-scale', 'independent', 'Independent', layout.scale === 'independent')}</div></div>`;
     return html;
@@ -1183,7 +1184,7 @@ function prepare(spec) {
   // Options → Hide legend: the legend (or a grid's key) is left out; series hidden from it stay hidden.
   s.hasLegend = !!(s.legend?.length || (s.panels && s.series?.length > 1) || (s.measureOf && s.gridChart !== 'line'));
   if (s.hideLegend) s.legend = undefined;
-  s.parisAvailable = ['lines', 'bar', 'mixed', 'stacked-v', 'grouped', 'grid'].includes(s.kind)
+  s.parisAvailable = !!s.parisOption && ['lines', 'bar', 'mixed', 'stacked-v', 'grouped', 'grid'].includes(s.kind)
     && (s.panels?.[0]?.rows || s.rows || []).some((r) => ['2015', 'H2 2015'].includes(String(r.label)));
   if (s.legend && !s.hideable) s.legend = s.legend.map((item) => ({ ...item, defaultLabel: item.defaultLabel ?? item.label ?? item.name, label: named(item.name, item.label ?? item.name) }));
   // Added / Retired / Net change can be hidden: from the legend of the single-region chart, or from
