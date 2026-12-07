@@ -354,7 +354,8 @@ function columnPlot(spec, x0, y0, w) {
   // Shares always drop it. Otherwise the axis stays and only the latest period is labelled.
   // Stacks with segments on both sides of zero get two totals: one above, one below.
   const sides = (r) => stackSeries.reduce(([p, q], s) => { const v = Number(r.values[s]) || 0; return v >= 0 ? [p + v, q] : [p, q + v]; }, [0, 0]);
-  const segments = kind === 'stacked-v' && !spec.percent && spec.stackLabels === 'segments';
+  const segments = kind === 'stacked-v' && !spec.percent && (spec.stackLabels === 'segments' || spec.stackLabels === 'shares');
+  const segShares = segments && spec.stackLabels === 'shares'; // each segment as a share of its column
   const labelled = () => (kind === 'grouped' || segments ? rows.flatMap((r) => stackSeries.map((s) => Number(r.values[s]) || 0))
     : kind === 'bar' ? rows.map(barValue) : rows.flatMap((r) => sides(r).filter((v, k) => v !== 0 || k === 0)));
   const which = spec.valueWhich || 'auto';
@@ -489,7 +490,8 @@ function columnPlot(spec, x0, y0, w) {
         const v = Number(r.values[s]) || 0;
         if (!v) return;
         const keep = per[s].has(i);
-        const a = v > 0 ? pos : neg, b = a + v, t = text(v), hh = Math.abs(y(a) - y(b));
+        const colTotal = segShares ? stackSeries.reduce((t2, x) => t2 + Math.abs(Number(r.values[x]) || 0), 0) : 0;
+        const a = v > 0 ? pos : neg, b = a + v, t = segShares ? `${colTotal ? Math.round((Math.abs(v) / colTotal) * 100) : 0}%` : text(v), hh = Math.abs(y(a) - y(b));
         if (v > 0) pos = b; else neg = b;
         if (keep && hh >= 16 && textWidth(t, 13, 600) <= bw - 4) svg += label(cx(i), (y(a) + y(b)) / 2 + 4.5, t, textOn(shade(i, colors[s])));
       });
@@ -1217,7 +1219,7 @@ function figureControls(spec, prepared, figSvg = '') {
   const stacked = prepared.kind === 'stacked-v' && !prepared.percent;
   const selects = o.values && !o.hideAll && VALUE_KINDS.has(prepared.kind)
     ? select('which', 'Label', [['auto', 'Automatic'], ['all', 'All'], ['latest', 'Latest'], ['ends', 'First & last'], ['minmax', 'Min & max'], ['none', 'None']], o.which || 'auto')
-      + (stacked ? select('stackLabels', 'Stacks', [['totals', 'Totals'], ['segments', 'Each segment']], o.stackLabels || 'totals') : '')
+      + (stacked ? select('stackLabels', 'Stacks', [['totals', 'Totals'], ['segments', 'Each segment'], ['shares', 'Each segment (%)']], o.stackLabels || 'totals') : '')
     : '';
   const remSel = spec.remainderPanels ? select('remainder', esc(spec.remainderLabel), [['total', 'Total'], ['excl', esc(spec.remainderExclLabel || 'Excluding')], ...(spec.remainderBoth ? [['both', 'Both']] : [])], remainderChoice(spec, o)) : '';
   const ageSel = spec.ageBands ? select('ageGroup', 'Group older plants', [['', 'No'], ['41', '41+'], ['51', '51+']], o.ageGroup || '') : '';
