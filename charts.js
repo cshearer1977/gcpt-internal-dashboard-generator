@@ -1529,24 +1529,76 @@ export async function exportChart(spec, width, format = 'png') {
 const normalizeName = (text) => String(text).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 let regionPickerWired = false;
 
-// The places currently chosen, as removable chips above the list.
+// Place order: panels, legends and stacks follow the order places were picked, and the chips can
+// be dragged to change it. Until someone drags, a remainder ("Global minus China") goes after the
+// places it is built from.
+const placeOrder = { list: [], dragged: false };
+function remainderParts(name) {
+  const m = String(name).match(/ (?:minus|excluding) (.+)$/);
+  return m ? m[1].split(/, | and /) : null;
+}
+export function orderPlaces(names) {
+  const chosen = new Set(names);
+  placeOrder.list = placeOrder.list.filter((n) => chosen.has(n));
+  names.forEach((n) => { if (!placeOrder.list.includes(n)) placeOrder.list.push(n); });
+  const out = [...placeOrder.list];
+  if (!placeOrder.dragged) {
+    out.filter((n) => remainderParts(n)).forEach((r) => {
+      const parts = remainderParts(r).filter((p) => chosen.has(p));
+      if (!parts.length) return;
+      out.splice(out.indexOf(r), 1);
+      out.splice(Math.max(...parts.map((p) => out.indexOf(p))) + 1, 0, r);
+    });
+  }
+  return out;
+}
+export function setPlaceOrder(list = [], dragged = false) { placeOrder.list = [...list]; placeOrder.dragged = !!dragged; }
+export function placeOrderDragged() { return placeOrder.dragged; }
+
+const pickerStatus = (n) => `${n} of ${MAX_REGIONS} selected${n > 1 ? ' · Drag to reorder' : ''}`;
+// The places currently chosen, as chips above the list: drag to reorder, × to remove.
 function renderRegionChips(box) {
   const holder = box.querySelector('.region-chips');
   if (!holder) return;
-  const chosen = [...box.querySelectorAll('.region-list input:checked')];
-  holder.replaceChildren(...chosen.map((input) => {
-    const chip = document.createElement('button');
-    chip.type = 'button';
-    chip.className = 'region-chip';
-    chip.title = `Remove ${input.value}`;
-    chip.innerHTML = `${esc(input.value)} <span aria-hidden="true">×</span>`;
-    chip.addEventListener('click', () => {
+  const inputs = new Map([...box.querySelectorAll('.region-list input:checked')].map((i) => [i.value, i]));
+  const names = orderPlaces([...inputs.keys()]);
+  let dragging = null;
+  const several = names.length > 1;
+  holder.replaceChildren(...names.map((name) => {
+    const chip = document.createElement('span');
+    chip.className = `region-chip${several ? ' draggable' : ''}`;
+    chip.draggable = several;
+    chip.dataset.place = name;
+    chip.title = several ? 'Drag to reorder' : name;
+    chip.innerHTML = `${esc(name)} <button type="button" class="region-chip-remove" title="Remove ${esc(name)}" aria-label="Remove ${esc(name)}">×</button>`;
+    chip.querySelector('button').addEventListener('click', (e) => {
+      e.stopPropagation();
+      const input = inputs.get(name);
       input.checked = false;
       input.dispatchEvent(new Event('change', { bubbles: true }));
     });
+    chip.addEventListener('dragstart', (e) => { dragging = name; chip.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', name); });
+    chip.addEventListener('dragend', () => { chip.classList.remove('dragging'); holder.querySelectorAll('.drop-before,.drop-after').forEach((c) => c.classList.remove('drop-before', 'drop-after')); });
+    chip.addEventListener('dragover', (e) => {
+      if (!dragging || dragging === name) return;
+      e.preventDefault();
+      const r = chip.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+      holder.querySelectorAll('.drop-before,.drop-after').forEach((c) => c.classList.remove('drop-before', 'drop-after'));
+      chip.classList.add(after ? 'drop-after' : 'drop-before');
+    });
+    chip.addEventListener('drop', (e) => {
+      e.preventDefault();
+      if (!dragging || dragging === name) return;
+      const r = chip.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+      const list = names.filter((n) => n !== dragging);
+      list.splice(list.indexOf(name) + (after ? 1 : 0), 0, dragging);
+      setPlaceOrder(list, true);
+      dragging = null;
+      box.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     return chip;
   }));
-  holder.hidden = !chosen.length;
+  holder.hidden = !names.length;
 }
 
 export function buildRegionOptions(geographies, countries = [], defaults = ['Global'], info = {}) {
@@ -1626,7 +1678,7 @@ export function buildRegionOptions(geographies, countries = [], defaults = ['Glo
   const search = head.querySelector('.region-search');
   const updateStatus = () => {
     const n = box.querySelectorAll('.region-list input:checked').length;
-    status.textContent = `${n} of ${MAX_REGIONS} selected`;
+    status.textContent = pickerStatus(n);
     renderRegionChips(box);
   };
   const filter = () => {
@@ -1681,13 +1733,13 @@ export function buildRegionOptions(geographies, countries = [], defaults = ['Glo
   const wrap = details.closest('.multi-region-picker') || details;
   box.addEventListener('change', () => box.querySelector('.region-picker-status') && setTimeout(() => {
     const n = box.querySelectorAll('.region-list input:checked').length;
-    box.querySelector('.region-picker-status').textContent = `${n} of ${MAX_REGIONS} selected`;
+    box.querySelector('.region-picker-status').textContent = pickerStatus(n);
     renderRegionChips(box);
   }));
   details.addEventListener('toggle', () => {
     const input = box.querySelector('.region-search'), state = box.querySelector('.region-picker-status');
     if (details.open) {
-      if (state) state.textContent = `${box.querySelectorAll('.region-list input:checked').length} of ${MAX_REGIONS} selected`;
+      if (state) state.textContent = pickerStatus(box.querySelectorAll(".region-list input:checked").length);
       input?.focus();
     } else if (input && input.value) {
       input.value = '';

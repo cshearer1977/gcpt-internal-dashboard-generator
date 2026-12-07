@@ -89,9 +89,13 @@ button.region-group-title[aria-expanded="true"]::before { content: "▾ "; }
 .region-picker-head .region-picker-status { padding-bottom: 0; }
 .region-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px 2px; }
 .region-chips[hidden] { display: none; }
-.region-chip { border: 1px solid #016b83; border-radius: 0; padding: 3px 8px; background: #f2f8f9; color: #016b83; font: 600 .8rem "Barlow Semi Condensed", sans-serif; cursor: pointer; }
-.region-chip:hover { background: #a5e9e4; }
-.region-chip span { margin-left: 2px; font-weight: 700; }
+.region-chip { display: inline-flex; align-items: center; gap: 2px; border: 1px solid #016b83; border-radius: 0; padding: 3px 2px 3px 8px; background: #f2f8f9; color: #016b83; font: 600 .8rem "Barlow Semi Condensed", sans-serif; user-select: none; }
+.region-chip.draggable { cursor: grab; }
+.region-chip.dragging { opacity: .45; }
+.region-chip.drop-before { box-shadow: -3px 0 0 #002430; }
+.region-chip.drop-after { box-shadow: 3px 0 0 #002430; }
+.region-chip-remove { border: 0; background: none; padding: 0 5px; color: inherit; font: 700 .85rem "Barlow Semi Condensed", sans-serif; cursor: pointer; line-height: 1; }
+.region-chip-remove:hover { background: #a5e9e4; }
 .multi-region-picker .region-checkboxes label { padding: 5px 12px; }
 .multi-region-picker .region-checkboxes label:hover { background: #f2f2eb; }
 .region-empty { margin: 8px 12px; color: #5d6c71; font: 400 .9rem "Barlow Semi Condensed", sans-serif; }
