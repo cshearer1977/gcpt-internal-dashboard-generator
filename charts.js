@@ -135,6 +135,14 @@ function niceTicks(min, max, count = 5, integer = false) {
   for (let i = 0, v = lo; v <= hi + step * 1e-6; i++, v = lo + i * step) ticks.push(Number(v.toFixed(10)));
   return { ticks, step, lo, hi };
 }
+// GEM figures (Flourish) end the value axis at the data, not at the next round tick: the top
+// gridline can sit just below the tallest bar. Only a gap of more than a sixth of a step is trimmed.
+function trimDomain(ticks, step, lo, hi, dMin, dMax) {
+  let tHi = hi, tLo = lo;
+  if (dMax > 0 && hi - dMax > step / 6) tHi = Math.max(dMax * 1.02, ...ticks.filter((t) => t <= dMax));
+  if (dMin < 0 && dMin - lo > step / 6) tLo = Math.min(dMin * 1.02, ...ticks.filter((t) => t >= dMin));
+  return { tHi, tLo, shown: ticks.filter((t) => t <= tHi + 1e-9 && t >= tLo - 1e-9) };
+}
 // Enough decimals for the step itself (a 2.5 step needs one: 2.5, 5, 7.5, not 3, 5, 8).
 const decimalsFor = (step) => [0, 1, 2, 3].find((k) => Math.abs(Math.round(step * 10 ** k) - step * 10 ** k) < 1e-6) ?? 3;
 export function formatValue(v, decimals) {
@@ -253,10 +261,11 @@ function linePlot(spec, x0, y0, w) {
   const padL = yOff && !xOff && rows.length ? Math.ceil(textWidth(String(rows[0].label), 16) / 2) : 0;
   const top = y0 + 30, left = x0 + axisW + padL, pw = Math.max(80, w - axisW - padL - endW);
   const x = (i) => r1(n === 1 ? left + pw / 2 : left + (i * pw) / (n - 1));
-  const y = (v) => top + ((hi - v) / (hi - lo)) * h;
+  const trimmed = trimDomain(ticks, step, lo, hi, dMin, dMax);
+  const y = (v) => top + ((trimmed.tHi - v) / (trimmed.tHi - trimmed.tLo)) * h;
   const slot = n > 1 ? pw / (n - 1) : pw;
   let svg = spec.hideYTitle || suffix || yOff ? '' : `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
-  if (!yOff) svg += yAxis(x0, left, left + pw, y, ticks, decimals, suffix) + axisHit(spec, 'y', x0, top - 12, axisW - 6, h + 24);
+  if (!yOff) svg += yAxis(x0, left, left + pw, y, trimmed.shown, decimals, suffix) + axisHit(spec, 'y', x0, top - 12, axisW - 6, h + 24);
   if (!yOff && lo !== 0 && hi !== 0 && !ticks.includes(0)) svg += `<line class="axis-zero" x1="${left}" x2="${left + pw}" y1="${r1(y(0))}" y2="${r1(y(0))}"/>`;
   const labels = rows.map((r) => String(r.label));
   if (!xOff) svg += labelIndices(labels, slot).map((i) => `<text class="t-axis" x="${x(i)}" y="${top + h + 26}" text-anchor="middle">${esc(labels[i])}</text>`).join('') + axisHit(spec, 'x', left - 12, top + h + 8, pw + 24, 26);
@@ -349,7 +358,7 @@ function columnPlot(spec, x0, y0, w) {
   const barValue = (r) => (spec.signed ? Number(r.value) || 0 : Math.abs(Number(r.value) || 0));
   const totalOf = (r) => stackSeries.reduce((t, s) => t + (Number(r.values[s]) || 0), 0);
   const fmtValue = (v, withSuffix) => fmtLabel(v, spec.percent ? '%' : withSuffix ? suffix : '');
-  const widths = (b) => { const bwx = Math.min(spec.maxBarWidth || 56, Math.max(2, b * (b > 14 ? 0.7 : 0.82))), kk = Math.max(stackSeries.length, 1); return { bwx, subx: Math.min(b * 0.84, Math.max(bwx, 22 * kk)) / kk }; };
+  const widths = (b) => { const bwx = Math.min(spec.maxBarWidth || 64, Math.max(2, b * (b > 14 ? 0.78 : 0.84))), kk = Math.max(stackSeries.length, 1); return { bwx, subx: Math.min(b * 0.84, Math.max(bwx, 22 * kk)) / kk }; };
   // With values on, the axis is dropped when every bar can carry its own label (with its unit);
   // Shares always drop it. Otherwise the axis stays and only the latest period is labelled.
   // Stacks with segments on both sides of zero get two totals: one above, one below.
@@ -380,7 +389,8 @@ function columnPlot(spec, x0, y0, w) {
   // With no value axis there are no ticks to round to, so the bars use the full height (labels
   // that would leave the plot get headroom below).
   const tight = axisOff && (!spec.yDomain || spec._grown);
-  const yHi = tight ? Math.max(spec.yDomain ? spec.yDomain[1] : dMax, 1e-9) : hi, yLo = tight ? Math.min(spec.yDomain ? spec.yDomain[0] : dMin, 0) : lo;
+  const trimmed = trimDomain(ticks, step, lo, hi, dMin, dMax);
+  const yHi = tight ? Math.max(spec.yDomain ? spec.yDomain[1] : dMax, 1e-9) : trimmed.tHi, yLo = tight ? Math.min(spec.yDomain ? spec.yDomain[0] : dMin, 0) : trimmed.tLo;
   const y = (v) => top + ((yHi - v) / (yHi - yLo)) * h;
   const bars = []; // drawn bars, so value labels can clear their neighbours
   const rect = (i, v0, v1, color, xc = cx(i), ww = bw) => {
@@ -390,7 +400,7 @@ function columnPlot(spec, x0, y0, w) {
   };
   const k = Math.max(stackSeries.length, 1), groupW = Math.min(band * 0.84, Math.max(bw, 22 * k)), sub = groupW / k;
   let svg = spec.hideYTitle || suffix || axisOff ? '' : `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
-  if (!axisOff) svg += yAxis(x0, left, left + pw, y, ticks, decimals, suffix) + axisHit(spec, 'y', x0, top - 12, axisW - 6, h + 24);
+  if (!axisOff) svg += yAxis(x0, left, left + pw, y, trimmed.shown, decimals, suffix) + axisHit(spec, 'y', x0, top - 12, axisW - 6, h + 24);
   (spec.markers || []).forEach((m) => {
     const i = rows.findIndex((r) => String(r.label) === String(m.year));
     if (i < 0) return;
@@ -807,7 +817,8 @@ function svgStyle(fontCss = '') {
 }
 
 export function buildFigure(spec, width, { exportMode = false, logoHref = LOGO_URL, fontCss = '' } = {}) {
-  const P = 28, inner = width - 2 * P;
+  // GEM style guide: no outer margin (the page around the figure provides it); 32px between sections.
+  const P = 0, inner = width - 2 * P;
   let y = P;
   let body = '';
   const editable = spec.editable && !exportMode, editTargets = [];
@@ -857,17 +868,17 @@ export function buildFigure(spec, width, { exportMode = false, logoHref = LOGO_U
   body += plot.svg;
   y += plot.height;
   // Footer: source and notes on the left, GEM logo bottom right.
-  y += 28;
+  y += 32;
   const logoH = 40, logoW = logoH * LOGO_RATIO;
   const sourceLines = wrapText(spec.source, 14, 400, HEAD, inner - logoW - 28);
   sourceLines.forEach((line, i) => { body += `<text class="t-source" x="${P}" y="${y + 14 + i * 20}">${esc(line)}</text>`; });
   editTargets.push({ field: 'source', y: y - 2, h: sourceLines.length * 20 + 6, w: inner - logoW - 16 });
   const footerH = Math.max(sourceLines.length * 20, logoH);
   body += `<image href="${logoHref}" x="${r1(P + inner - logoW)}" y="${y + footerH - logoH}" width="${r1(logoW)}" height="${logoH}"/>`;
-  y += footerH + P;
+  y += footerH + Math.max(P, 4);
   const height = Math.ceil(y);
   const hoverLayer = exportMode ? '' : `<g class="hover-layer" pointer-events="none"></g><g class="hit-layer">${plot.hover.regions.map((r, i) => `<rect class="hit" data-i="${i}" x="${r1(r.x)}" y="${r1(r.y)}" width="${r1(Math.max(r.w, 1))}" height="${r1(r.h)}" fill="transparent"/>`).join('')}</g>`;
-  const editLayer = editable ? editTargets.map((t) => `<rect class="edit-target" data-field="${t.field}" x="${P - 6}" y="${r1(t.y)}" width="${r1(t.w ?? inner + 12)}" height="${r1(t.h)}"><title>Click to edit the ${t.field === 'source' ? 'source line' : t.field}</title></rect>`).join('') : '';
+  const editLayer = editable ? editTargets.map((t) => `<rect class="edit-target" data-field="${t.field}" x="${Math.max(0, P - 6)}" y="${r1(t.y)}" width="${r1(t.w ?? inner + 12)}" height="${r1(t.h)}"><title>Click to edit the ${t.field === 'source' ? 'source line' : t.field}</title></rect>`).join('') : '';
   const hatches = new Set();
   const paint = (s) => s.replace(/fill="hatch:#([0-9a-fA-F]{6})"/g, (m, hex) => { hatches.add(hex); return `fill="url(#gem-hatch-${hex})"`; })
     .replace(/(stroke|stop-color)="hatch:(#[0-9a-fA-F]{6})"/g, '$1="$2"').replace(/background:hatch:(#[0-9a-fA-F]{6})/g, 'background:$1');
@@ -1451,7 +1462,8 @@ export function renderChart(panel, spec) {
   if (panel._chart && panel._chart.spec.editKey !== spec.editKey) { textOverrides.clear(); legendLabels.clear(); }
   const edited = textOverrides.has(spec.editKey) || Object.keys(legendLabels.get(spec.editKey) || {}).length > 0;
   const prepared = prepare({ ...resolveSpec(spec), editable: spec.editKey != null });
-  const width = Math.min(chartWidth(panel), prepared.maxWidth || Infinity);
+  // GEM style guide: figures are at most 800px wide (header and footer included); tables may be wider.
+  const width = Math.min(chartWidth(panel), prepared.kind === 'rank-table' ? (prepared.maxWidth || Infinity) : Math.min(800, prepared.maxWidth || 800));
   const fig = buildFigure(prepared, width);
   // One line of help: what can be clicked in this particular figure.
   const clickable = ['the title, subtitle or source', prepared.legend?.length && 'the legend', AXIS_KINDS.has(prepared.kind) && 'an axis', /data-v="1"/.test(fig.svg) && 'a value label'].filter(Boolean);
@@ -1478,7 +1490,7 @@ export function renderChart(panel, spec) {
   }
   panel._chart = { spec, width, avail: chartWidth(panel) };
   const svg = panel.querySelector('svg'), layer = svg.querySelector('.hover-layer'), tooltip = panel.querySelector('.gem-tooltip');
-  if (prepared.maxWidth) svg.style.maxWidth = `${width}px`;
+  svg.style.maxWidth = `${width}px`;
   svg.querySelectorAll('.edit-target').forEach((target) => target.addEventListener('click', () => openTextEditor(panel, spec, target, prepared)));
   panel.querySelector('.chart-reset')?.addEventListener('click', () => { textOverrides.delete(spec.editKey); legendLabels.delete(spec.editKey); renderChart(panel, spec); });
   svg.querySelectorAll('.legend-rename').forEach((target) => target.addEventListener('click', () => openTextEditor(panel, spec, target, prepared)));
