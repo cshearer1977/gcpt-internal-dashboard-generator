@@ -363,7 +363,7 @@ elif view=='commitments':
         if not count_us and 'Country/Area' in f.columns:pledge=pledge.where(f['Country/Area'].astype(str)!='United States')
         f['tier']=np.select([plan.le(horizon),pledge.le(horizon),nz.notna()],['plan','pledge','nz'],'none')
         f['year']=np.where(f['tier']=='plan',plan,np.where(f['tier']=='pledge',pledge,np.nan))
-        names={'plan':'Plant planned retirement','pledge':'Country phaseout pledge only','nz':'Net-zero target only','none':'No commitment'}
+        names={'plan':'Planned retirement','pledge':'Country phaseout','nz':'Net-zero target','none':'No commitment'}
         panels=[]
         for g in geos:
             x=f if g=='Global' else f[f[region_column].astype(str).map(lambda s:g in s.split(' | '))]

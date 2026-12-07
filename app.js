@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged} from './charts.js?v=20261207.98';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261207.98';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged} from './charts.js?v=20261207.99';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261207.99';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -54,7 +54,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261207.98',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261207.99',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -357,7 +357,7 @@ function chartSpec(data){
   }else if(type==='commitments'){
     // Closure commitments: today's fleet by its firmest commitment to close (bars, one per place),
     // or capacity left each year to 2050 if plans and pledges hold (stacked areas, a grid for several
-    // places), with a dashed line for "if only plant plans count".
+    // places), with a dashed line for capacity without country phaseouts.
     const P=data.commitPanels||[],T=data.commitTiers||[],cu=data.commitUnit||'GW',share=$('#filter-commit-values').value==='share';
     const [tPlan,tPledge,tNz,tNone]=T,colors={[tPlan]:'#016B83',[tPledge]:'hatch:#016B83',[tNz]:'#BECCCF',[tNone]:'#7F142A'};
     const names=P.map(p=>p.title),where=names.length<=4?names.join(', '):`${names.length} places`,fleet='Operating, mothballed and construction capacity';
@@ -365,10 +365,10 @@ function chartSpec(data){
       const rowsOf=p=>p.years.map((y,i)=>({label:y,values:{[tNone]:p.tiers[tNone],[tNz]:p.tiers[tNz],[tPledge]:p.pledge[i],[tPlan]:p.plan[i]},
         ref:p.tiers[tPledge]>0?p.tiers[tNone]+p.tiers[tNz]+p.tiers[tPledge]+p.plan[i]:null,unit:cu}));
       const tip=(r,p)=>{const all=(p.activeSeries||[tPlan,tPledge,tNz,tNone]).slice().reverse().filter(s=>r.values[s]!=null).reverse();const items=[tPlan,tPledge,tNz,tNone].filter(s=>all.includes(s)&&Number(r.values[s])).map(s=>({name:s,value:r.values[s],color:colors[s]}));
-        return tooltipTable(r.label,items,cu)+`<div class="tip-total">Total <b>${formatValue(items.reduce((t,x)=>t+(Number(x.value)||0),0))} ${cu}</b></div>`+(r.ref!=null?`<div class="tip-total">If only plant plans count <b>${formatValue(r.ref)} ${cu}</b></div>`:'');};
+        return tooltipTable(r.label,items,cu)+`<div class="tip-total">Total <b>${formatValue(items.reduce((t,x)=>t+(Number(x.value)||0),0))} ${cu}</b></div>`+(r.ref!=null?`<div class="tip-total">Without phaseouts <b>${formatValue(r.ref)} ${cu}</b></div>`:'');};
       const present=[tNone,tNz,tPledge,tPlan].filter(t=>P.some(p=>p.tiers[t]>0)); // tiers no chosen place has are left out
       spec={...base,kind:'lines',timeSeries:true,area:'stacked',series:present,colors,unit:cu,rows:P.length?rowsOf(P[0]):[],
-        refLine:{label:'If only plant plans count',color:'#016B83'},
+        refLine:{label:'Without phaseouts',color:'#016B83'},
         title:`Coal ${noun} still online if closure plans and pledges hold`,subtitle:[where,plantText,cu],tooltip:(i,p)=>tip(p.rows[i],p)};
       // Several places: a panel each, on its own scale so smaller fleets still show their commitments.
       if(P.length>1)spec={...spec,kind:'grid',gridChart:'line',panelArea:true,noLegend:true,panels:P.map(p=>({title:p.title,rows:rowsOf(p)})),gridScale:'independent',subtitle:[where,plantText,cu,'Each place on its own scale']};
@@ -380,6 +380,7 @@ function chartSpec(data){
         title:`Coal ${noun} by commitment to close`,subtitle:[`${fleet}, ${releaseLabel(metadata.latest_period)}`,plantText,share?'Share of each place’s fleet':cu],tooltip:tip};
     }
     note=['Each unit counts once: its own planned retirement by 2050, else its country’s coal phaseout pledge, else a net-zero target. Net-zero targets are not treated as closure dates; no plant lifetime is assumed.',
+      data.commitShow==='time'?'The dashed line leaves out country phaseouts.':'',
       metadata.us_phaseout&&data.commitUsCounted===false?'US coal phaseout pledges are not counted.':''].filter(Boolean).join(' ');
   }else if(type==='status-today'){
     // Status today: each period's units that made the chosen change, split by their status in the
