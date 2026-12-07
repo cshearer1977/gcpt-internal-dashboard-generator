@@ -496,14 +496,14 @@ elif view=='status_rank':
     place_words=(['province','provinces'] if sub_country=='China' else ['state','states']) if sub_country else ['country','countries'];result['rankPlace']=place_words;result['rankArea']=area
     result['columns']=[{'key':'p1_rank','label':f'{period} rank','numeric':True},{'key':'p1_country','label':place_words[0].capitalize()},{'key':'p1_value','label':f'{period} total','numeric':True},{'key':'p1_share','label':f'{area} share'},{'key':'p1_cumulative_share','label':'Cumulative share'},{'key':'p2_rank','label':f'{p2} rank','numeric':True},{'key':'p2_country','label':place_words[0].capitalize()},{'key':'p2_value','label':f'{p2} total','numeric':True},{'key':'p2_share','label':f'{area} share'},{'key':'p2_cumulative_share','label':'Cumulative share'}];result['rows']=records(comparison)
 elif view=='activity':
-    activity_label=str(q.get('activity_year',summary['annual_periods'][-1]));year=activity_label[-4:];categories=['Newly proposed','Re-proposed','Permitted','Started construction','Resumed construction','Started operating','Retired','Cancelled'];scope=q.get('activity_scope','all_regions')
+    activity_label=str(q.get('activity_year',summary['annual_periods'][-1]));year=activity_label[-4:];categories=[c for c in (q.get('activity_categories') or []) if isinstance(c,str)] or ['Newly proposed','Re-proposed','Permitted','Started construction','Resumed construction','Started operating','Retired','Cancelled'];scope=q.get('activity_scope','all_regions')
     # Provinces and states are stored as 'China — Shanxi'; their views list one country's and drop the prefix.
     prefixes={'china_provinces':'China — ','india_states':'India — ','us_states':'United States — '};prefix=prefixes.get(scope,'')
     entities=countries_in(q.get('within') or 'Global') if scope=='countries' else [e for e in activity_entities if e.startswith(prefix)] if prefix else activity_entities
     d=agg[(agg.analysis=='annual_change')&(agg.period.astype(str)==str(year))&(agg.metric==metric)&(agg.plant_type==pt)&(agg.geography.isin(entities))&(agg.category.isin(categories))][['geography','category','value']].copy()
     permitted=agg[(agg.analysis=='permit')&(agg.period.astype(str)==str(year))&(agg.metric==metric)&(agg.plant_type==pt)&(agg.geography.isin(entities))][['geography','category','value']].copy()
     d=pd.concat([d,permitted],ignore_index=True)
-    d.loc[d.category.eq('Retired'),'value']=d.loc[d.category.eq('Retired'),'value'].abs()
+    d['value']=d['value'].abs() # activity counts size, so retirements (stored negative) add up like the rest
     p=d.pivot_table(index='geography',columns='category',values='value',aggfunc='sum',fill_value=0).reindex(columns=categories,fill_value=0).reset_index().rename(columns={'geography':'country'})
     if prefix:p['country']=p['country'].astype(str).str[len(prefix):]
     p['Total activity']=p[categories].sum(axis=1);p=p[p['Total activity']>0].sort_values(['Total activity','country'],ascending=[False,True]).reset_index(drop=True);p['rank']=p.index+1

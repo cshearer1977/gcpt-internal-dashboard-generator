@@ -106,6 +106,13 @@ if (!assets.workerSource.includes('# Releases built before the rename')) {
   if (!assets.workerSource.includes(rankRead)) throw new Error('Could not find where the hosted worker reads rankings.');
   assets.workerSource = assets.workerSource.replace(rankRead, rankRead + renameCode);
 }
+// Activity by year: the hosted worker takes the chosen change categories too (outside the synced blocks).
+assets.workerSource = assets.workerSource
+  .replace("categories=['Newly proposed','Re-proposed','Permitted','Started construction','Resumed construction','Started operating','Retired','Cancelled'];",
+    "categories=[c for c in (q.get('activity_categories') or []) if isinstance(c,str)] or ['Newly proposed','Re-proposed','Permitted','Started construction','Resumed construction','Started operating','Retired','Cancelled'];")
+  .replace("    d.loc[d.category.eq('Retired'),'value']=d.loc[d.category.eq('Retired'),'value'].abs()\n",
+    "    d['value']=d['value'].abs() # activity counts size, so retirements (stored negative) add up like the rest\n");
+if (!assets.workerSource.includes("q.get('activity_categories')")) throw new Error('Could not update the hosted Activity by year worker.');
 html = html.replace(assetsPattern, `$1${JSON.stringify(assets)}$3`);
 
 const inlineDrawStart = html.indexOf('function draw(data){');
@@ -121,7 +128,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.7.109');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.7.110');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');
