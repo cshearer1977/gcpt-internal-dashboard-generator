@@ -535,7 +535,7 @@ function rankTablePlot(spec, x0, y0, w) {
   const valueW = Math.max(84, textWidth(valueLabel, 16, 600) + 14);
   const cols = [
     { key: 'rank', label: 'Rank', w: 46, align: 'start' },
-    { key: 'country', label: 'Country', w: 0, align: 'start' },
+    { key: 'country', label: ((w) => w.charAt(0).toUpperCase() + w.slice(1))((spec.rankPlace || ['country'])[0]), w: 0, align: 'start' },
     { key: 'value', label: valueLabel, w: valueW, align: 'end' },
     { key: 'share', label: 'Share', w: 68, align: 'end' },
   ];
@@ -571,7 +571,7 @@ function rankTablePlot(spec, x0, y0, w) {
       const restValue = rest.reduce((t, item) => t + (Number(item.value) || 0), 0);
       const cum = parseFloat(String(items.at(-1)?.cumulative ?? '').replace('%', ''));
       const restShare = Number.isFinite(cum) ? `${Math.max(0, 100 - cum).toFixed(1)}%` : '';
-      const label = `Remaining ${rest.length} ${rest.length === 1 ? 'country' : 'countries'}`;
+      const label = `Remaining ${rest.length} ${(spec.rankPlace || ['country', 'countries'])[rest.length === 1 ? 0 : 1]}`;
       svg += `<line class="axis-zero" x1="${bx}" x2="${r1(bx + bw)}" y1="${bodyTop + shown * rowH + 4}" y2="${bodyTop + shown * rowH + 4}" style="stroke-width:.75"/>`;
       svg += `<text class="t-axis" x="${bx}" y="${yy}" style="font-style:italic">${esc(truncate(label, 16, 400, BODY, cols[0].w + cols[1].w - 6))}</text>`;
       svg += `<text class="t-label" x="${r1(tx(2))}" y="${yy}" text-anchor="end">${esc(formatValue(restValue))}</text>`;
@@ -902,7 +902,7 @@ function rankBars(spec, choice, n) {
   const restShare = Number.isFinite(cum) ? Math.max(0, 1 - cum / 100) : rest.reduce((t, x) => t + (Number(x.shareNum) || 0), 0);
   const noun = spec.rankNoun || 'capacity';
   const restNote = rest.length && restShare > 0
-    ? `The remaining ${formatValue(restShare * 100, restShare < 0.01 ? 1 : 0)}% of ${noun === 'capacity' ? 'capacity' : noun} is spread across ${rest.length} ${rest.length === 1 ? 'country' : 'countries'}${spec.rankWithin ? ` in ${spec.rankWithin}` : ''}.`
+    ? `The remaining ${formatValue(restShare * 100, restShare < 0.01 ? 1 : 0)}% of ${noun === 'capacity' ? 'capacity' : noun} is spread across ${rest.length} ${(spec.rankPlace || ['country', 'countries'])[rest.length === 1 ? 0 : 1]}${spec.rankWithin ? ` in ${spec.rankWithin}` : ''}.`
     : '';
   if (rankAsGrid(spec)) {
     // One panel per status, each its own top N on its own scale; no stacking, so nothing is split.
@@ -910,7 +910,7 @@ function rankBars(spec, choice, n) {
     const order = (SCHEME_ORDER[spec.colorScheme] || []).map((x) => x.toLowerCase()), at = (name) => { const i = order.indexOf(String(name).toLowerCase()); return i < 0 ? order.length : i; };
     const panels = [...period.panels].sort((a, b) => at(a.name) - at(b.name)).map((p) => {
       const cum = parseFloat(String(p.items[n - 1]?.cumulative ?? '').replace('%', '')), others = p.items.length - Math.min(n, p.items.length);
-      return { name: p.name, rows: p.items.slice(0, n).map((x) => ({ label: x.country, values: { [p.name]: x.value } })), restNote: others > 0 && Number.isFinite(cum) ? `Other ${others} ${others === 1 ? 'country' : 'countries'}: ${formatValue(Math.max(0, 100 - cum), 0)}% of the ${spec.rankWithin || 'global'} total` : '' };
+      return { name: p.name, rows: p.items.slice(0, n).map((x) => ({ label: x.country, values: { [p.name]: x.value } })), restNote: others > 0 && Number.isFinite(cum) ? `Other ${others} ${(spec.rankPlace || ['country', 'countries'])[others === 1 ? 0 : 1]}: ${formatValue(Math.max(0, 100 - cum), 0)}% of the ${spec.rankWithin || 'global'} total` : '' };
     });
     return {
       ...spec, kind: 'rank-grid', series: panels.map((p) => p.name), seriesBase: undefined, rankPanels: panels, topN: n,

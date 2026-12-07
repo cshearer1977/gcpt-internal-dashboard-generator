@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261206.83';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261206.83';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors} from './charts.js?v=20261206.84';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261206.84';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -52,7 +52,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261206.83',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261206.84',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -102,7 +102,9 @@ function buildWithinOptions(select){
   const group=(label,items)=>{const g=document.createElement('optgroup');g.label=label;items.forEach(([value,text])=>g.append(new Option(text,value)));return g;};
   const regionItems=Object.keys(tree).filter(r=>have.has(r)).sort(byName).flatMap(r=>[[r,r],...(tree[r]||[]).filter(s=>have.has(s)).sort(byName).map(s=>[s,`\u2003${s}`])]);
   const groups=geos.filter(g=>!globals.includes(g)&&!regional.has(g)&&!countries.has(g)&&!g.includes(' — ')).sort(byName).map(g=>[g,g]);
-  select.replaceChildren(group('Global',globals.map(g=>[g,g])),...(regionItems.length?[group('Regions',regionItems)]:[]),...(groups.length?[group('Groups',groups)]:[]));
+  // Provinces and states: rank China's provinces or India's or the US's states (sub:<country>).
+  const subs=[['China','China provinces'],['India','India states'],['United States','US states']].filter(([c])=>geos.some(g=>g.startsWith(`${c} — `))).map(([c,text])=>[`sub:${c}`,text]);
+  select.replaceChildren(group('Global',globals.map(g=>[g,g])),...(regionItems.length?[group('Regions',regionItems)]:[]),...(groups.length?[group('Groups',groups)]:[]),...(subs.length?[group('Provinces and states',subs)]:[]));
   select.value='Global';
 }
 const filterIds=['filter-geography','filter-metric','filter-plant-type','filter-period','filter-period2','filter-activity-year','filter-activity-scope','filter-within','filter-permit-scope','filter-permit-show','filter-permit-layout','filter-status','filter-frequency','filter-capacity-unit','filter-start-period','filter-end-period','filter-start-year','filter-end-year'];
@@ -164,6 +166,10 @@ $('#filter-permit-scope').addEventListener('change',()=>{if(activeView==='permit
 // Within applies to Country rankings, and to Activity by year when it lists countries.
 function syncWithinFilter(view=activeView){$('#within-filter-wrap').hidden=!(view==='status_rank'||(view==='activity'&&$('#filter-activity-scope').value==='countries'));}
 $('#filter-activity-scope').addEventListener('change',()=>syncWithinFilter());
+// On Activity by year, a province or state choice in Within is the same as View by: switch to it.
+$('#filter-within').addEventListener('change',event=>{const v=$('#filter-within').value;if(activeView!=='activity'||!v.startsWith('sub:'))return;
+  const scope={'sub:China':'china_provinces','sub:India':'india_states','sub:United States':'us_states'}[v];if(!scope)return;
+  $('#filter-within').value='Global';$('#filter-activity-scope').value=scope;syncWithinFilter();renderView();});
 async function renderView(){
   if(!metadata)return;const token=++latestRender;const params={view:activeView,geography:['additions_retirements','planned_retirements','age'].includes(activeView)?selectedGeographies()[0]:$('#filter-geography').value,geographies:['half_totals','status_changes','status_today','additions_retirements','planned_retirements','age','permits'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],permit_scope:$('#filter-permit-scope').value,permit_show:$('#filter-permit-show').value,permit_layout:$('#filter-permit-layout').value,measures:['Added','Retired','Net change'],metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,within:$('#filter-within').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
   $('#chart-panel').innerHTML='<div class="empty-state">Calculating view…</div>';$('#table-panel').innerHTML='';
@@ -263,7 +269,7 @@ function chartSpec(data){
   const unit=rows[0]?.unit||(metric==='capacity_mw'?'MW':noun);
   const statusText=sentence($('#filter-status').value),plantType=$('#filter-plant-type').value,plantText=plantType==='All'?'All plant types':`${plantType} plants only`;
   const geo=$('#filter-geography').value,geos=selectedGeographies(),annual=$('#filter-frequency').value==='annual',span=spanLabel(rows);
-  const p1=$('#filter-period').value,p2=$('#filter-period2').value,within=$('#filter-within')?.value||'Global';
+  const p1=$('#filter-period').value,p2=$('#filter-period2').value,within=(w=>w.startsWith('sub:')?w.slice(4):w)($('#filter-within')?.value||'Global');
   const base={rows,series,unit,markers:data.markers||[],filename:`gcpt-${view.replaceAll('_','-')}-${metadata.latest_period.replace(' ','-').toLowerCase()}`};
   let spec,note='';
   if(type==='multi-line'){
@@ -459,13 +465,13 @@ function chartSpec(data){
         names.forEach(n=>{r[`p${i}|${n}`]=Number(x.values[n])||0;});r[`p${i}|total`]=x.value;r[`p${i}|share`]=x.share;}));
       const lastRank=new Map(last.items.map(x=>[x.country,x.rank]));
       data.rows=[...byC.values()].map(r=>({rank:lastRank.get(r.country)??'',...r})).sort((x,y)=>(Number(y[`p${rankP.length-1}|total`])||0)-(Number(x[`p${rankP.length-1}|total`])||0));
-      data.columns=[{key:'rank',label:`${last.label} rank`,numeric:true},{key:'country',label:'Country'},...rankP.flatMap((p,i)=>[...names.map(n=>({key:`p${i}|${n}`,label:`${p.label} ${n}`,numeric:true})),{key:`p${i}|total`,label:`${p.label} total`,numeric:true},{key:`p${i}|share`,label:`${p.label} ${within==='Global'?'global':within} share`}])];
+      data.columns=[{key:'rank',label:`${last.label} rank`,numeric:true},{key:'country',label:sentence((data.rankPlace||['country'])[0])},...rankP.flatMap((p,i)=>[...names.map(n=>({key:`p${i}|${n}`,label:`${p.label} ${n}`,numeric:true})),{key:`p${i}|total`,label:`${p.label} total`,numeric:true},{key:`p${i}|share`,label:`${p.label} ${within==='Global'?'global':within} share`}])];
     }
     spec={...base,kind:'rank-table',rows:[],unit:valueUnit,valueLabel:metric==='capacity_mw'?`Capacity (${valueUnit})`:sentence(noun),
       // Periods are named by GCPT release (H1 2026 = July 2026, H2 2026 = January 2027).
       ranking:{periods:rankP,subtitleTail:plantText},topOptions:[5,10,15,20,25],defaultTop:10,
       hint:'Choose how many countries and which periods to show; the table below lists all of them',
-      title:`Top {n} countries${within!=='Global'?` in ${within}`:''} by ${data.rankMulti?listJoin(data.rankMulti.names).toLowerCase():statusText.toLowerCase()} coal ${noun}`,rankWithin:within!=='Global'?within:'',subtitle:[p1===p2?releaseLabel(p1):`${releaseLabel(p1)} and ${releaseLabel(p2)}`,plantText],
+      title:`Top {n} ${(data.rankPlace||['country','countries'])[1]}${within!=='Global'?` in ${within}`:''} by ${data.rankMulti?listJoin(data.rankMulti.names).toLowerCase():statusText.toLowerCase()} coal ${noun}`,rankWithin:within!=='Global'?within:'',rankPlace:data.rankPlace,subtitle:[p1===p2?releaseLabel(p1):`${releaseLabel(p1)} and ${releaseLabel(p2)}`,plantText],
       // Bars (Show as) or several statuses: ranked horizontal bars, one segment per status.
       series:names,seriesBase:rankBase||undefined,rankNote,rankNoun:noun,colorScheme:'statuses',
       tooltip:(i,p)=>{const r=p.rows?.[i];if(!r?.values)return '';const items=(p.activeSeries||Object.keys(r.values)).filter(n=>Number(r.values[n])).map(n=>({name:n,value:r.values[n],color:p.colors?.[n]||'#7F142A'}));
