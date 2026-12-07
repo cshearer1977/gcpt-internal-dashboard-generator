@@ -188,25 +188,28 @@ elif view=='operating_history':
             if f'H2 {y}' in status_periods:return f'H2 {y}',y
             if summary['latest_period']==f'H1 {y}':return summary['latest_period'],summary['latest_period']
         return None,y
-    rows=[]
-    for y in years:
+    def values_at(y):
         snap,label=source(y)
         table=snaps if snap else running;key=snap or y
-        vals={g:float(table.loc[key,g]) if key in table.index and g in table.columns else 0.0 for g in geos}
+        return label,{g:float(table.loc[key,g]) if key in table.index and g in table.columns else 0.0 for g in geos}
+    rows=[]
+    for y in years:
+        label,vals=values_at(y)
         rows.append({'label':label,'year':y,'values':vals})
     div=1;series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
     if metric=='capacity_mw' and capacity_unit=='gw':div=1000;series_unit='GW'
     for r in rows:r['values']={g:v/div for g,v in r['values'].items()};r['unit']=series_unit
     result['chartType']='operating-history';result['series']=geos;result['chart']=[{k:r[k] for k in ('label','values','unit')} for r in rows]
-    by_year={r['year']:r for r in rows};last=rows[-1] if rows else None
-    def change_since(g,y):
-        if y not in by_year or not last:return '—'
-        d=last['values'][g]-by_year[y]['values'][g];return ('+' if d>=0 else '−')+f'{fmt(abs(d))} {series_unit}'
+    last=rows[-1] if rows else None
+    # The 2015 baseline comes from the data, not the chart, so the card holds whatever years are shown.
+    paris_base={g:v/div for g,v in values_at('2015')[1].items()}
+    def change_since(g):
+        d=last['values'][g]-paris_base[g];return ('+' if d>=0 else '−')+f'{fmt(abs(d))} {series_unit}'
     result['cards']=[]
     for g in geos[:4]:
         if not last:break
         result['cards'].append(card(f"{g} · Operating, {last['label']}",f"{fmt(last['values'][g])} {series_unit}"))
-        if len(geos)<=2:result['cards'].append(card(f"{g} · Change since 2015",change_since(g,'2015')))
+        if len(geos)<=2 and int(last['year'])>2015:result['cards'].append(card(f"{g} · Change since 2015, to {last['label']}",change_since(g)))
     result['columns']=[{'key':'year','label':'Year'}]+[{'key':g,'label':g,'numeric':True} for g in geos]
     result['rows']=[{'year':r['label'],**r['values']} for r in rows]
 elif view=='status_today':
