@@ -451,7 +451,7 @@ function chartSpec(data){
     const barRows=rows.map(r=>({...r,value:Math.abs(Number(r.value)||0)}));
     spec={...base,kind:'bar',rows:barRows,retirementSeries:'bar',barColor:'#FE4F2D',title:`Planned coal retirements, ${span}`,subtitle:[geo,plantText],
       tooltip:(i,p)=>tooltipTable(rows[i].label,[{name:'Planned retirement',value:p.rows?.[i]?.value??barRows[i].value,color:'#FE4F2D'}],unit)};
-    if(base.markers.length)spec.legend=base.markers.map(m=>({name:m.label==='Net zero'?'Net-zero target':'Coal phaseout commitment',color:m.kind==='netzero'?'#4A57A8':'#7F142A',shape:'line'}));
+    if(base.markers.length)spec.legend=base.markers.map(m=>({name:m.label==='Net zero'?'Net-zero target':'Coal phaseout commitment',marker:m.label,color:m.kind==='netzero'?'#4A57A8':'#7F142A',shape:'line'}));
     note='Based on the planned retirement year field in the latest GCPT.';
   }else if(type==='stacked'){
     const isAge=view==='age';

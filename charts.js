@@ -387,7 +387,7 @@ function columnPlot(spec, x0, y0, w) {
   (spec.markers || []).forEach((m) => {
     const i = rows.findIndex((r) => String(r.label) === String(m.year));
     if (i < 0) return;
-    const c = MARKER_COLORS[m.kind] || INK, mx = r1(cx(i));
+    const c = m.color || MARKER_COLORS[m.kind] || INK, mx = r1(cx(i));
     const label = `${m.label} ${m.year}`, lw = textWidth(label, 16, 600);
     const flip = mx + 6 + lw > left + pw;
     // Labels sit in the empty part of the plot: the top normally, the bottom when bars hang below zero.
@@ -1336,6 +1336,8 @@ function applyColourChoices(s) {
   Object.entries(cc.overrides || {}).forEach(([nm, hex]) => { if (names.includes(nm)) colors[nm] = keep(colors[nm], hex); });
   s.colors = colors;
   s.legend = s.legend?.map((it) => ({ ...it, color: colors[it.name] ?? it.color }));
+  const markerColors = new Map((s.legend || []).filter((it) => it.marker).map((it) => [it.marker, it.color]));
+  if (markerColors.size) s.markers = (s.markers || []).map((m) => ({ ...m, color: markerColors.get(m.label) ?? m.color }));
 }
 // The popover for one series: palette swatches, any hex colour, reset, and (where the legend can
 // hide series) Hide / Show - the swatch used to do that on its own.
