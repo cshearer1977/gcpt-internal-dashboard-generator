@@ -128,8 +128,10 @@ button.region-group-title[aria-expanded="true"]::before { content: "▾ "; }
 .status-list label { display: flex !important; align-items: center; gap: 8px; padding: 5px 12px; color: #3a4a50; font-size: .9rem; }
 .chart-text-editor.source { font-weight: 400; }
 
-/* In-figure legend editing: click a name to rename, its colour box to hide or show (screen only). */
+/* In-figure legend editing: click a name to rename, its colour box to change the colour or hide it (screen only). */
 .gem-chart .legend-rename { fill: transparent; cursor: text; }
+.gem-chart .legend-swatch { fill: transparent; cursor: pointer; }
+.gem-chart .legend-swatch:hover { stroke: #016b83; stroke-width: 1; }
 .gem-chart .legend-rename:hover { fill: rgba(1, 107, 131, .06); stroke: #016b83; stroke-width: 1; stroke-dasharray: 4 3; }
 .gem-chart .legend-toggle { fill: transparent; cursor: pointer; }
 .gem-chart .legend-toggle:hover { stroke: #016b83; stroke-width: 1; }
@@ -184,3 +186,14 @@ button.region-group-title[aria-expanded="true"]::before { content: "▾ "; }
 /* Closure commitments: the "Count US coal phaseout" checkbox sits in the filter row like a select. */
 .check-filter .check-row { display: flex; align-items: center; gap: 6px; min-height: 38px; font-weight: 400; white-space: nowrap; }
 .check-filter input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: #016b83; }
+
+/* Colours: the popover's palette and the Options list of series. */
+.colour-swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.colour-swatches button { height: 24px; border: 1px solid rgba(0, 0, 0, .12); border-radius: 0; padding: 0; cursor: pointer; }
+.colour-swatches button.on { outline: 2px solid #002430; outline-offset: 1px; }
+.chart-colours { border-top: 1px solid #e3e6e6; margin-top: 6px; padding-top: 8px; display: grid; gap: 6px; }
+.chart-colour-list { display: grid; gap: 2px; max-height: 220px; overflow: auto; }
+.chart-colour-list button { display: flex; align-items: center; gap: 8px; border: 0; background: none; padding: 3px 2px; color: #3a4a50; font: 400 .9rem "Barlow Semi Condensed", sans-serif; text-align: left; cursor: pointer; }
+.chart-colour-list button:hover { background: #f2f8f9; }
+.chart-colour-list i { width: 14px; height: 14px; flex: none; }
+.chart-colour-reset { justify-self: start; border: 0; background: none; padding: 0; color: #016b83; text-decoration: underline; font: 600 .85rem "Barlow Semi Condensed", sans-serif; cursor: pointer; }

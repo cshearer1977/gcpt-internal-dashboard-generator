@@ -717,7 +717,9 @@ function gridPlot(spec, x0, y0, w) {
     const c = spec.colors[x], kx = kx0 + dx, ky = ky0 + 18 * ln;
     const keyed = spec.panels || spec.measureOf, off = keyed && !shownSeries.includes(x), dim = off ? ' opacity="0.3"' : '';
     const iw = (shape === 'box' ? 15 : 20) + textWidth(keyName(x), 13, 600);
-    const toggle = keyed && spec._editable ? `<rect class="legend-toggle" data-series="${esc(spec.measureOf ? spec.measureOf[x].measure : x)}" x="${r1(kx - 3)}" y="${ky - 4}" width="${r1(iw + 6)}" height="19"><title>${off ? 'Show' : 'Hide'} this category</title></rect>` : '';
+    // Grid keys: the swatch changes the colour (series keys only), the name hides or shows.
+    const sw = keyed && spec._editable && !spec.measureOf ? 16 : 0;
+    const toggle = keyed && spec._editable ? `${sw ? `<rect class="legend-swatch" data-series="${esc(x)}" x="${r1(kx - 3)}" y="${ky - 4}" width="${sw + 2}" height="19"><title>Change colour</title></rect>` : ''}<rect class="legend-toggle" data-series="${esc(spec.measureOf ? spec.measureOf[x].measure : x)}" x="${r1(kx - 3 + sw + 2)}" y="${ky - 4}" width="${r1(iw + 6 - sw - 2)}" height="19"><title>${off ? 'Show' : 'Hide'} this category</title></rect>` : '';
     return (shape === 'box' ? `<rect x="${r1(kx)}" y="${ky}" width="11" height="11" fill="${c}"${dim}/>` : `<line x1="${r1(kx)}" x2="${r1(kx + 16)}" y1="${ky + 5.5}" y2="${ky + 5.5}" stroke="${c}" stroke-width="2.5"/>`)
       + `<text class="t-key" x="${r1(kx + (shape === 'box' ? 15 : 20))}" y="${ky + 10}"${dim}>${esc(keyName(x))}</text>${toggle}`;
   }).join('');
@@ -829,7 +831,7 @@ export function buildFigure(spec, width, { exportMode = false, logoHref = LOGO_U
         : `<rect x="${lx}" y="${ly}" width="17.6" height="17.6" fill="${item.color}"/>`;
       const sx = item.shape === 'line' ? 26 : 21.6;
       const hits = editable
-        ? `${spec.hideable ? `<rect class="legend-toggle" data-series="${esc(item.name)}" x="${lx - 3}" y="${ly - 4}" width="${sx + 1}" height="26"><title>${item.inactive ? 'Show' : 'Hide'} this category</title></rect>` : ''}<rect class="legend-rename" data-field="legend" data-series="${esc(item.name)}" x="${r1(lx + sx - 3)}" y="${ly - 4}" width="${r1(tw + 7)}" height="26"><title>Click to rename</title></rect>`
+        ? `<rect class="legend-swatch" data-series="${esc(item.name)}" x="${lx - 3}" y="${ly - 4}" width="${sx + 1}" height="26"><title>Change colour${spec.hideable ? ' or hide' : ''}</title></rect><rect class="legend-rename" data-field="legend" data-series="${esc(item.name)}" x="${r1(lx + sx - 3)}" y="${ly - 4}" width="${r1(tw + 7)}" height="26"><title>Click to rename</title></rect>`
         : '';
       body += `<g class="legend-item${item.inactive ? ' inactive' : ''}" data-series="${esc(item.name)}">${swatch}<text class="t-legend" x="${lx + sx}" y="${ly + 14}">${esc(text)}</text>${hits}</g>`;
       lx += iw + 16;
@@ -1216,7 +1218,16 @@ function figureControls(spec, prepared, figSvg = '') {
   const remSel = spec.remainderPanels ? select('remainder', esc(spec.remainderLabel), [['total', 'Total'], ['excl', esc(spec.remainderExclLabel || 'Excluding')], ...(spec.remainderBoth ? [['both', 'Both']] : [])], remainderChoice(spec, o)) : '';
   const ageSel = spec.ageBands ? select('ageGroup', 'Group older plants', [['', 'No'], ['41', '41+'], ['51', '51+']], o.ageGroup || '') : '';
   const html = items.map(([key, label, on]) => `<label class="chart-check"><input type="checkbox" data-option="${key}"${on ? ' checked' : ''}> ${label}</label>${key === 'values' ? selects : ''}`).join('');
-  return { menu: remSel + ageSel + html, restore };
+  // Colours: a preset for the figure, then any single series (opens the colour popover).
+  let colourHtml = '';
+  if (colourable(prepared)) {
+    const cc = colourChoices.get(colourPage(spec)) || {}, names = colourNames(prepared);
+    colourHtml = `<div class="chart-colours"><label class="chart-check chart-select">Colours <select data-colour-preset>${COLOUR_PRESETS.map(([v, t]) => `<option value="${v}"${(cc.preset || 'gem') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`
+      + (cc.preset === 'highlight' ? `<label class="chart-check chart-select">Highlight <select data-colour-highlight>${names.map((n) => `<option value="${esc(n)}"${(cc.highlight || names[0]) === n ? ' selected' : ''}>${esc(prepared.seriesLabels?.[n] ?? n)}</option>`).join('')}</select></label>` : '')
+      + `<div class="chart-colour-list">${names.map((n) => `<button type="button" data-colour-series="${esc(n)}" title="Change colour"><i style="background:${String(prepared.colors?.[n] ?? '#ccc').replace('hatch:', '')}"></i>${esc(prepared.seriesLabels?.[n] ?? n)}</button>`).join('')}</div>`
+      + (cc.preset || Object.keys(cc.overrides || {}).length ? '<button type="button" class="chart-colour-reset">Reset colours</button>' : '') + '</div>';
+  }
+  return { menu: remSel + ageSel + html + colourHtml, restore };
 }
 
 // Automatic text and layout for a view, before any text the user typed.
@@ -1277,6 +1288,76 @@ const legendHidden = new Map(); // editKey -> Set of hidden series
 const HIDEABLE_KINDS = new Set(['lines', 'grouped', 'stacked-v', 'stacked-h', 'grid']);
 const capitalize = (name) => String(name).charAt(0).toUpperCase() + String(name).slice(1);
 
+// ---------- colours chosen by the user ----------
+// Per page (the view part of editKey), remembered in this browser: a preset for the whole figure and
+// colours for single series. Hatched series stay hatched in their new colour.
+const GEM_PALETTE = ['#016B83', '#004F61', '#099ED8', '#4A57A8', '#5D62B5', '#65BD8B', '#2E7D4F', '#E3A33B', '#F0715A', '#FE4F2D', '#df8182', '#7F142A', '#412e7a', '#9d88dd', '#6e8c91', '#BECCCF', '#002430', '#8a8a8a'];
+const CB_PALETTE = ['#0072B2', '#E69F00', '#009E73', '#D55E00', '#CC79A7', '#56B4E9', '#F0E442', '#000000']; // Okabe–Ito
+const COLOUR_PRESETS = [['gem', 'GEM'], ['mono', 'One colour'], ['highlight', 'Highlight one'], ['cb', 'Colour-blind safe']];
+const colourChoices = new Map(); // page -> { preset, highlight, overrides: { series: hex } }
+try { Object.entries(JSON.parse(localStorage.getItem('gem-chart-colours') || '{}')).forEach(([k, v]) => colourChoices.set(k, v)); } catch (e) { /* storage unavailable */ }
+const saveColours = () => { try { localStorage.setItem('gem-chart-colours', JSON.stringify(Object.fromEntries(colourChoices))); } catch (e) { /* storage unavailable */ } };
+const colourPage = (spec) => String(spec.editKey ?? 'chart').split(':')[0];
+const colourable = (s) => !s.measureOf && (s.series?.length || s.legend?.length);
+const colourNames = (s) => [...new Set([...(s.series || []), ...(s.legend || []).map((x) => x.name)])];
+function setColourChoice(spec, change) {
+  const page = colourPage(spec), cur = colourChoices.get(page) || {};
+  const next = { ...cur, ...change, overrides: { ...(cur.overrides || {}), ...(change.overrides || {}) } };
+  Object.keys(next.overrides).forEach((k) => { if (next.overrides[k] == null) delete next.overrides[k]; });
+  if ((!next.preset || next.preset === 'gem') && !Object.keys(next.overrides).length) colourChoices.delete(page); else colourChoices.set(page, next);
+  saveColours();
+}
+function applyColourChoices(s) {
+  const cc = colourChoices.get(colourPage(s));
+  if (!cc || !colourable(s)) return;
+  const names = colourNames(s), colors = { ...s.colors };
+  (s.legend || []).forEach((it) => { if (colors[it.name] == null && it.color) colors[it.name] = it.color; });
+  const keep = (orig, hex) => (String(orig ?? '').startsWith('hatch:') ? `hatch:${hex}` : hex);
+  if (cc.preset === 'mono') names.forEach((nm, i) => { colors[nm] = keep(colors[nm], lighten('#016B83', names.length > 1 ? (i / (names.length - 1)) * 0.72 : 0)); });
+  if (cc.preset === 'highlight') { const hi = names.includes(cc.highlight) ? cc.highlight : names[0]; names.forEach((nm) => { if (nm !== hi) colors[nm] = keep(colors[nm], '#BECCCF'); }); }
+  if (cc.preset === 'cb') names.forEach((nm, i) => { colors[nm] = keep(colors[nm], CB_PALETTE[i % CB_PALETTE.length]); });
+  Object.entries(cc.overrides || {}).forEach(([nm, hex]) => { if (names.includes(nm)) colors[nm] = keep(colors[nm], hex); });
+  s.colors = colors;
+  s.legend = s.legend?.map((it) => ({ ...it, color: colors[it.name] ?? it.color }));
+}
+// The popover for one series: palette swatches, any hex colour, reset, and (where the legend can
+// hide series) Hide / Show - the swatch used to do that on its own.
+function openColourEditor(panel, spec, prepared, name, event) {
+  panel.querySelector('.value-format')?.remove();
+  const cur = String(prepared.colors?.[name] ?? (prepared.legend || []).find((x) => x.name === name)?.color ?? '#016B83').replace('hatch:', '');
+  const item = (prepared.legend || []).find((x) => x.name === name), canHide = prepared.hideable && item;
+  const box = document.createElement('div');
+  box.className = 'value-format colour-editor';
+  box.innerHTML = `<strong>${esc(item?.label ?? name)}</strong>
+    <div class="colour-swatches">${GEM_PALETTE.map((h) => `<button type="button" data-hex="${h}" title="${h}" style="background:${h}"${h.toLowerCase() === cur.toLowerCase() ? ' class="on"' : ''}></button>`).join('')}</div>
+    <label>Hex <input type="text" data-f="hex" value="${esc(cur)}" spellcheck="false"></label>
+    <div class="value-format-actions">${canHide ? `<button type="button" data-act="hide">${item.inactive ? 'Show' : 'Hide'} this category</button>` : ''}<button type="button" data-act="reset">Reset</button><button type="button" data-act="done">Apply</button></div>`;
+  const host = panel.getBoundingClientRect();
+  panel.append(box);
+  const left = Math.min(event.clientX - host.left + panel.scrollLeft, panel.clientWidth - box.offsetWidth - 8);
+  Object.assign(box.style, { left: `${Math.max(8, left)}px`, top: `${event.clientY - host.top + panel.scrollTop + 12}px` });
+  const close = () => { box.remove(); document.removeEventListener('pointerdown', outside, true); };
+  const outside = (e) => { if (!box.contains(e.target)) close(); };
+  const set = (hex) => { setColourChoice(spec, { overrides: { [name]: hex } }); close(); renderChart(panel, spec); };
+  box.querySelectorAll('[data-hex]').forEach((b) => b.addEventListener('click', () => set(b.dataset.hex)));
+  const fromInput = () => { let v = box.querySelector('[data-f="hex"]').value.trim(); if (/^[0-9a-f]{6}$/i.test(v)) v = `#${v}`; if (/^#[0-9a-f]{6}$/i.test(v)) set(v.toUpperCase()); };
+  box.querySelector('[data-act="done"]').addEventListener('click', fromInput);
+  box.querySelector('[data-act="reset"]').addEventListener('click', () => set(null));
+  box.querySelector('[data-act="hide"]')?.addEventListener('click', () => {
+    if (prepared.measureToggle) { // Added / Retired / Net change
+      const hidden = new Set(measureHidden.get(spec.editKey) || []);
+      if (hidden.has(name)) hidden.delete(name); else if (['Added', 'Retired', 'Net change'].filter((x) => !hidden.has(x)).length > 1) hidden.add(name);
+      measureHidden.set(spec.editKey, hidden); close(); renderChart(panel, spec); return;
+    }
+    const store = prepared.toggle ? hiddenSeries : legendHidden, key = prepared.toggle ? spec.toggleKey : spec.editKey;
+    const hidden = store.get(key) || new Set();
+    if (hidden.has(name)) hidden.delete(name); else if (prepared.series.filter((x) => !hidden.has(x)).length > 1) hidden.add(name);
+    store.set(key, hidden); close(); renderChart(panel, spec);
+  });
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); fromInput(); } if (e.key === 'Escape') close(); });
+  setTimeout(() => document.addEventListener('pointerdown', outside, true));
+}
+
 function prepare(spec) {
   const s = { ...spec };
   const labels = (s.editKey != null && legendLabels.get(s.editKey)) || {};
@@ -1329,6 +1410,7 @@ function prepare(spec) {
     if (s.kind === 'mixed') { s.hideable = !!s.legend?.length; s.legend = s.legend?.map((item) => ({ ...item, inactive: hidden.has(item.name) })); }
     else s.activeSeries = s.series.filter((x) => !hidden.has(s.measureOf[x].measure));
   }
+  applyColourChoices(s);
   return s;
 }
 
@@ -1347,7 +1429,7 @@ export function renderChart(panel, spec) {
   const fig = buildFigure(prepared, width);
   // One line of help: what can be clicked in this particular figure.
   const clickable = ['the title, subtitle or source', prepared.legend?.length && 'the legend', AXIS_KINDS.has(prepared.kind) && 'an axis', /data-v="1"/.test(fig.svg) && 'a value label'].filter(Boolean);
-  const hint = `${spec.hint || 'Hover for values'} · Click ${clickable.length > 1 ? `${clickable.slice(0, -1).join(', ')} or ${clickable.at(-1)}` : clickable[0]} to edit it${prepared.panels || (prepared.measureOf && prepared.kind === 'grid') ? ' · Click a key item to hide or show it' : ''}`;
+  const hint = `${spec.hint || 'Hover for values'} · Click ${clickable.length > 1 ? `${clickable.slice(0, -1).join(', ')} or ${clickable.at(-1)}` : clickable[0]} to edit it${prepared.panels || (prepared.measureOf && prepared.kind === 'grid') ? ' · Click a key item to hide or show it' : ''}${colourable(prepared) && (prepared.legend?.length || (prepared.panels && !prepared.measureOf)) ? ' · Click a colour square to change it' : ''}`;
   // One quiet row: how the chart is drawn on the left; options, reset and download on the right.
   const fc = figureControls(spec, prepared, fig.svg);
   const menu = (cls, label, body, open) => `<details class="chart-menu ${cls}"${open ? ' open' : ''}><summary>${label}</summary><div class="chart-menu-panel">${body}</div></details>`;
@@ -1374,6 +1456,7 @@ export function renderChart(panel, spec) {
   svg.querySelectorAll('.edit-target').forEach((target) => target.addEventListener('click', () => openTextEditor(panel, spec, target, prepared)));
   panel.querySelector('.chart-reset')?.addEventListener('click', () => { textOverrides.delete(spec.editKey); legendLabels.delete(spec.editKey); renderChart(panel, spec); });
   svg.querySelectorAll('.legend-rename').forEach((target) => target.addEventListener('click', () => openTextEditor(panel, spec, target, prepared)));
+  svg.querySelectorAll('.legend-swatch').forEach((target) => target.addEventListener('click', (event) => openColourEditor(panel, spec, prepared, target.dataset.series, event)));
   svg.querySelectorAll('.legend-toggle').forEach((target) => target.addEventListener('click', () => {
     if (prepared.measureToggle) {
       const hidden = new Set(measureHidden.get(spec.editKey) || []), m = target.dataset.series;
@@ -1426,6 +1509,10 @@ export function renderChart(panel, spec) {
   svg.querySelectorAll('.axis-toggle').forEach((t) => t.addEventListener('click', () => setAxis(t.dataset.axis, 'hide')));
   panel.querySelectorAll('.axis-restore').forEach((b) => b.addEventListener('click', () => setAxis(b.dataset.axis, b.dataset.axis === 'y' ? 'show' : undefined)));
   svg.querySelectorAll('[data-v]').forEach((t) => t.addEventListener('click', (event) => openFormatEditor(panel, spec, event)));
+  panel.querySelector('.chart-options select[data-colour-preset]')?.addEventListener('change', (e) => { setColourChoice(spec, { preset: e.target.value }); renderChart(panel, spec); });
+  panel.querySelector('.chart-options select[data-colour-highlight]')?.addEventListener('change', (e) => { setColourChoice(spec, { highlight: e.target.value }); renderChart(panel, spec); });
+  panel.querySelectorAll('.chart-options button[data-colour-series]').forEach((b) => b.addEventListener('click', (event) => openColourEditor(panel, spec, prepared, b.dataset.colourSeries, event)));
+  panel.querySelector('.chart-options .chart-colour-reset')?.addEventListener('click', () => { colourChoices.delete(colourPage(spec)); saveColours(); renderChart(panel, spec); });
   panel.querySelectorAll('.chart-options select[data-option-select]').forEach((sel) => sel.addEventListener('change', () => {
     const cur = figureOptions.get(spec.editKey) || {};
     figureOptions.set(spec.editKey, sel.dataset.optionSelect === 'which' && sel.value === 'none' ? { ...cur, values: false, hideAll: true, which: 'auto' } : { ...cur, [sel.dataset.optionSelect]: sel.value });
