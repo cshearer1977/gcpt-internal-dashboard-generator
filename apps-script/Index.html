@@ -1835,7 +1835,9 @@ function prepare(spec) {
       s.colors = Object.fromEntries(s.series.map((x) => { const { geo, measure } = s.measureOf[x], c = regionColors[geo]; return [x, measure === 'Retired' ? lighten(c, 0.5) : measure === 'Net change' ? darken(c) : c]; }));
     }
     if (s.kind === 'lines' || (s.kind === 'grid' && s.gridChart === 'line')) s.colors = { ...s.colors, ...(LINE_COLORS[s.colorScheme] || {}) };
-    const hideable = s.toggle || (s.series.length > 1 && HIDEABLE_KINDS.has(s.kind));
+    // Reference lines are independent legend items, so keep the legend interactive even when the
+    // underlying chart has only one series.
+    const hideable = s.toggle || !!s.refLine || (s.series.length > 1 && HIDEABLE_KINDS.has(s.kind));
     if (hideable) {
       const store = s.toggle ? hiddenSeries : legendHidden, key = s.toggle ? s.toggleKey : s.editKey;
       const hidden = store.get(key) || new Set();
@@ -1938,6 +1940,7 @@ function renderChart(panel, spec) {
     const name = target.dataset.series, store = prepared.toggle ? hiddenSeries : legendHidden, key = prepared.toggle ? spec.toggleKey : spec.editKey;
     const hidden = store.get(key) || new Set();
     if (hidden.has(name)) hidden.delete(name);
+    else if (prepared.refLine?.label === name) hidden.add(name); // a reference line can be hidden independently
     else if (prepared.series.filter((x) => !hidden.has(x)).length > 1) hidden.add(name); // keep at least one
     store.set(key, hidden);
     renderChart(panel, spec);
