@@ -82,6 +82,7 @@ CHANGE_DERIVED = {"Proposed (new or revived)": {"Newly proposed", "Re-proposed"}
 STATUS_ALIASES = {
     "cancelled - inferred 4 y": "cancelled",
     "shelved - inferred 2 y": "shelved",
+    "shelved - inferred 4 y": "shelved",
 }
 
 
@@ -389,6 +390,102 @@ def main() -> None:
         ))
     changes = pd.concat(change_frames, ignore_index=True)
 
+    # Non-blocking, unit-level QA for the status-history handoff. Year fields cannot
+    # identify a half, so either H1 or H2 of the matching year is accepted.
+    qa_columns = [
+        "severity", "issue", "GEM unit/phase ID", "GEM location ID",
+        "Plant name", "Unit name", "Country/Area", "latest_status",
+        "Start year", "Retired year", "expected_period", "observed_period",
+        "previous_period", "previous_status",
+    ]
+    status_history_qa_rows = []
+    previous_period = periods[-1]
+    first_change_year = period_key(all_periods[0])[0] + 1
+    latest_release_year = period_key(args.latest_period)[0]
+
+    def expected_halves(value: object) -> str:
+        year_value = pd.to_numeric(pd.Series([value]), errors="coerce").iloc[0]
+        if pd.isna(year_value):
+            return ""
+        year_value = int(year_value)
+        return f"H1 {year_value} or H2 {year_value}"
+
+    def add_history_qa(row: pd.Series, issue: str, expected: str, observed: str, severity: str = "Review") -> None:
+        status_history_qa_rows.append({
+            "severity": severity,
+            "issue": issue,
+            "GEM unit/phase ID": row["GEM unit/phase ID"],
+            "GEM location ID": row["GEM location ID"],
+            "Plant name": row["Plant name"],
+            "Unit name": row["Unit name"],
+            "Country/Area": row["Country/Area"],
+            "latest_status": row["Status"],
+            "Start year": row["Start year"],
+            "Retired year": row["Retired year"],
+            "expected_period": expected,
+            "observed_period": observed,
+            "previous_period": previous_period,
+            "previous_status": row[previous_period],
+        })
+
+    change_status = changes.assign(
+        _from=changes["from_status"].astype("string").str.strip().str.casefold(),
+        _to=changes["to_status"].astype("string").str.strip().str.casefold(),
+    )
+    retirement_periods = (
+        change_status.loc[change_status["_to"].eq("retired") & ~change_status["_from"].eq("retired")]
+        .groupby("GEM unit/phase ID")["source_to_period"].agg(list).to_dict()
+    )
+    initial_operating_from = {
+        "xxx", "announced", "pre-permit", "permitted", "construction", "shelved", "cancelled",
+    }
+    operating_periods = (
+        change_status.loc[change_status["_to"].eq("operating") & change_status["_from"].isin(initial_operating_from)]
+        .groupby("GEM unit/phase ID")["source_to_period"].agg(list).to_dict()
+    )
+
+    for _, row in units.iterrows():
+        unit_id = row["GEM unit/phase ID"]
+        retired_year = pd.to_numeric(pd.Series([row["Retired year"]]), errors="coerce").iloc[0]
+        start_year = pd.to_numeric(pd.Series([row["Start year"]]), errors="coerce").iloc[0]
+        retired_observed = retirement_periods.get(unit_id, [])
+        operating_observed = operating_periods.get(unit_id, [])
+        retired_years = {period_key(period)[0] for period in retired_observed}
+        operating_years = {period_key(period)[0] for period in operating_observed}
+
+        if retired_observed and not pd.isna(retired_year) and int(retired_year) not in retired_years:
+            add_history_qa(row, "Retirement status change does not match Retired year", expected_halves(retired_year), ", ".join(retired_observed))
+        elif (
+            str(row["Status"]).strip().casefold() == "retired"
+            and not pd.isna(retired_year) and first_change_year <= int(retired_year) <= latest_release_year
+            and not retired_observed
+        ):
+            add_history_qa(row, "No recorded status change to retired", expected_halves(retired_year), "None")
+
+        if operating_observed and not pd.isna(start_year) and int(start_year) not in operating_years:
+            add_history_qa(row, "Operating status change does not match Start year", expected_halves(start_year), ", ".join(operating_observed))
+        elif (
+            str(row["Status"]).strip().casefold() in {"operating", "mothballed", "retired"}
+            and not pd.isna(start_year) and first_change_year <= int(start_year) <= latest_release_year
+            and not operating_observed
+        ):
+            add_history_qa(row, "No recorded initial status change to operating", expected_halves(start_year), "None")
+
+        first_appears = str(row[previous_period]).strip().casefold() == "xxx" and str(row["Status"]).strip().casefold() != "xxx"
+        if unit_id in new_ids or first_appears:
+            event_years = [int(value) for value in [start_year, retired_year] if not pd.isna(value)]
+            severity = "High" if event_years and min(event_years) < latest_release_year else "Review"
+            issue = "New GCPT unit is absent from the status-history file" if unit_id in new_ids else "Unit first appears after an XXX previous status"
+            add_history_qa(row, issue, f"Review history through {previous_period}", args.latest_period, severity)
+
+    status_history_qa = pd.DataFrame(status_history_qa_rows, columns=qa_columns)
+    if len(status_history_qa):
+        status_history_qa["_severity"] = status_history_qa["severity"].map({"High": 0, "Review": 1}).fillna(2)
+        status_history_qa = status_history_qa.sort_values(
+            ["_severity", "Country/Area", "Plant name", "GEM unit/phase ID", "issue"],
+            na_position="last",
+        ).drop(columns="_severity")
+
     available_periods = set(all_periods)
     latest_half, latest_year = PERIOD_PATTERN.match(args.latest_period).groups()
     annual_pairs = []
@@ -661,6 +758,7 @@ def main() -> None:
     status_rank_data.to_csv(output_dir / "status_rank_data.csv", index=False)
     activity_by_year_data.to_csv(output_dir / "activity_by_year_data.csv", index=False)
     unmapped.to_csv(output_dir / "unmapped_transitions.csv", index=False)
+    status_history_qa.to_csv(output_dir / "status_history_qa.csv", index=False)
 
     summary = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -683,6 +781,10 @@ def main() -> None:
         "qa": qa,
         "new_id_sample": new_ids[:25],
         "missing_id_sample": missing_ids[:25],
+        "status_history_qa_count": len(status_history_qa),
+        "status_history_qa": json.loads(
+            status_history_qa.where(pd.notna(status_history_qa), None).to_json(orient="records")
+        ),
     }
     with (output_dir / "run_summary.json").open("w", encoding="utf-8") as handle:
         json.dump(summary, handle, indent=2, ensure_ascii=False)

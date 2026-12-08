@@ -85,6 +85,11 @@ assets.workerSource = assets.workerSource.slice(0, hostedMetadataStart) + metada
 const refreshedStatusStart = assets.workerSource.indexOf("elif view=='status_changes':");
 const refreshedStatusEnd = assets.workerSource.indexOf("elif view in ['additions_retirements','planned_retirements']:", refreshedStatusStart);
 assets.workerSource = assets.workerSource.slice(0, refreshedStatusStart) + statusChangesCode + assets.workerSource.slice(refreshedStatusEnd);
+assets.workerSource = assets.workerSource.replace(
+  /'new_ids':summary\['new_ids'\],'missing_ids':summary\['missing_ids'\],'publish_ready':summary\['publish_ready'\](?:,\n'status_history_qa':summary\.get\('status_history_qa',\[\]\))?\}\)/,
+  "'new_ids':summary['new_ids'],'missing_ids':summary['missing_ids'],'publish_ready':summary['publish_ready'],\n'status_history_qa':summary.get('status_history_qa',[])})",
+);
+if (!assets.workerSource.includes("'status_history_qa':summary.get('status_history_qa',[])")) throw new Error('Could not add hosted status-history QA metadata.');
 // Closure commitments needs these unit-level fields in the compact published release. Older
 // releases did not retain them, so the viewer schema must advance with this addition.
 const releaseColumnAnchor = "                  'Combustion technology', 'Capacity (MW)', 'Permit Parsed',\n                  'Country/Area',";
@@ -146,7 +151,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.7.115');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.7.116');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');

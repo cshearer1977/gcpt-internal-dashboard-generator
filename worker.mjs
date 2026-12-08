@@ -152,7 +152,8 @@ json.dumps({'latest_period':summary['latest_period'],'periods':summary['historic
 'addition_years':[str(y) for y in range(2000,actual_end+1)],
 'planned_years':[str(y) for y in range(planned_start,planned_end+1)],
 'countries':countries,'activity_entities':activity_entities,'geography_members':geography_members,'qa':summary['qa'],'latest_rows':summary['latest_rows'],'geography_count':summary['geography_count'],
-'new_ids':summary['new_ids'],'missing_ids':summary['missing_ids'],'publish_ready':summary['publish_ready']})
+'new_ids':summary['new_ids'],'missing_ids':summary['missing_ids'],'publish_ready':summary['publish_ready'],
+'status_history_qa':summary.get('status_history_qa',[])})
 `);
     self.postMessage({type:'built',metadata:JSON.parse(metadataJson)});
   }catch(error){self.postMessage({type:'error',message:cleanError(error)});}
