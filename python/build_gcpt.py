@@ -58,6 +58,7 @@ def normalized(value):
     if pd.isna(value):
         return None
     value = unicodedata.normalize("NFKD", str(value)).encode("ascii", "ignore").decode("ascii")
+    value = re.sub(r"\(.*?\)", " ", value)
     value = re.sub(r"[^a-z0-9]+", " ", value.lower().replace("&", " and "))
     return " ".join(value.split())
 
@@ -100,6 +101,34 @@ def build(source: str, ember_path: str, commitments_path: str, year: int, output
     iso = df.pop("Country ISO 3")
     df.insert(df.columns.get_loc("Country") + 1, "Country ISO 3", iso)
 
+    # Capture source-data QA before filling safe calculation defaults. These findings are
+    # informational: they are retained in the workbook without stopping the build.
+    issues = []
+    def flag(mask, label):
+        for idx in df.index[pd.Series(mask, index=df.index).fillna(False)]:
+            issues.append({
+                "row": int(idx) + 2,
+                "unit_id": str(df.at[idx, "GEM unit/phase ID"]),
+                "issue": label,
+            })
+    for column in [
+        "Country", "Country ISO 3", "Capacity (MW)", "Combustion technology",
+        "Coal type", "Latitude", "Longitude", "Location accuracy",
+    ]:
+        if column in df:
+            flag(df[column].isna(), f"Missing {column}")
+    raw_capacity = pd.to_numeric(df["Capacity (MW)"], errors="coerce")
+    raw_status = df["Status"].astype("string").str.strip().str.lower()
+    raw_start = pd.to_numeric(df.get("Start year"), errors="coerce")
+    raw_retired = pd.to_numeric(df.get("Retired year"), errors="coerce")
+    flag(raw_capacity < 30, "Capacity below 30 MW")
+    flag(raw_status.eq("pre-construction"), "Status is pre-construction")
+    flag(raw_retired.notna() & ~raw_status.eq("retired"), "Retired year present but status is not retired")
+    flag(
+        raw_status.isin(["operating", "mothballed", "retired"]) & (raw_start > year),
+        f"Start year later than {year} for operating, mothballed, or retired unit",
+    )
+
     capacity = pd.to_numeric(df["Capacity (MW)"], errors="coerce")
     status = df["Status"].astype("string").str.strip().str.lower()
     running = status.isin(["operating", "mothballed"])
@@ -109,17 +138,28 @@ def build(source: str, ember_path: str, commitments_path: str, year: int, output
                         .groupby(["Country", "Country ISO 3"], as_index=False)["_capacity"].sum())
     ember["Year"] = pd.to_numeric(ember["Year"], errors="coerce")
     coal = ember[ember["Variable"].astype(str).str.casefold().eq("coal")]
-    generation = coal.sort_values("Year").groupby("ISO 3 code", as_index=False).tail(1)
-    cf = country_capacity.merge(generation[["ISO 3 code", "Value"]], left_on="Country ISO 3", right_on="ISO 3 code", how="left")
+    generation = coal.sort_values("Year").groupby("Area", as_index=False).tail(1)
+    cf = country_capacity.merge(
+        generation[["ISO 3 code", "Value"]],
+        left_on="Country ISO 3", right_on="ISO 3 code", how="left",
+    )
     cf["Value"] = pd.to_numeric(cf["Value"], errors="coerce")
     maximum = cf["_capacity"] * 8760 / 1e6
     cf["Capacity factor"] = (cf["Value"] / maximum).round(2)
     cf.loc[(cf["_capacity"] > 0) & (cf["Value"].fillna(0) == 0), "Capacity factor"] = GLOBAL_AVERAGE
     cf.loc[cf["Capacity factor"] > 0.72, "Capacity factor"] = GLOBAL_AVERAGE
     cf["Capacity factor"] = cf["Capacity factor"].fillna(0).clip(0, 1)
-    df = df.merge(cf[["Country ISO 3", "Capacity factor"]], on="Country ISO 3", how="left")
-    proposed = status.isin(["announced", "pre-permit", "permitted", "construction", "shelved"])
-    df.loc[df["Capacity factor"].isna() & proposed, "Capacity factor"] = GLOBAL_AVERAGE
+    proposed_statuses = ["announced", "pre-permit", "permitted", "construction", "shelved"]
+    countries_with_proposed = set(df.loc[status.isin(proposed_statuses), "Country"])
+    countries_with_running = set(df.loc[status.isin(["operating", "mothballed"]), "Country"])
+    countries_with_retired = set(df.loc[status.eq("retired"), "Country"])
+    proposed_only = countries_with_proposed - countries_with_running - countries_with_retired
+    proposed_rows = df.loc[df["Country"].isin(proposed_only), ["Country", "Country ISO 3"]].drop_duplicates()
+    proposed_rows["Capacity factor"] = GLOBAL_AVERAGE
+    cf_lookup = pd.concat([
+        cf[["Country", "Country ISO 3", "Capacity factor"]], proposed_rows,
+    ], ignore_index=True).drop_duplicates(["Country", "Country ISO 3"], keep="first")
+    df = df.merge(cf_lookup, on=["Country", "Country ISO 3"], how="left")
     df["Capacity factor"] = df["Capacity factor"].fillna(0)
 
     tech = df["Combustion technology"].astype("string").str.replace(r"\s*\[.*?\]", "", regex=True).fillna("unknown")
@@ -169,16 +209,6 @@ def build(source: str, ember_path: str, commitments_path: str, year: int, output
     df = df.loc[:, ~df.columns.str.contains("Imputed", case=False)]
     df = df.drop(columns=["Status (detail)", "Research Status", "Last Updated"], errors="ignore")
 
-    issues = []
-    def flag(mask, label):
-        for idx in df.index[pd.Series(mask, index=df.index).fillna(False)]:
-            issues.append({"row": int(idx) + 2, "unit_id": str(df.at[idx, "GEM unit/phase ID"]), "issue": label})
-    for column in ["Country/Area", "Country ISO 3", "Capacity (MW)", "Combustion technology", "Coal type", "Latitude", "Longitude", "Location accuracy"]:
-        if column in df: flag(df[column].isna(), f"Missing {column}")
-    flag(capacity < 30, "Capacity below 30 MW")
-    flag(status.eq("pre-construction"), "Status is pre-construction")
-    flag(retired.notna() & ~status.eq("retired"), "Retired year present but status is not retired")
-    flag(status.isin(["operating", "mothballed", "retired"]) & (start > year), f"Start year later than {year}")
     Path(qa_path).write_text(json.dumps({"rows": len(df), "issues": issues}, ensure_ascii=False))
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         df.to_excel(writer, sheet_name="Units", index=False)
