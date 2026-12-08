@@ -74,7 +74,11 @@ if (hostedGcptStart >= 0) {
 } else {
   assets.workerSource = assets.workerSource.slice(0, hostedBuildStart) + gcptBuildCode + assets.workerSource.slice(hostedBuildStart);
 }
+// Normalize the handler before adding it so repeated syncs stay idempotent.
 assets.workerSource = assets.workerSource.replace(
+  /^\s*if \(data\.type === 'buildGcpt'\) jobs = jobs\.then\(\(\) => buildGcpt\(data\)\);\n/gm,
+  '',
+).replace(
   "  if (data.type === 'build') jobs = jobs.then(() => build(data));",
   "  if (data.type === 'buildGcpt') jobs = jobs.then(() => buildGcpt(data));\n  if (data.type === 'build') jobs = jobs.then(() => build(data));",
 );
