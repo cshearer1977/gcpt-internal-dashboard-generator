@@ -378,11 +378,14 @@ function columnPlot(spec, x0, y0, w) {
   const segShares = segments && spec.stackLabels === 'shares'; // each segment as a share of its column
   const segmentDisplay = (r, s) => { const v = Number(r.values[s]) || 0; if (!segShares) return v;
     const total = stackSeries.reduce((t, x) => t + Math.abs(Number(r.values[x]) || 0), 0); return total ? (Math.abs(v) / total) * 100 : 0; };
-  const labelled = () => (kind === 'grouped' || segments ? rows.flatMap((r) => stackSeries.map((s) => segmentDisplay(r, s)))
+  // Added and retired (and the net change when both bars are hidden) carry the labels of a mixed chart.
+  const mixedVals = (r) => (off.has('Added') && off.has('Retired') ? [off.has('Net change') ? 0 : Number(r.net) || 0]
+    : [...(off.has('Added') ? [] : [Number(r.added) || 0]), ...(off.has('Retired') ? [] : [Number(r.retired) || 0])]);
+  const labelled = () => (kind === 'mixed' ? rows.flatMap(mixedVals) : kind === 'grouped' || segments ? rows.flatMap((r) => stackSeries.map((s) => segmentDisplay(r, s)))
     : kind === 'bar' ? rows.map(barValue) : rows.flatMap((r) => sides(r).filter((v, k) => v !== 0 || k === 0)));
   const which = spec.valueWhich || 'auto';
   let autoOff = false;
-  if (spec.showValues && kind !== 'mixed' && (which === 'auto' || which === 'all')) {
+  if (spec.showValues && (which === 'auto' || which === 'all')) {
     if (spec.percent) autoOff = true;
     else {
       const band0 = Math.max(80, w - 16) / Math.max(n, 1), { subx } = widths(band0);
@@ -452,7 +455,7 @@ function columnPlot(spec, x0, y0, w) {
   if (lo <= 0 && hi >= 0) svg += `<line class="axis-zero" x1="${left}" x2="${left + pw}" y1="${r1(y(0))}" y2="${r1(y(0))}"/>`;
   // Value labels: every bar (with its unit) when the axis is dropped, otherwise just the latest
   // period. Stacked bars carry totals; Shares carry the percentage inside each segment.
-  if (spec.showValues && kind !== 'mixed') {
+  if (spec.showValues) {
     const text = (v) => fmtValue(v, axisOff);
     const label = (x, yy, t, fill = INK) => `<text class="t-value" data-v="1" x="${r1(x)}" y="${r1(yy)}" text-anchor="middle" style="fill:${fill}">${esc(t)}</text>`;
     // A label wider than its bar is raised (or, below zero, lowered) past any bar its text crosses.
@@ -480,9 +483,10 @@ function columnPlot(spec, x0, y0, w) {
     const room = kind === 'grouped' ? sub : segments ? bw - 4 : band - 2;
     const fitAll = Math.max(0, ...labelled().map((v) => textWidth(segShares ? `${Math.round(v)}%` : text(v), 13, 600))) <= room;
     const pickBy = (vals) => (which === 'auto' ? new Set(fitAll ? vals.keys() : [n - 1]) : pickIndices(which, vals));
-    const picked = pickBy(rows.map((r) => (kind === 'bar' ? barValue(r) : kind === 'grouped' ? 0 : totalOf(r))));
+    const picked = pickBy(rows.map((r) => (kind === 'bar' ? barValue(r) : kind === 'grouped' ? 0 : kind === 'mixed' ? mixedVals(r).reduce((t, v) => t + Math.abs(v), 0) : totalOf(r))));
     const show = (i) => picked.has(i);
     if (kind === 'bar') rows.forEach((r, i) => { if (show(i)) svg += atEnd(cx(i), barValue(r)); });
+    else if (kind === 'mixed') rows.forEach((r, i) => { if (show(i)) mixedVals(r).forEach((v) => { if (v) svg += atEnd(cx(i), v); }); });
     else if (kind === 'grouped') {
       // Min and max are found per series. Within a period the tallest bar is labelled first, so the
       // others stack above it; with several series each label takes its series' colour (deepened
@@ -718,6 +722,8 @@ function gridPlot(spec, x0, y0, w) {
       ? spec.panels.flatMap((p) => p.rows.flatMap((r) => { let pos = 0, neg = 0; shownSeries.forEach((s) => { const v = value(r, s); if (v >= 0) pos += v; else neg += v; }); return [pos, neg, Number(r.ref) || 0]; }))
       : spec.rows.flatMap((r) => shownSeries.map((s) => value(r, s)));
     domain = [Math.min(0, ...vals), Math.max(0, ...vals)];
+    // Panels share one scale, so they can't each grow for their labels: leave room for them up front.
+    if (spec.showValues) domain = [domain[0] * 1.14, domain[1] * 1.14];
   }
   // The first panel carries a key instead of a legend: added / retired / net change for region
   // measures, or the stacked series for panels. It wraps to the panel width; every panel keeps
@@ -1186,7 +1192,7 @@ const axisPrefs = new Map(); // editKey -> { y: 'show' | 'hide', x: 'hide' }
 const measureHidden = new Map(); // editKey -> Set of hidden measures ('Added', 'Retired', 'Net change')
 const valueFormats = new Map(); // editKey -> { prefix, suffix, decimals }
 const AXIS_KINDS = new Set(['lines', 'bar', 'grouped', 'stacked-v', 'mixed', 'grid']);
-const VALUE_KINDS = new Set(['lines', 'bar', 'grouped', 'stacked-v', 'grid']);
+const VALUE_KINDS = new Set(['lines', 'bar', 'grouped', 'stacked-v', 'grid', 'mixed']);
 function retirementTargets(spec) {
   const r = spec.retirementSeries;
   return r === 'all' || r === 'bar' || (Array.isArray(r) && r.length) ? r : null;
@@ -1235,7 +1241,7 @@ function applyFigureOptions(spec) {
 function figureControls(spec, prepared, figSvg = '') {
   const o = figureOptions.get(spec.editKey) || {}, items = [];
   // Show values also comes back for any chart whose labels were hidden, so they can be restored.
-  if ((VALUE_KINDS.has(prepared.kind) && !prepared.measureOf) || o.hideAll) items.push(['values', 'Show values', o.values && !o.hideAll]);
+  if (VALUE_KINDS.has(prepared.kind) || o.hideAll) items.push(['values', 'Show values', o.values && !o.hideAll]);
   // Hide title / subtitle: the figure closes up, so the chart starts higher (title-less figures for slides).
   items.push(['hideTitle', 'Hide title', !!o.hideTitle], ['hideSubtitle', 'Hide subtitle', !!o.hideSubtitle]);
   if (prepared.hasLegend || o.hideLegend) items.push(['hideLegend', 'Hide legend', !!o.hideLegend]);
