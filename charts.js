@@ -234,6 +234,13 @@ function parisMark(spec, labels, xAt, top, h) {
     + `<text class="t-annot" x="${px}" y="${top - 8}" text-anchor="middle" style="font-family:'${BODY}',sans-serif;font-size:14px;font-weight:700;fill:#3A4A50">Paris Agreement</text>`;
 }
 
+// A reference line's value for one row: hiding a category it counts (refLine.exclude) takes that
+// category out of the line too, so the line stays comparable with the stack shown.
+function refValue(spec, r) {
+  const shown = spec.activeSeries || spec.series || [];
+  return (Number(r.ref) || 0) - (spec.refLine?.exclude || []).filter((s) => !shown.includes(s)).reduce((t, s) => t + (Number(r.values?.[s]) || 0), 0);
+}
+
 function linePlot(spec, x0, y0, w) {
   const { rows, colors, unit } = spec;
   const series = spec.activeSeries || spec.series, name = (s) => spec.seriesLabels?.[s] ?? s;
@@ -242,9 +249,10 @@ function linePlot(spec, x0, y0, w) {
   const stackedArea = spec.area === 'stacked' && series.length > 1;
   const cum = stackedArea ? rows.map((r) => { let t = 0; return series.map((s) => (t += Number(r.values[s]) || 0)); }) : null;
   // Reference line (e.g. "If only plant plans count"): a dashed line from each row's ref value.
-  const ref = spec.refLine && rows.some((r) => r.ref != null) ? spec.refLine : null, REF = '\u0000ref';
-  const refLast = ref ? Number(rows.at(-1)?.ref) || 0 : 0;
-  const vals = [...(stackedArea ? cum.map((c) => c.at(-1)) : rows.flatMap((r) => series.map((s) => Number(r.values[s]) || 0))), ...(ref ? rows.map((r) => Number(r.ref) || 0) : [])];
+  const ref = spec.refLine && !spec.refOff && rows.some((r) => r.ref != null) ? spec.refLine : null, REF = '\u0000ref';
+  const refOf = (r) => refValue(spec, r);
+  const refLast = ref ? refOf(rows.at(-1) || {}) : 0;
+  const vals = [...(stackedArea ? cum.map((c) => c.at(-1)) : rows.flatMap((r) => series.map((s) => Number(r.values[s]) || 0))), ...(ref ? rows.map(refOf) : [])];
   const [dMin, dMax] = spec.yDomain || [Math.min(0, ...vals), Math.max(0, ...vals)];
   const { ticks, step, lo, hi } = niceTicks(dMin, dMax, spec.tickCount || 5, spec.integer);
   const decimals = spec.integer ? 0 : decimalsFor(step), suffix = axisSuffix(spec), fmtLabel = labelFormatter(spec);
@@ -256,8 +264,10 @@ function linePlot(spec, x0, y0, w) {
   const endY = (s) => { if (!stackedArea || !n) return last(s); const k = series.indexOf(s), c = cum[n - 1]; return ((k ? c[k - 1] : 0) + c[k]) / 2; };
   const direct = series.length > 1 && series.length <= 6;
   const endText = (s) => fmtLabel(last(s), unit);
+  // End labels: 16px, or smaller where a chart asks (endLabelSize) so busy panels stay readable.
+  const ls = spec.endLabelSize || 16, lgap = ls + 3, lstyle = ls !== 16 ? ` style="font-size:${ls}px"` : '';
   const endW = direct
-    ? Math.max(...series.map((s) => textWidth(name(s), 16, 600)), ref ? textWidth(ref.label, 16, 600) : 0) + 30
+    ? Math.max(...series.map((s) => textWidth(name(s), ls, 600)), ref ? textWidth(name(ref.label), ls, 600) : 0) + 30
     : series.length === 1 ? textWidth(endText(series[0]), 16, 600) + 16 : 12;
   // Without a y-axis, leave room so the first x label stays inside the margin.
   const padL = yOff && !xOff && rows.length ? Math.ceil(textWidth(String(rows[0].label), 16) / 2) : 0;
@@ -287,7 +297,7 @@ function linePlot(spec, x0, y0, w) {
     svg += `<polyline fill="none" stroke="${String(colors[s]).replace('hatch:', '')}" stroke-width="${series.length === 1 ? 3 : 2.5}" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/>`;
   });
   if (spec.highlightLatest && n > 1) series.forEach((s) => { svg += `<circle cx="${x(n - 1)}" cy="${r1(y(topOf(n - 1, s)))}" r="7" fill="${series.length === 1 ? '#FE4F2D' : String(colors[s]).replace('hatch:', '')}" stroke="#fff" stroke-width="2"/>`; });
-  if (ref && n > 1) svg += `<polyline fill="none" stroke="${String(ref.color).replace('hatch:', '')}" stroke-width="2" stroke-dasharray="6 4" points="${rows.map((r, i) => `${x(i)},${r1(y(Number(r.ref) || 0))}`).join(' ')}"/>`;
+  if (ref && n > 1) svg += `<polyline fill="none" stroke="${String(ref.color).replace('hatch:', '')}" stroke-width="2" stroke-dasharray="6 4" points="${rows.map((r, i) => `${x(i)},${r1(y(refOf(r)))}`).join(' ')}"/>`;
   if (n === 1) series.forEach((s) => { svg += `<circle cx="${x(0)}" cy="${r1(y(last(s)))}" r="4" fill="${colors[s]}"/>`; });
   if (series.length === 1 && n) {
     const s = series[0], yy = r1(y(last(s)));
@@ -295,14 +305,14 @@ function linePlot(spec, x0, y0, w) {
   } else if (direct && n) {
     // Direct labels at line ends, nudged apart so they never collide.
     const items = [...series.map((s) => ({ s, y: y(endY(s)) })), ...(ref ? [{ s: REF, y: y(refLast) }] : [])].sort((a, b) => a.y - b.y);
-    const ink = (s) => String(s === REF ? ref.color : colors[s]).replace('hatch:', ''), nameOf = (s) => (s === REF ? ref.label : name(s));
-    for (let i = 1; i < items.length; i++) items[i].y = Math.max(items[i].y, items[i - 1].y + 19);
+    const ink = (s) => String(s === REF ? ref.color : colors[s]).replace('hatch:', ''), nameOf = (s) => name(s === REF ? ref.label : s);
+    for (let i = 1; i < items.length; i++) items[i].y = Math.max(items[i].y, items[i - 1].y + lgap);
     const overflow = items.at(-1).y - (top + h);
     if (overflow > 0) items.forEach((it) => { it.y -= overflow; });
-    for (let i = items.length - 2; i >= 0; i--) items[i].y = Math.min(items[i].y, items[i + 1].y - 19);
+    for (let i = items.length - 2; i >= 0; i--) items[i].y = Math.min(items[i].y, items[i + 1].y - lgap);
     items.forEach(({ s, y: ly }) => {
       const ex = x(n - 1), ey = r1(y(s === REF ? refLast : endY(s)));
-      svg += `<circle cx="${ex}" cy="${ey}" r="4" fill="${ink(s)}"/><path d="M${ex + 6},${ey} L${ex + 12},${r1(ly)} L${ex + 18},${r1(ly)}" fill="none" stroke="${ink(s)}" stroke-width="1.5"/><text class="t-label" x="${ex + 22}" y="${r1(ly) + 5}" fill="${INK}">${esc(nameOf(s))}</text>`;
+      svg += `<circle cx="${ex}" cy="${ey}" r="4" fill="${ink(s)}"/><path d="M${ex + 6},${ey} L${ex + 12},${r1(ly)} L${ex + 18},${r1(ly)}" fill="none" stroke="${ink(s)}" stroke-width="1.5"/><text class="t-label" x="${ex + 22}" y="${r1(ly) + Math.round(ls * 0.31)}" fill="${INK}"${lstyle}>${esc(nameOf(s))}</text>`;
     });
   }
   // Value labels on the chosen points (first and last by default). A single line already shows its
@@ -724,7 +734,7 @@ function gridPlot(spec, x0, y0, w) {
   let domain = null;
   if (spec.gridScale !== 'independent') {
     const vals = spec.panels
-      ? spec.panels.flatMap((p) => p.rows.flatMap((r) => { let pos = 0, neg = 0; shownSeries.forEach((s) => { const v = value(r, s); if (v >= 0) pos += v; else neg += v; }); return [pos, neg, Number(r.ref) || 0]; }))
+      ? spec.panels.flatMap((p) => p.rows.flatMap((r) => { let pos = 0, neg = 0; shownSeries.forEach((s) => { const v = value(r, s); if (v >= 0) pos += v; else neg += v; }); return [pos, neg, spec.refOff ? 0 : refValue({ ...spec, activeSeries: shownSeries }, r)]; }))
       : spec.rows.flatMap((r) => shownSeries.map((s) => value(r, s)));
     domain = [Math.min(0, ...vals), Math.max(0, ...vals)];
     // Panels share one scale, so they can't each grow for their labels: leave room for them up front.
@@ -736,7 +746,8 @@ function gridPlot(spec, x0, y0, w) {
   const keyName = (x) => spec.seriesLabels?.[x] ?? (spec.measureOf ? spec.measureOf[x].measure : spec.toggle ? capitalize(x) : x);
   // On screen the panel key lists every series, hidden ones greyed out, and a click hides or shows
   // one; downloads list only what is shown.
-  const keyItems = spec.hideLegend ? [] : spec.panels ? (spec._editable ? spec.series : shownSeries).map((x) => [x, 'box'])
+  const refKey = spec.refLine && (spec._editable || !spec.refOff) ? [[spec.refLine.label, 'dash']] : [];
+  const keyItems = spec.hideLegend ? [] : spec.panels ? [...(spec._editable ? spec.series : shownSeries).map((x) => [x, 'box']), ...refKey]
     : spec.measureOf && spec.gridChart !== 'line' ? (() => {
       const pool = spec._editable ? spec.series : shownSeries, geo0 = spec.measureOf[pool[0]]?.geo;
       return [['Added', 'box'], ['Retired', 'box'], ['Net change', 'line']].map(([m, shape]) => [pool.find((x) => spec.measureOf[x].geo === geo0 && spec.measureOf[x].measure === m), shape]).filter(([x]) => x);
@@ -757,13 +768,13 @@ function gridPlot(spec, x0, y0, w) {
   }
   const keyLines = keyLayout.length ? keyLayout.at(-1).line + 1 : 0;
   const drawKey = (kx0, ky0) => keyLayout.map(({ x, shape, dx, line: ln }) => {
-    const c = spec.colors[x], kx = kx0 + dx, ky = ky0 + 18 * ln;
-    const keyed = spec.panels || spec.measureOf, off = keyed && !shownSeries.includes(x), dim = off ? ' opacity="0.3"' : '';
+    const isRef = shape === 'dash', c = isRef ? spec.refLine.color : spec.colors[x], kx = kx0 + dx, ky = ky0 + 18 * ln;
+    const keyed = spec.panels || spec.measureOf, off = keyed && (isRef ? !!spec.refOff : !shownSeries.includes(x)), dim = off ? ' opacity="0.3"' : '';
     const iw = (shape === 'box' ? 15 : 20) + textWidth(keyName(x), 13, 600);
     // Grid keys: the swatch changes the colour (series keys only), the name hides or shows.
-    const sw = keyed && spec._editable && !spec.measureOf ? 16 : 0;
+    const sw = keyed && spec._editable && !spec.measureOf && !isRef ? 16 : 0;
     const toggle = keyed && spec._editable ? `${sw ? `<rect class="legend-swatch" data-series="${esc(x)}" x="${r1(kx - 3)}" y="${ky - 4}" width="${sw + 2}" height="19"><title>Change colour</title></rect>` : ''}<rect class="legend-toggle" data-series="${esc(spec.measureOf ? spec.measureOf[x].measure : x)}" x="${r1(kx - 3 + sw + 2)}" y="${ky - 4}" width="${r1(iw + 6 - sw - 2)}" height="19"><title>${off ? 'Show' : 'Hide'} this category</title></rect>` : '';
-    return (shape === 'box' ? `<rect x="${r1(kx)}" y="${ky}" width="11" height="11" fill="${c}"${dim}/>` : `<line x1="${r1(kx)}" x2="${r1(kx + 16)}" y1="${ky + 5.5}" y2="${ky + 5.5}" stroke="${c}" stroke-width="2.5"/>`)
+    return (shape === 'box' ? `<rect x="${r1(kx)}" y="${ky}" width="11" height="11" fill="${c}"${dim}/>` : `<line x1="${r1(kx)}" x2="${r1(kx + 16)}" y1="${ky + 5.5}" y2="${ky + 5.5}" stroke="${c}" stroke-width="2.5"${shape === 'dash' ? ' stroke-dasharray="5 3"' : ''}${dim}/>`)
       + `<text class="t-key" x="${r1(kx + (shape === 'box' ? 15 : 20))}" y="${ky + 10}"${dim}>${esc(keyName(x))}</text>${toggle}`;
   }).join('');
   let svg = '', y = y0, rowH = 0;
@@ -870,14 +881,14 @@ export function buildFigure(spec, width, { exportMode = false, logoHref = LOGO_U
     if (y > P) y += 22; // no gap above when the title and subtitle are hidden
     let lx = P, ly = y;
     legend.forEach((item) => {
-      const text = item.label ?? item.name, tw = textWidth(text, 16), iw = (item.shape === 'line' ? 22 : 17.6) + 4 + tw;
+      const text = item.label ?? item.name, tw = textWidth(text, 16), iw = (item.shape === 'line' || item.shape === 'dash' ? 22 : 17.6) + 4 + tw;
       if (lx > P && lx + iw > P + inner) { lx = P; ly += 28; }
-      const swatch = item.shape === 'line'
-        ? `<line x1="${lx}" x2="${lx + 22}" y1="${ly + 9}" y2="${ly + 9}" stroke="${item.color}" stroke-width="3"/>`
+      const swatch = item.shape === 'line' || item.shape === 'dash'
+        ? `<line x1="${lx}" x2="${lx + 22}" y1="${ly + 9}" y2="${ly + 9}" stroke="${item.color}" stroke-width="3"${item.shape === 'dash' ? ' stroke-dasharray="6 4"' : ''}/>`
         : `<rect x="${lx}" y="${ly}" width="17.6" height="17.6" fill="${item.color}"/>`;
-      const sx = item.shape === 'line' ? 26 : 21.6;
+      const sx = item.shape === 'line' || item.shape === 'dash' ? 26 : 21.6;
       const hits = editable
-        ? `<rect class="legend-swatch" data-series="${esc(item.name)}" x="${lx - 3}" y="${ly - 4}" width="${sx + 1}" height="26"><title>Change colour${spec.hideable ? ' or hide' : ''}</title></rect><rect class="legend-rename" data-field="legend" data-series="${esc(item.name)}" x="${r1(lx + sx - 3)}" y="${ly - 4}" width="${r1(tw + 7)}" height="26"><title>Click to rename</title></rect>`
+        ? `<rect class="${item.ref ? 'legend-toggle' : 'legend-swatch'}" data-series="${esc(item.name)}" x="${lx - 3}" y="${ly - 4}" width="${sx + 1}" height="26"><title>${item.ref ? (item.inactive ? 'Show' : 'Hide') : `Change colour${spec.hideable ? ' or hide' : ''}`}</title></rect><rect class="legend-rename" data-field="legend" data-series="${esc(item.name)}" x="${r1(lx + sx - 3)}" y="${ly - 4}" width="${r1(tw + 7)}" height="26"><title>Click to rename</title></rect>`
         : '';
       body += `<g class="legend-item${item.inactive ? ' inactive' : ''}" data-series="${esc(item.name)}">${swatch}<text class="t-legend" x="${lx + sx}" y="${ly + 14}">${esc(text)}</text>${hits}</g>`;
       lx += iw + 16;
@@ -1451,8 +1462,10 @@ function prepare(spec) {
         const base = s.toggle ? capitalize(name) : name;
         return { name, defaultLabel: base, label: named(name, base), color: s.colors[name], inactive: hidden.has(name) };
       });
+      // A reference line (Without phaseouts) can be hidden like a series: it joins the legend as a dashed line.
+      if (s.refLine) { s.refOff = hidden.has(s.refLine.label); if (s.refOff && s.refLine.note && typeof s.source === 'string') s.source = s.source.replace(` ${s.refLine.note}`, '').replace(s.refLine.note, ''); s.legend.push({ name: s.refLine.label, defaultLabel: s.refLine.label, label: named(s.refLine.label), color: s.refLine.color, shape: 'dash', ref: true, inactive: s.refOff }); }
       // Lines name themselves at their ends (up to six); the legend is then only an on-screen control.
-      if (s.kind === 'lines') s.legendScreenOnly = s.activeSeries.length > 1 && s.activeSeries.length <= 6;
+      if (s.kind === 'lines') s.legendScreenOnly = !s.keepLegend && s.activeSeries.length > 1 && s.activeSeries.length <= 6;
       if (s.kind === 'grid' && !s.measureOf) s.legendScreenOnly = true; // each panel is titled with its series
     } else if (s.legendFromSeries) s.legend = s.series.map((name) => ({ name, defaultLabel: name, label: named(name), color: s.colors[name] }));
   } else s.colors = { ...(s.colors || {}) };

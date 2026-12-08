@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged} from './charts.js?v=20261207.111';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261207.111';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged} from './charts.js?v=20261207.112';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261207.112';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -54,7 +54,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261207.111',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261207.112',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -388,10 +388,10 @@ function chartSpec(data){
       const rowsOf=p=>p.years.map((y,i)=>({label:y,values:{[tNone]:p.tiers[tNone],[tNz]:p.tiers[tNz],[tPledge]:p.pledge[i],[tPlan]:p.plan[i]},
         ref:p.tiers[tPledge]>0?p.tiers[tNone]+p.tiers[tNz]+p.tiers[tPledge]+p.plan[i]:null,unit:cu}));
       const tip=(r,p)=>{const all=(p.activeSeries||[tPlan,tPledge,tNz,tNone]).slice().reverse().filter(s=>r.values[s]!=null).reverse();const items=[tPlan,tPledge,tNz,tNone].filter(s=>all.includes(s)&&Number(r.values[s])).map(s=>({name:s,value:r.values[s],color:colors[s]}));
-        return tooltipTable(r.label,items,cu)+`<div class="tip-total">Total <b>${formatValue(items.reduce((t,x)=>t+(Number(x.value)||0),0))} ${cu}</b></div>`+(r.ref!=null?`<div class="tip-total">Without phaseouts <b>${formatValue(r.ref)} ${cu}</b></div>`:'');};
+        return tooltipTable(r.label,items,cu)+`<div class="tip-total">Total <b>${formatValue(items.reduce((t,x)=>t+(Number(x.value)||0),0))} ${cu}</b></div>`+(r.ref!=null&&!p.refOff?`<div class="tip-total">Without phaseouts <b>${formatValue(r.ref-[tNone,tNz].filter(t=>p.activeSeries&&!p.activeSeries.includes(t)).reduce((a,t)=>a+(Number(r.values[t])||0),0))} ${cu}</b></div>`:'');};
       const present=[tNone,tNz,tPledge,tPlan].filter(t=>P.some(p=>p.tiers[t]>0)); // tiers no chosen place has are left out
       spec={...base,kind:'lines',timeSeries:true,area:'stacked',series:present,colors,unit:cu,rows:P.length?rowsOf(P[0]):[],
-        refLine:{label:'Without phaseouts',color:'#016B83'},
+        refLine:{label:'Without phaseouts',color:'#016B83',exclude:[tNone,tNz],note:'The dashed line leaves out country phaseouts.'},endLabelSize:13,keepLegend:true,
         title:`Coal ${noun} still online if closure plans and pledges hold`,subtitle:[where,plantText,cu],tooltip:(i,p)=>tip(p.rows[i],p)};
       // Several places: a panel each, on its own scale so smaller fleets still show their commitments.
       if(P.length>1)spec={...spec,kind:'grid',gridChart:'line',panelArea:true,noLegend:true,panels:P.map(p=>({title:p.title,rows:rowsOf(p)})),gridScale:'independent',subtitle:[where,plantText,cu,'Each place on its own scale']};
