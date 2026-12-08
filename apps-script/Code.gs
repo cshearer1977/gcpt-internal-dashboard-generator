@@ -40,6 +40,44 @@ function getDashboardState() {
   };
 }
 
+// Protected inputs for the project manager's GCPT build. The Ember key and the
+// commitments workbook never enter the repository; only the required response
+// rows are returned to an authorized publisher's browser.
+function getGcptReferenceData() {
+  const properties = PropertiesService.getScriptProperties();
+  if (!canPublish_(properties)) throw new Error('You are not authorized to build GCPT releases.');
+  const apiKey = properties.getProperty('EMBER_API_KEY');
+  if (!apiKey) throw new Error('EMBER_API_KEY has not been configured in Script Properties.');
+  const query = [
+    'api_key=' + encodeURIComponent(apiKey),
+    'is_aggregate_entity=false',
+    'is_aggregate_series=false',
+    'start_date=2000',
+  ].join('&');
+  const response = UrlFetchApp.fetch(
+    'https://api.ember-energy.org/v1/electricity-generation/yearly?' + query,
+    {muteHttpExceptions: true}
+  );
+  if (response.getResponseCode() !== 200) {
+    throw new Error('Ember data could not be retrieved (HTTP ' + response.getResponseCode() + ').');
+  }
+
+  const sheetId = properties.getProperty('GCPT_COMMITMENTS_SHEET_ID') ||
+    '1CbQtzso2UWqSzij_aOYrZUTLW_fRls8f8VRvq7cl9qI';
+  const tabName = properties.getProperty('GCPT_COMMITMENTS_TAB') || 'combined';
+  const sheet = SpreadsheetApp.openById(sheetId).getSheetByName(tabName);
+  if (!sheet) throw new Error('The commitments tab "' + tabName + '" was not found.');
+  const values = sheet.getDataRange().getDisplayValues();
+  if (!values.length) throw new Error('The commitments table is empty.');
+  const wanted = ['Country/Area', 'Coal phaseout year', 'Net zero year'];
+  const indexes = wanted.map(name => values[0].indexOf(name));
+  if (indexes.some(index => index < 0)) throw new Error('The commitments table is missing a required column.');
+  const csv = [wanted].concat(values.slice(1).map(row => indexes.map(index => row[index])))
+    .map(row => row.map(value => '"' + String(value).replace(/"/g, '""') + '"').join(','))
+    .join('\n');
+  return {ember: response.getContentText(), commitments: csv};
+}
+
 function publishDashboard(period, data) {
   const properties = PropertiesService.getScriptProperties();
   if (!canPublish_(properties)) throw new Error('You are not authorized to publish dashboard releases.');

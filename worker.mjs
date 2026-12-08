@@ -12,6 +12,33 @@ async function fetchText(path){
 }
 function safeName(name,fallback){const ext=(name.split('.').pop()||'').toLowerCase();return `${fallback}.${['csv','xlsx','xls'].includes(ext)?ext:'xlsx'}`;}
 
+async function buildGcpt(message){
+  try{
+    postProgress('Loading GCPT builder…','Preparing the spreadsheet calculation engine.');
+    pyodide=await loadPyodide();
+    await pyodide.loadPackage(['numpy','pandas','micropip']);
+    await pyodide.runPythonAsync("import micropip; await micropip.install('openpyxl')");
+    const builder=message.sources?.gcptBuilder||await fetchText('python/build_gcpt.py');
+    const FS=pyodide.FS;['/work','/work/python'].forEach(path=>{try{FS.mkdir(path)}catch{}});
+    const sourceName=safeName(message.source.name,'raw-gcpt');
+    FS.writeFile(`/work/${sourceName}`,new Uint8Array(message.source.data));
+    FS.writeFile('/work/ember.json',message.ember);
+    FS.writeFile('/work/commitments.csv',message.commitments);
+    FS.writeFile('/work/python/build_gcpt.py',builder);
+    pyodide.globals.set('gcpt_source',`/work/${sourceName}`);
+    pyodide.globals.set('gcpt_year',Number(message.year));
+    postProgress('Building the GCPT…','Adding capacity factors, emissions estimates, commitments, and QA checks.');
+    await pyodide.runPythonAsync(`
+import runpy, sys
+sys.argv=['build_gcpt.py',gcpt_source,'/work/ember.json','/work/commitments.csv',str(gcpt_year),'/work/GCPT.xlsx','/work/gcpt_qa.json']
+runpy.run_path('/work/python/build_gcpt.py',run_name='__main__')
+`);
+    const data=FS.readFile('/work/GCPT.xlsx').slice().buffer;
+    const qa=JSON.parse(FS.readFile('/work/gcpt_qa.json',{encoding:'utf8'}));
+    self.postMessage({type:'gcptBuilt',data,qa},[data]);
+  }catch(error){self.postMessage({type:'gcptError',message:cleanError(error)});}
+}
+
 async function build(message){
   try{
     postProgress('Loading calculation engine…','Downloading Python and spreadsheet libraries. This only happens once per browser cache.');
@@ -614,5 +641,5 @@ json.dumps(result)
   }catch(error){self.postMessage({type:'queryError',id:message.id,message:cleanError(error)});}
 }
 
-self.onmessage=event=>{if(event.data.type==='build')build(event.data);if(event.data.type==='query')query(event.data);};
+self.onmessage=event=>{if(event.data.type==='buildGcpt')buildGcpt(event.data);if(event.data.type==='build')build(event.data);if(event.data.type==='query')query(event.data);};
 

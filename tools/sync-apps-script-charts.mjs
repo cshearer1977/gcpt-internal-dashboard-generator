@@ -22,6 +22,10 @@ for (const [source, embedded] of embeddedAssets) chartJs = chartJs.replaceAll(so
 
 const app = read('app.js');
 const worker = read('worker.mjs');
+const gcptBuildStart = worker.indexOf('async function buildGcpt(message){');
+const gcptBuildEnd = worker.indexOf('async function build(message){', gcptBuildStart);
+if (gcptBuildStart < 0 || gcptBuildEnd < 0) throw new Error('Could not find the GCPT builder worker block.');
+const gcptBuildCode = worker.slice(gcptBuildStart, gcptBuildEnd);
 const metadataStart = worker.indexOf("'change_categories':");
 const metadataEnd = worker.indexOf("'addition_years':", metadataStart);
 const statusChangesStart = worker.indexOf("elif view=='status_changes':");
@@ -52,6 +56,20 @@ if (!assetsMatch) throw new Error('Could not find embedded Apps Script assets.')
 const assets = JSON.parse(assetsMatch[2]);
 assets.builder = read('python/build_gcpt_dashboard.py');
 assets.statusKey = read('data/status changes key.csv');
+assets.gcptBuilder = read('python/build_gcpt.py');
+const hostedGcptStart = assets.workerSource.indexOf('async function buildGcpt(message){');
+const hostedBuildStart = assets.workerSource.indexOf('async function build(message){');
+if (hostedBuildStart < 0) throw new Error('Could not find the hosted dashboard builder.');
+if (hostedGcptStart >= 0) {
+  assets.workerSource = assets.workerSource.slice(0, hostedGcptStart) + gcptBuildCode + assets.workerSource.slice(hostedBuildStart);
+} else {
+  assets.workerSource = assets.workerSource.slice(0, hostedBuildStart) + gcptBuildCode + assets.workerSource.slice(hostedBuildStart);
+}
+assets.workerSource = assets.workerSource.replace(
+  "  if (data.type === 'build') jobs = jobs.then(() => build(data));",
+  "  if (data.type === 'buildGcpt') jobs = jobs.then(() => buildGcpt(data));\n  if (data.type === 'build') jobs = jobs.then(() => build(data));",
+);
+if (!assets.workerSource.includes("data.type === 'buildGcpt'")) throw new Error('Could not register the hosted GCPT build message.');
 const hostedCoverageStart = assets.workerSource.indexOf('# Which places each geography covers');
 const currentCoverageStart = assets.workerSource.indexOf(coverageStartMarker);
 const replaceCoverageStart = hostedCoverageStart >= 0 ? hostedCoverageStart : currentCoverageStart;
@@ -128,7 +146,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.7.113');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.7.114');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');

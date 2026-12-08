@@ -1,10 +1,10 @@
 # GCPT internal dashboard generator
 
-A browser-based generator for the internal Global Coal Plant Tracker dashboard. Users provide a status-history export and the latest GCPT workbook; the application runs the established validation and aggregation pipeline and displays the resulting dashboard as interactive HTML pages.
+A browser-based workflow for building the enriched Global Coal Plant Tracker and publishing the internal GCPT dashboard. Project managers can start from a raw GCPT database export or skip directly to the dashboard when they already have a finalized GCPT workbook.
 
 ## Privacy
 
-Input files are processed locally in a browser worker. They are not uploaded to GitHub or to an application server. Source data, generated spreadsheets, JSON exports, and environment files are excluded by `.gitignore`.
+Input files are processed locally in a browser worker. Published dashboard releases are the only generated data stored by Apps Script. The Ember API key remains in Apps Script properties, and only the reference rows needed for the GCPT calculation are sent to an authorized project manager's browser.
 
 ## Run locally
 
@@ -22,7 +22,18 @@ GitHub Pages deployment is configured in `.github/workflows/pages.yml`. In the r
 
 ## Inputs
 
+- Raw GCPT `.csv` or `.xlsx` database export (when using **Build the GCPT**)
 - Status-history `.csv` or `.xlsx` containing `GEM unit/phase ID` and H1/H2 status columns
 - Latest GCPT `.xlsx` containing the required Units fields
 - A new reporting-period label such as `H1 2027`
+
+## Apps Script configuration
+
+The GCPT builder is available in the internal Apps Script deployment. Add these Script Properties before deploying:
+
+- `EMBER_API_KEY`: Ember API key used for yearly coal generation
+- `GCPT_COMMITMENTS_SHEET_ID`: optional; defaults to the current coal phaseout/net-zero workbook
+- `GCPT_COMMITMENTS_TAB`: optional; defaults to `combined`
+
+The manifest requests read-only Google Sheets access in addition to the existing Drive, external request, and user-email scopes. After adding the property and updated manifest, create a new deployment version so Google can request the added authorization once.
 
