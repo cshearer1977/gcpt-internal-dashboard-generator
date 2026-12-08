@@ -367,8 +367,9 @@ elif view=='commitments':
     else:
         import numpy as np
         horizon=2050;first=release_year;years=list(range(first,horizon+1))
-        f=units[units['Status'].astype(str).str.lower().isin(['operating','mothballed','construction'])].copy()
-        if pt in ('Grid','Captive') and 'Plant type' in f.columns:f=f[f['Plant type'].astype(str)==pt]
+        # Construction is counted unless switched off (Options: Include construction); plant type isn't filtered here.
+        inc_con=bool(q.get('include_construction',True))
+        f=units[units['Status'].astype(str).str.lower().isin(['operating','mothballed']+(['construction'] if inc_con else []))].copy()
         div=1000 if capacity_unit=='gw' else 1;series_unit='GW' if capacity_unit=='gw' else 'MW'
         f['v']=pd.to_numeric(f['Capacity (MW)'],errors='coerce').fillna(0)/div
         plan=pd.to_numeric(f['Planned retirement'],errors='coerce');pledge=pd.to_numeric(f['Coal phaseout commitment'],errors='coerce');nz=pd.to_numeric(f['Net-zero commitment'],errors='coerce')
@@ -385,9 +386,9 @@ elif view=='commitments':
             panels.append({'title':g,'tiers':tiers,'total':float(x.v.sum()),'years':[str(y) for y in years],'plan':plan_left,'pledge':pledge_left})
         for p in panels:
             t=p['total'];dated=p['tiers'][names['plan']]+p['tiers'][names['pledge']]
-            result['cards'].append(card(f"{p['title']} · has a dated plan or pledge to close, of {fmt(t)} {series_unit} operating, mothballed or under construction",'—' if not t else f'{dated/t:.0%}'))
+            result['cards'].append(card(f"{p['title']} · has a dated plan or pledge to close, of {fmt(t)} {series_unit} operating{', mothballed or under construction' if inc_con else ' or mothballed'}",'—' if not t else f'{dated/t:.0%}'))
         result['chartType']='commitments';result['commitPanels']=panels;result['commitTiers']=[names[t] for t in names];result['commitShow']=show;result['commitUnit']=series_unit
-        result['commitUsCounted']=count_us;result['chart']=panels
+        result['commitUsCounted']=count_us;result['commitConstruction']=inc_con;result['chart']=panels
         if show=='time':
             rows=[{'year':y,'place':p['title'],names['plan']:p['plan'][i],names['pledge']:p['pledge'][i],names['nz']:p['tiers'][names['nz']],names['none']:p['tiers'][names['none']],'Total':p['plan'][i]+p['pledge'][i]+p['tiers'][names['nz']]+p['tiers'][names['none']]} for p in panels for i,y in enumerate(p['years'])]
             result['columns']=[{'key':'year','label':'Year'},{'key':'place','label':'Place'}]+[{'key':names[t],'label':f"{names[t]} ({series_unit})",'numeric':True} for t in names]+[{'key':'Total','label':f'Total ({series_unit})','numeric':True}]

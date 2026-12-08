@@ -185,6 +185,9 @@ button.region-group-title[aria-expanded="true"]::before { content: "▾ "; }
 .filter-bar #frequency-filter-wrap { order: 7; }
 .filter-bar #period-filter-wrap, .filter-bar #start-filter-wrap, .filter-bar #start-year-filter-wrap, .filter-bar #activity-year-filter-wrap { order: 8; }
 .filter-bar #period2-filter-wrap, .filter-bar #end-filter-wrap, .filter-bar #end-year-filter-wrap { order: 9; }
+/* Closure commitments: its own choices follow places and unit; the US pledge switch sits last, by Download. */
+.filter-bar #commit-show-filter-wrap, .filter-bar #commit-values-filter-wrap, .filter-bar #commit-construction-filter-wrap { order: 6; }
+.filter-bar #commit-us-filter-wrap { order: 98; }
 /* Closure commitments: the "Count US coal phaseout" checkbox sits in the filter row like a select. */
 .check-filter .check-row { display: flex; align-items: center; gap: 6px; min-height: 38px; font-weight: 400; white-space: nowrap; }
 .check-filter input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: #016b83; }
