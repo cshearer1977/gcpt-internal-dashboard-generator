@@ -45,7 +45,7 @@ PLANNED_INFO = [
     "Plant name", "Unit name", "Wiki URL", "Capacity (MW)", "Status", "Start year", "Retired year",
 ]
 PERIOD = re.compile(r"^H[12] \d{4}$")
-PLANNED_YEAR = re.compile(r"^Planned retirement \d{4}$")
+PLANNED_COL = re.compile(r"^Planned retirement (?:(H[12]) )?(\d{4})$")  # "... 2026" or "... H1 2026"
 FIRST_ANNOUNCED = "Year of first announcement for planned retirement"
 
 # GEM style guide colours.
@@ -91,47 +91,122 @@ def sort_units(df: pd.DataFrame) -> pd.DataFrame:
     return df.sort_values(keys, key=lambda s: s.astype(str).str.casefold(), kind="stable").reset_index(drop=True)
 
 
-def history_sheet(units: pd.DataFrame, path: str, info: list, is_history, label: str, issues: list):
-    """Unit fields from Units, history columns from the file; returns (frame, history columns)."""
+def period_key(p: str):
+    return (int(p[3:]), p[:2])
+
+
+def next_period(p: str) -> str:
+    return f"H2 {p[3:]}" if p.startswith("H1") else f"H1 {int(p[3:]) + 1}"
+
+
+def release_period(release: str):
+    """January 2027 -> H2 2026 (data through the second half of 2026); July 2027 -> H1 2027."""
+    m = re.match(r"^\s*(january|july)\s+(\d{4})\s*$", str(release), re.I)
+    if not m:
+        return None
+    year = int(m.group(2))
+    return f"H2 {year - 1}" if m.group(1).lower() == "january" else f"H1 {year}"
+
+
+def norm_status(s: pd.Series) -> pd.Series:
+    return s.fillna("").astype(str).str.strip().str.lower().str.replace(r"\s*-\s*inferred.*$", "", regex=True)
+
+
+def load_history(path: str, label: str, is_history, issues: list):
     hist = read_any(path)
     if ID not in hist.columns:
         raise ValueError(f"The {label} file has no '{ID}' column.")
-    cols = [c for c in hist.columns if is_history(c)]
+    cols = [c for c in hist.columns if is_history(str(c))]
     if not cols:
         raise ValueError(f"The {label} file has no history columns.")
     hist[ID] = hist[ID].astype(str).str.strip()
     dup = hist[ID].duplicated(keep="first")
     for uid in hist.loc[dup, ID]:
         issues.append({"row": None, "unit_id": uid, "issue": f"{label}: unit listed more than once; the first row is used"})
-    hist = hist.loc[~dup]
+    return hist.loc[~dup], cols
+
+
+def unit_details(units: pd.DataFrame, info: list) -> pd.DataFrame:
+    base = units[[c for c in info if c in units.columns]].copy()
+    base[ID] = base[ID].astype(str)
+    return base
+
+
+def retired_year_note(units, hist, label, issues):
+    """History exports have carried planned retirement years in Retired year; the sheets use the GCPT's."""
+    if "Retired year" not in hist.columns:
+        return
+    u = units[[ID, "Retired year"]].astype({ID: str}).merge(hist[[ID, "Retired year"]], on=ID, suffixes=("", "_h"))
+    a, b = pd.to_numeric(u["Retired year"], errors="coerce"), pd.to_numeric(u["Retired year_h"], errors="coerce")
+    n = int((~((a == b) | (a.isna() & b.isna()))).sum())
+    if n:
+        issues.append({"row": None, "unit_id": "", "issue": f"{label}: the uploaded file's Retired year differs from the GCPT for {n:,} units; the sheet uses the GCPT values"})
+
+
+def status_changes_sheet(units: pd.DataFrame, path: str, period, issues: list):
+    """Every GCPT unit with its half-year statuses. The release period always comes from the GCPT
+    status, as in the dashboard build: if the file stops one half-year short it is added, and if
+    the file already has it, differences are reported and the GCPT status is used."""
+    label = "Status Changes"
+    hist, cols = load_history(path, label, lambda c: bool(PERIOD.match(c)), issues)
+    periods = sorted(cols, key=period_key)
     ids = set(units[ID].astype(str))
     for uid in sorted(set(hist[ID]) - ids):
         issues.append({"row": None, "unit_id": uid, "issue": f"{label}: unit is not in the GCPT and was left out of the sheet"})
-    absent = sorted(ids - set(hist[ID]))
-    for uid in absent:
-        issues.append({"row": None, "unit_id": uid, "issue": f"{label}: GCPT unit has no history in the file (row left blank)"})
-    base = units[[c for c in info if c in units.columns]].copy()
-    base[ID] = base[ID].astype(str)
-    out = base.merge(hist[[ID] + cols], on=ID, how="left")
-    return out, cols, hist
-
-
-def status_change_checks(units, hist, cols, issues):
-    """The latest half-year should match the release status; flag where it doesn't."""
-    periods = sorted([c for c in cols if PERIOD.match(c)], key=lambda c: (int(c[3:]), c[:2]))
-    if not periods:
-        return
+    out = unit_details(units, STATUS_CHANGE_INFO).merge(hist[[ID] + cols], on=ID, how="left")
     latest = periods[-1]
-    m = units[[ID, "Status"]].astype({ID: str}).merge(hist[[ID, latest]], on=ID, how="inner")
-    norm = lambda s: s.fillna("").astype(str).str.strip().str.lower().str.replace(r"\s*-\s*inferred.*$", "", regex=True)
-    for _, r in m[norm(m["Status"]) != norm(m[latest])].iterrows():
-        issues.append({"row": None, "unit_id": r[ID], "issue": f"Status Changes: {latest} is '{r[latest]}' but the GCPT status is '{r['Status']}'"})
-    if "Retired year" in hist.columns:
-        u = units[[ID, "Retired year"]].astype({ID: str}).merge(hist[[ID, "Retired year"]], on=ID, suffixes=("", "_h"))
-        a, b = pd.to_numeric(u["Retired year"], errors="coerce"), pd.to_numeric(u["Retired year_h"], errors="coerce")
-        n = int((~((a == b) | (a.isna() & b.isna()))).sum())
-        if n:
-            issues.append({"row": None, "unit_id": "", "issue": f"Status Changes: the uploaded file's Retired year differs from the GCPT for {n:,} units (the sheet uses the GCPT values)"})
+    if not period:
+        issues.append({"row": None, "unit_id": "", "issue": f"{label}: the release period could not be read from the release name, so the history was not checked against the GCPT"})
+    elif latest == period:
+        m = units[[ID, "Status"]].astype({ID: str}).merge(hist[[ID, latest]], on=ID, how="inner")
+        for _, r in m[norm_status(m["Status"]) != norm_status(m[latest])].iterrows():
+            issues.append({"row": None, "unit_id": r[ID], "issue": f"{label}: {latest} was '{r[latest]}' in the file but the GCPT status is '{r['Status']}'; the sheet uses the GCPT status"})
+        # As in the dashboard build, the GCPT status is authoritative for the release period.
+        status = units[[ID, "Status"]].astype({ID: str}).set_index(ID)["Status"]
+        out[latest] = out[ID].map(status)
+        for uid in sorted(ids - set(hist[ID])):
+            issues.append({"row": None, "unit_id": uid, "issue": f"{label}: GCPT unit has no status history (row left blank)"})
+    elif next_period(latest) == period:
+        status = units[[ID, "Status"]].astype({ID: str}).set_index(ID)["Status"]
+        out[period] = out[ID].map(status)
+        cols = cols + [period]
+        issues.append({"row": None, "unit_id": "", "issue": f"{label}: the file ends at {latest}; {period} was added from the GCPT status"})
+    elif period_key(latest) > period_key(period):
+        issues.append({"row": None, "unit_id": "", "issue": f"{label}: the file runs to {latest}, past the release period {period}; check the release name"})
+    else:
+        issues.append({"row": None, "unit_id": "", "issue": f"{label}: the file ends at {latest}, more than one half-year before {period}; the sheet was not extended"})
+    retired_year_note(units, hist, label, issues)
+    return out, cols, (periods[0], cols[-1] if PERIOD.match(cols[-1]) else latest)
+
+
+def planned_retirements_sheet(units: pd.DataFrame, path: str, period, issues: list):
+    """Units with any planned retirement history (the file may list only those). The latest
+    release's column is checked against the GCPT's Planned retirement field."""
+    label = "Planned Retirements"
+    hist, cols = load_history(path, label, lambda c: c == FIRST_ANNOUNCED or bool(PLANNED_COL.match(c)), issues)
+    year_cols = [c for c in cols if PLANNED_COL.match(c)]
+    has_history = hist[cols].notna().any(axis=1)
+    hist = hist.loc[has_history]
+    ids = set(units[ID].astype(str))
+    for uid in sorted(set(hist[ID]) - ids):
+        issues.append({"row": None, "unit_id": uid, "issue": f"{label}: unit is not in the GCPT and was left out of the sheet"})
+    out = unit_details(units, PLANNED_INFO).merge(hist[[ID] + cols], on=ID, how="inner")
+    if year_cols and period:
+        last = year_cols[-1]
+        half, year = PLANNED_COL.match(last).groups()
+        if int(year) == int(period[3:]) and (half is None or half == period[:2]):
+            m = units[[ID, "Planned retirement"]].astype({ID: str}).merge(hist[[ID, last]], on=ID, how="left")
+            a, b = pd.to_numeric(m["Planned retirement"], errors="coerce"), pd.to_numeric(m[last], errors="coerce")
+            for _, r in m[~((a == b) | (a.isna() & b.isna()))].iterrows():
+                issues.append({"row": None, "unit_id": r[ID], "issue": f"{label}: '{last}' is {fmt_year(r[last])} but the GCPT Planned retirement is {fmt_year(r['Planned retirement'])}"})
+    retired_year_note(units, hist, label, issues)
+    span = (year_cols[0].replace("Planned retirement ", ""), year_cols[-1].replace("Planned retirement ", "")) if year_cols else ("", "")
+    return out, cols, span
+
+
+def fmt_year(v):
+    v = pd.to_numeric(v, errors="coerce")
+    return "blank" if pd.isna(v) else str(int(v))
 
 
 def col_letter(i: int) -> str:
@@ -285,25 +360,17 @@ def write_release(units: pd.DataFrame, output: str, about_path: str, ctx: dict,
     wb.close()
 
 
-def history_span(cols, pattern, key):
-    found = sorted([c for c in cols if pattern.match(c)], key=key)
-    return (found[0], found[-1]) if found else ("", "")
-
-
 def finalize(units: pd.DataFrame, output: str, about_path: str, release: str, accessed: str,
              issues: list, status_changes_path: str = "", planned_path: str = "") -> pd.DataFrame:
     units = order_units(units, issues)
     ctx = {"release": release, "ember_accessed": accessed}
+    period = release_period(release)
     sc = pr = None
     if status_changes_path:
-        frame, cols, hist = history_sheet(units, status_changes_path, STATUS_CHANGE_INFO, lambda c: bool(PERIOD.match(str(c))), "Status Changes", issues)
-        status_change_checks(units, hist, cols, issues)
-        ctx["sc_first"], ctx["sc_last"] = history_span(cols, PERIOD, lambda c: (int(c[3:]), c[:2]))
+        frame, cols, (ctx["sc_first"], ctx["sc_last"]) = status_changes_sheet(units, status_changes_path, period, issues)
         sc = (frame, cols)
     if planned_path:
-        frame, cols, hist = history_sheet(units, planned_path, PLANNED_INFO, lambda c: c == FIRST_ANNOUNCED or bool(PLANNED_YEAR.match(str(c))), "Planned Retirements", issues)
-        years = [c for c in cols if PLANNED_YEAR.match(c)]
-        ctx["pr_first"], ctx["pr_last"] = (min(years)[-4:], max(years)[-4:]) if years else ("", "")
+        frame, cols, (ctx["pr_first"], ctx["pr_last"]) = planned_retirements_sheet(units, planned_path, period, issues)
         pr = (frame, cols)
     write_release(units, output, about_path, ctx, sc, pr)
     return units
