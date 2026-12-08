@@ -1453,6 +1453,12 @@ function prepare(spec) {
     if (s.kind === 'lines' || (s.kind === 'grid' && s.gridChart === 'line')) s.colors = { ...s.colors, ...(LINE_COLORS[s.colorScheme] || {}) };
     // Reference lines are independent legend items, so keep the legend interactive even when the
     // underlying chart has only one series.
+    // A reference line with no values for the places shown (no phaseout pledges there) is left out,
+    // with its footer note, rather than listed in the legend with nothing drawn.
+    if (s.refLine && !(s.panels ? s.panels.flatMap((p) => p.rows) : s.rows || []).some((r) => r.ref != null)) {
+      if (s.refLine.note && typeof s.source === 'string') s.source = s.source.replace(` ${s.refLine.note}`, '').replace(s.refLine.note, '');
+      s.refLine = undefined;
+    }
     const hideable = s.toggle || !!s.refLine || (s.series.length > 1 && HIDEABLE_KINDS.has(s.kind));
     if (hideable) {
       const store = s.toggle ? hiddenSeries : legendHidden, key = s.toggle ? s.toggleKey : s.editKey;
