@@ -300,11 +300,11 @@ function linePlot(spec, x0, y0, w) {
   });
   if (spec.highlightLatest && n > 1) drawn.forEach((s) => { svg += `<circle cx="${x(n - 1)}" cy="${r1(y(topOf(n - 1, s)))}" r="7" fill="${series.length === 1 ? '#FE4F2D' : String(colors[s]).replace('hatch:', '')}" stroke="#fff" stroke-width="2"/>`; });
   if (ref && n > 1) svg += `<polyline fill="none" stroke="${String(ref.color).replace('hatch:', '')}" stroke-width="2" stroke-dasharray="6 4" points="${rows.map((r, i) => `${x(i)},${r1(y(refOf(r)))}`).join(' ')}"/>`;
-  if (n === 1) series.forEach((s) => { svg += `<circle cx="${x(0)}" cy="${r1(y(last(s)))}" r="4" fill="${colors[s]}"/>`; });
-  if (series.length === 1 && n) {
-    const s = series[0], yy = r1(y(last(s)));
+  if (n === 1) drawn.forEach((s) => { svg += `<circle cx="${x(0)}" cy="${r1(y(last(s)))}" r="4" fill="${colors[s]}"/>`; });
+  if (series.length === 1 && drawn.length && n) {
+    const s = drawn[0], yy = r1(y(last(s)));
     svg += `<circle cx="${x(n - 1)}" cy="${yy}" r="4.5" fill="${colors[s]}" stroke="#fff" stroke-width="1.5"/><text class="t-label" data-v="1" x="${x(n - 1) + 10}" y="${yy + 5}">${esc(endText(s))}</text>`;
-  } else if (direct && n) {
+  } else if (direct && n && (drawn.length || ref)) {
     // Direct labels at line ends, nudged apart so they never collide.
     const items = [...drawn.map((s) => ({ s, y: y(endY(s)) })), ...(ref ? [{ s: REF, y: y(refLast) }] : [])].sort((a, b) => a.y - b.y);
     const ink = (s) => String(s === REF ? ref.color : colors[s]).replace('hatch:', ''), nameOf = (s) => name(s === REF ? ref.label : s);
