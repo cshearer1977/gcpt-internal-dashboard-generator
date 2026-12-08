@@ -763,8 +763,9 @@ function columnPlot(spec, x0, y0, w) {
   const segmentDisplay = (r, s) => { const v = Number(r.values[s]) || 0; if (!segShares) return v;
     const total = stackSeries.reduce((t, x) => t + Math.abs(Number(r.values[x]) || 0), 0); return total ? (Math.abs(v) / total) * 100 : 0; };
   // Added and retired (and the net change when both bars are hidden) carry the labels of a mixed chart.
-  const mixedVals = (r) => (off.has('Added') && off.has('Retired') ? [off.has('Net change') ? 0 : Number(r.net) || 0]
-    : [...(off.has('Added') ? [] : [Number(r.added) || 0]), ...(off.has('Retired') ? [] : [Number(r.retired) || 0])]);
+  const mixedItems = (r) => (off.has('Added') && off.has('Retired') ? (off.has('Net change') ? [] : [{ measure: 'Net change', value: Number(r.net) || 0 }])
+    : [...(off.has('Added') ? [] : [{ measure: 'Added', value: Number(r.added) || 0 }]), ...(off.has('Retired') ? [] : [{ measure: 'Retired', value: Number(r.retired) || 0 }])]);
+  const mixedVals = (r) => mixedItems(r).map((d) => d.value);
   const labelled = () => (kind === 'mixed' ? rows.flatMap(mixedVals) : kind === 'grouped' || segments ? rows.flatMap((r) => stackSeries.map((s) => segmentDisplay(r, s)))
     : kind === 'bar' ? rows.map(barValue) : rows.flatMap((r) => sides(r).filter((v, k) => v !== 0 || k === 0)));
   const which = spec.valueWhich || 'auto';
@@ -870,7 +871,11 @@ function columnPlot(spec, x0, y0, w) {
     const picked = pickBy(rows.map((r) => (kind === 'bar' ? barValue(r) : kind === 'grouped' ? 0 : kind === 'mixed' ? mixedVals(r).reduce((t, v) => t + Math.abs(v), 0) : totalOf(r))));
     const show = (i) => picked.has(i);
     if (kind === 'bar') rows.forEach((r, i) => { if (show(i)) svg += atEnd(cx(i), barValue(r)); });
-    else if (kind === 'mixed') rows.forEach((r, i) => { if (show(i)) mixedVals(r).forEach((v) => { if (v) svg += atEnd(cx(i), v); }); });
+    else if (kind === 'mixed') rows.forEach((r, i) => { if (show(i)) mixedItems(r).forEach(({ measure, value }) => {
+      if (!value) return;
+      const color = shade(i, colors[measure]), ink = textOn(color) === '#FFFFFF' ? color : darken(color, 0.4);
+      svg += atEnd(cx(i), value, ink);
+    }); });
     else if (kind === 'grouped') {
       // Min and max are found per series. Within a period the tallest bar is labelled first, so the
       // others stack above it; with several series each label takes its series' colour (deepened
