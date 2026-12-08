@@ -8,6 +8,11 @@ const dataUrl = (relative, mime) =>
   `data:${mime};base64,${fs.readFileSync(path.join(root, relative)).toString('base64')}`;
 
 const chartCss = read('charts.css');
+const landingCss = read('landing.css');
+// The landing page (#setup) is shared: index.html is the source; the internal site starts it hidden.
+const setupMatch = read('index.html').match(/<section id="setup"[\s\S]*?\n    <\/section>\n/);
+if (!setupMatch) throw new Error('Could not find the landing page section in index.html.');
+const setupHtml = setupMatch[0].replace('<section id="setup" class="hero builder">', '<section id="setup" class="hero builder" hidden>');
 let chartJs = read('charts.js').replace(/^export\s+/gm, '');
 // Dashboard controls (Compare: Regions | Statuses) ship in the same generated block.
 chartJs += `\n${read('dashboard-controls.js').replace(/^export\s+/gm, '')}`;
@@ -47,6 +52,8 @@ const outputPath = path.join(root, 'apps-script/Index.html');
 let html = fs.readFileSync(outputPath, 'utf8');
 html = html
   .replace(/\n?<!-- BEGIN GENERATED CHART CSS -->[\s\S]*?<!-- END GENERATED CHART CSS -->\n?/g, '\n')
+  .replace(/\n?<!-- BEGIN GENERATED LANDING CSS -->[\s\S]*?<!-- END GENERATED LANDING CSS -->\n?/g, '\n')
+  .replace(/<section id="setup"[\s\S]*?\n    <\/section>\n/, () => setupHtml)
   .replace(/\n?\/\* BEGIN GENERATED CHART JS \*\/[\s\S]*?\/\* END GENERATED CHART JS \*\/\n?/g, '\n')
   .replace(/\n?\s*(?:let activityLegendSelection = null;|activityLegendSelection = null;)\n?/g, '\n');
 
@@ -147,13 +154,13 @@ html = html.slice(0, inlineDrawStart) + drawCode + html.slice(inlineDrawEnd);
 
 html = html.replace(
   '</head>',
-  `<!-- BEGIN GENERATED CHART CSS -->\n<style>\n${chartCss}\n</style>\n<!-- END GENERATED CHART CSS -->\n</head>`,
+  `<!-- BEGIN GENERATED CHART CSS -->\n<style>\n${chartCss}\n</style>\n<!-- END GENERATED CHART CSS -->\n<!-- BEGIN GENERATED LANDING CSS -->\n<style>\n${landingCss}\n</style>\n<!-- END GENERATED LANDING CSS -->\n</head>`,
 );
 html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.7.117');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.8.118');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');

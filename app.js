@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged} from './charts.js?v=20261207.117';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261207.117';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged} from './charts.js?v=20261208.118';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261208.118';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -42,7 +42,7 @@ const descriptions = {
   changes_all:'Number of countries recording the selected status change over time, with each country’s last period of activity.'
 };
 
-function setFileName(input, target){ $(target).textContent = input.files[0]?.name || 'Choose file'; }
+function setFileName(input, target){ $(target).textContent = input.files[0]?.name || 'Choose file'; input.closest('.file-field')?.classList.toggle('has-file',!!input.files[0]); }
 $('#history-file').addEventListener('change', e => setFileName(e.target,'#history-name'));
 $('#gcpt-file').addEventListener('change', e => setFileName(e.target,'#gcpt-name'));
 $('#raw-gcpt-file').addEventListener('change', e => setFileName(e.target,'#raw-gcpt-name'));
@@ -61,6 +61,8 @@ async function optionalFile(id){const file=$(id).files[0];return file?{name:file
 
 function showWorkflow(panel){
   ['workflow-choice','gcpt-builder-form','gcpt-result','generator-form'].forEach(id=>{$(`#${id}`).hidden=id!==panel;});
+  // Step 2 shows step 1 as done once a release has been built in this session.
+  document.querySelector('#generator-form .step-track li')?.classList.toggle('done',!!builtGcptFile);
 }
 $('#choose-gcpt-build').addEventListener('click',()=>showWorkflow('gcpt-builder-form'));
 $('#choose-dashboard').addEventListener('click',()=>showWorkflow('generator-form'));
@@ -82,7 +84,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261207.117',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261208.118',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
