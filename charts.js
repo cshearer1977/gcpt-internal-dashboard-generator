@@ -424,6 +424,8 @@ function columnPlot(spec, x0, y0, w) {
     return hh > 0 ? `<rect x="${r1(xc - ww / 2)}" y="${r1(yy)}" width="${r1(ww)}" height="${r1(Math.max(hh, 0.5))}" fill="${color}"/>` : '';
   };
   const k = Math.max(stackSeries.length, 1), groupW = Math.min(band * 0.84, Math.max(bw, 22 * k)), sub = groupW / k;
+  // A thin white rule between stacked segments, so neighbouring shades stay distinct.
+  const sepH = (i, v) => `<line class="seg-sep" x1="${r1(cx(i) - bw / 2)}" x2="${r1(cx(i) + bw / 2)}" y1="${r1(y(v))}" y2="${r1(y(v))}" stroke="#fff" stroke-width="1.5"/>`;
   let svg = spec.hideYTitle || suffix || axisOff ? '' : `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
   if (!axisOff) svg += yAxis(x0, left, left + pw, y, trimmed.shown, decimals, suffix) + axisHit(spec, 'y', x0, top - 12, axisW - 6, h + 24);
   (spec.markers || []).forEach((m) => {
@@ -444,7 +446,7 @@ function columnPlot(spec, x0, y0, w) {
       let pos = 0, neg = 0;
       stackSeries.forEach((s) => {
         const v = Number(r.values[s]) || 0;
-        if (v >= 0) { svg += rect(i, pos, pos + v, shade(i, colors[s])); pos += v; } else { svg += rect(i, neg, neg + v, shade(i, colors[s])); neg += v; }
+        if (v >= 0) { svg += rect(i, pos, pos + v, shade(i, colors[s])) + (pos > 0 && v > 0 ? sepH(i, pos) : ''); pos += v; } else { svg += rect(i, neg, neg + v, shade(i, colors[s])) + (neg < 0 ? sepH(i, neg) : ''); neg += v; }
       });
     } else if (kind === 'grouped') {
       stackSeries.forEach((s, j) => { svg += rect(i, 0, Number(r.values[s]) || 0, shade(i, colors[s]), cx(i) - groupW / 2 + sub * (j + 0.5), Math.max(1, sub * (k > 1 ? 0.86 : 1))); });
@@ -594,13 +596,15 @@ function hbarPlot(spec, x0, y0, w) {
     const cy = top + i * rowH + rowH / 2;
     svg += `<text class="t-axis" x="${r1(x0 + labelW - 10)}" y="${r1(cy + 5)}" text-anchor="end">${esc(truncate(r.label, 16, 400, BODY, labelW - 14))}</text>`; // names keep their own column
     let xx = zero;
+    // A thin white rule between stacked segments, so neighbouring shades stay distinct.
+    const sepV = (px) => `<line class="seg-sep" x1="${r1(px)}" x2="${r1(px)}" y1="${r1(cy - barH / 2)}" y2="${r1(cy + barH / 2)}" stroke="#fff" stroke-width="1.5"/>`;
     if (stacked) {
       let nx = zero;
       stackSeries.forEach((s) => {
         const v = Number(r.values[s]) || 0, ww = (Math.abs(v) / max) * pw;
         if (!(ww > 0)) return;
         if (v > 0) {
-          svg += `<rect x="${r1(xx)}" y="${r1(cy - barH / 2)}" width="${r1(ww)}" height="${barH}" fill="${colors[s]}"/>`;
+          svg += `<rect x="${r1(xx)}" y="${r1(cy - barH / 2)}" width="${r1(ww)}" height="${barH}" fill="${colors[s]}"/>` + (xx > zero ? sepV(xx) : '');
           // Segment labels (Closure commitments): the value inside each segment wide enough to hold it.
           if (spec.segmentLabels) {
             const t = spec.segmentLabels(v, s), hatched = String(colors[s]).startsWith('hatch:');
@@ -608,7 +612,7 @@ function hbarPlot(spec, x0, y0, w) {
           }
           xx += ww;
         }
-        else { nx -= ww; svg += `<rect x="${r1(nx)}" y="${r1(cy - barH / 2)}" width="${r1(ww)}" height="${barH}" fill="${colors[s]}"/>`; }
+        else { svg += `<rect x="${r1(nx - ww)}" y="${r1(cy - barH / 2)}" width="${r1(ww)}" height="${barH}" fill="${colors[s]}"/>` + (nx < zero ? sepV(nx) : ''); nx -= ww; }
       });
       if (negs[i] < 0) svg += `<text class="t-label" data-v="1" x="${r1(nx - 6)}" y="${r1(cy + 5)}" text-anchor="end">${esc(valueText(negs[i]))}</text>`;
       if (diverging && !(totals[i] > 0)) return; // nothing on the positive side to label
