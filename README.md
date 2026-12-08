@@ -35,5 +35,5 @@ The GCPT builder is available in the internal Apps Script deployment. Add these 
 - `GCPT_COMMITMENTS_SHEET_ID`: optional; defaults to the current coal phaseout/net-zero workbook
 - `GCPT_COMMITMENTS_TAB`: optional; defaults to `combined`
 
-The manifest requests read-only Google Sheets access in addition to the existing Drive, external request, and user-email scopes. After adding the property and updated manifest, create a new deployment version so Google can request the added authorization once.
+The manifest requests Google Sheets access in addition to the existing Drive, external request, and user-email scopes. Apps Script requires the full Sheets scope for `SpreadsheetApp.openById`, although this application only reads the commitments table. After adding the property and updated manifest, create a new deployment version so Google can request the added authorization once.
 
