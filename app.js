@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged} from './charts.js?v=20261207.116';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261207.116';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged} from './charts.js?v=20261207.117';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261207.117';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -46,6 +46,18 @@ function setFileName(input, target){ $(target).textContent = input.files[0]?.nam
 $('#history-file').addEventListener('change', e => setFileName(e.target,'#history-name'));
 $('#gcpt-file').addEventListener('change', e => setFileName(e.target,'#gcpt-name'));
 $('#raw-gcpt-file').addEventListener('change', e => setFileName(e.target,'#raw-gcpt-name'));
+$('#sc-history-file').addEventListener('change', e => setFileName(e.target,'#sc-history-name'));
+$('#pr-history-file').addEventListener('change', e => setFileName(e.target,'#pr-history-name'));
+// The release name follows the data year (2026 data -> January 2027) until it is edited by hand.
+$('#gcpt-release').addEventListener('input',e=>{e.target.dataset.edited='1';});
+$('#gcpt-data-year').addEventListener('input',e=>{const y=Number(e.target.value),r=$('#gcpt-release');if(!r.dataset.edited&&Number.isInteger(y))r.value=`January ${y+1}`;});
+let gcptQa=null;
+$('#download-gcpt-qa').addEventListener('click',()=>{
+  const rows=gcptQa?.issues||[],quote=value=>`"${String(value??'').replaceAll('"','""')}"`,cols=['row','unit_id','issue'];
+  const csv=[['Row','GEM unit/phase ID','Issue'].map(quote).join(','),...rows.map(r=>cols.map(c=>quote(r[c])).join(','))].join('\n');
+  const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));link.download=`gcpt-qa-${String(gcptQa?.release||'release').replaceAll(' ','-').toLowerCase()}.csv`;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+});
+async function optionalFile(id){const file=$(id).files[0];return file?{name:file.name,data:await file.arrayBuffer()}:undefined;}
 
 function showWorkflow(panel){
   ['workflow-choice','gcpt-builder-form','gcpt-result','generator-form'].forEach(id=>{$(`#${id}`).hidden=id!==panel;});
@@ -53,7 +65,9 @@ function showWorkflow(panel){
 $('#choose-gcpt-build').addEventListener('click',()=>showWorkflow('gcpt-builder-form'));
 $('#choose-dashboard').addEventListener('click',()=>showWorkflow('generator-form'));
 document.querySelectorAll('[data-workflow-back]').forEach(button=>button.addEventListener('click',()=>showWorkflow('workflow-choice')));
-$('#continue-dashboard').addEventListener('click',()=>{showWorkflow('generator-form');$('#gcpt-name').textContent=builtGcptFile?.name||'Built GCPT';$('#gcpt-file').required=!builtGcptFile;});
+$('#continue-dashboard').addEventListener('click',()=>{showWorkflow('generator-form');$('#gcpt-name').textContent=builtGcptFile?.name||'Built GCPT';$('#gcpt-file').required=!builtGcptFile;
+  // The status changes uploaded for the release are the dashboard's status history too.
+  const sc=$('#sc-history-file').files[0];if(sc&&!$('#history-file').files.length){try{const dt=new DataTransfer();dt.items.add(sc);$('#history-file').files=dt.files;setFileName($('#history-file'),'#history-name');}catch{}}});
 $('#download-gcpt').addEventListener('click',()=>{
   if(!builtGcptFile)return;const link=document.createElement('a');link.href=URL.createObjectURL(builtGcptFile);link.download=builtGcptFile.name;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 });
@@ -68,15 +82,15 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261207.116',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261207.117',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
     if(msg.type==='built'){metadata=msg.metadata;(metadata.status_history_qa||[]).length?showStatusHistoryQa():initializeDashboard();return;}
     if(msg.type==='gcptBuilt'){
-      builtGcptFile=new File([msg.data],`GCPT-${$('#gcpt-data-year').value}.xlsx`,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+      gcptQa=msg.qa;builtGcptFile=new File([msg.data],`Global-Coal-Plant-Tracker-${String(msg.qa?.release||$('#gcpt-release').value).replaceAll(' ','-')}.xlsx`,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
       progress.hidden=true;setup.hidden=false;showWorkflow('gcpt-result');
-      const count=msg.qa?.issues?.length||0;$('#gcpt-result-summary').textContent=`${Number(msg.qa?.rows||0).toLocaleString()} units processed. ${count?`${count.toLocaleString()} QA items were flagged for review.`:'All automated QA checks passed.'}`;
+      const count=msg.qa?.issues?.length||0;$('#gcpt-result-summary').textContent=`${Number(msg.qa?.rows||0).toLocaleString()} units processed. ${count?`${count.toLocaleString()} QA items were flagged for review; they are in the QA download, not the release.`:'All automated QA checks passed.'}`;$('#download-gcpt-qa').hidden=!count;
       return;
     }
     if(msg.type==='gcptError'){showWorkflow('gcpt-builder-form');showError(msg.message);return;}
@@ -117,9 +131,9 @@ $('#gcpt-builder-form').addEventListener('submit',async event=>{
   if(!source||!Number.isInteger(year))return;
   try{
     showProgress('Retrieving current reference data…','Loading Ember generation and closure commitments securely.');
-    const [references,data]=await Promise.all([hostedCall('getGcptReferenceData'),source.arrayBuffer()]);
+    const [references,data,statusChanges,planned]=await Promise.all([hostedCall('getGcptReferenceData'),source.arrayBuffer(),optionalFile('#sc-history-file'),optionalFile('#pr-history-file')]);
     ensureWorker();
-    worker.postMessage({type:'buildGcpt',source:{name:source.name,data},year,ember:references.ember,commitments:references.commitments},[data]);
+    worker.postMessage({type:'buildGcpt',source:{name:source.name,data},year,release:$('#gcpt-release').value.trim(),statusChanges,planned,ember:references.ember,commitments:references.commitments},[data,...[statusChanges,planned].filter(Boolean).map(f=>f.data)]);
   }catch(error){showWorkflow('gcpt-builder-form');showError(error.message);}
 });
 

@@ -23,6 +23,11 @@ GitHub Pages deployment is configured in `.github/workflows/pages.yml`. In the r
 ## Inputs
 
 - Raw GCPT `.csv` or `.xlsx` database export (when using **Build the GCPT**)
+- Optional, for the release workbook: the full status-changes history and the planned-retirements history (`.csv` or `.xlsx`, keyed by `GEM unit/phase ID`)
+
+## Release workbook
+
+**Build the GCPT** writes the public release: an About sheet, Units in the published column order, and, when their files are supplied, Status Changes and Planned Retirements sheets. The two history sheets take each unit's names, location, capacity, status and years from Units and only their history columns from the uploaded files. QA findings, including history rows that do not match the GCPT, are a separate CSV download and never part of the release. The About text lives in `data/gcpt_about.json`; edit it there (contact, notes, field descriptions). Column letters and the release name are filled in at build time.
 - Status-history `.csv` or `.xlsx` containing `GEM unit/phase ID` and H1/H2 status columns
 - Latest GCPT `.xlsx` containing the required Units fields
 - A new reporting-period label such as `H1 2027`

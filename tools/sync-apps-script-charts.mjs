@@ -57,6 +57,8 @@ const assets = JSON.parse(assetsMatch[2]);
 assets.builder = read('python/build_gcpt_dashboard.py');
 assets.statusKey = read('data/status changes key.csv');
 assets.gcptBuilder = read('python/build_gcpt.py');
+assets.gcptRelease = read('python/release_workbook.py');
+assets.gcptAbout = read('data/gcpt_about.json');
 const hostedGcptStart = assets.workerSource.indexOf('async function buildGcpt(message){');
 const hostedBuildStart = assets.workerSource.indexOf('async function build(message){');
 if (hostedBuildStart < 0) throw new Error('Could not find the hosted dashboard builder.');
@@ -151,7 +153,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.7.116');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.7.117');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');

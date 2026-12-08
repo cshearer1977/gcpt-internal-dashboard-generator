@@ -1,0 +1,309 @@
+"""Write the public GCPT release workbook: About, Units, Status Changes, Planned Retirements.
+
+The Units sheet follows the published column order. The two history sheets take each unit's
+descriptive fields (names, location, capacity, status, years) from the final Units table, so
+every sheet agrees, and keep only their history columns from the uploaded files. Anything that
+does not line up is reported as a QA finding rather than published.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pandas as pd
+
+ID = "GEM unit/phase ID"
+
+# Published column order (July 2026 release), plus Permits and Emissions intensity.
+UNIT_COLUMNS = [
+    "GEM unit/phase ID", "GEM location ID", "Country/Area", "Country ISO 3", "Wiki URL",
+    "Plant name", "Unit name", "Plant name (other)", "Plant name (local)", "Capacity (MW)",
+    "Status", "Start year", "Retired year", "Planned retirement",
+    "Coal phaseout commitment (country)", "Net-zero commitment (country)",
+    "Combustion technology", "Coal type", "Coal source", "Coal source notes", "Minemouth",
+    "Conversion to (fuel)", "Conversion to (GEM unit ID)", "Alternate Fuel", "Location",
+    "Local area (taluk, county)", "Major area (prefecture, district)",
+    "Subnational unit (province, state)", "Subregion", "Region", "Latitude", "Longitude",
+    "Location accuracy", "Owner", "Owner GEM Entity ID", "Parent", "Parent GEM Entity ID",
+    "SOE status", "% State Ownership", "Permits", "Permit Date", "Permit Parsed", "Captive",
+    "Captive industry use", "Captive residential use", "CHP", "Capacity factor",
+    "Plant age (years)", "Heat rate (Btu per kWh)", "Emission factor (kg of CO2 per TJ)",
+    "Emissions intensity (t CO₂/MWh)", "Annual CO2 (million tonnes / annum)",
+    "Remaining plant lifetime (years)", "Lifetime CO2 (million tonnes)",
+]
+# Working columns that never ship.
+DROP = {"CCS", "Status (detail)", "Research Status", "Last Updated"}
+
+STATUS_CHANGE_INFO = [
+    "GEM unit/phase ID", "GEM location ID", "Country/Area", "Subnational unit (province, state)",
+    "Plant name", "Unit name", "Wiki URL", "Capacity (MW)", "Start year", "Retired year", "Permit Parsed",
+]
+PLANNED_INFO = [
+    "GEM unit/phase ID", "GEM location ID", "Country/Area", "Subnational unit (province, state)",
+    "Plant name", "Unit name", "Wiki URL", "Capacity (MW)", "Status", "Start year", "Retired year",
+]
+PERIOD = re.compile(r"^H[12] \d{4}$")
+PLANNED_YEAR = re.compile(r"^Planned retirement \d{4}$")
+FIRST_ANNOUNCED = "Year of first announcement for planned retirement"
+
+# GEM style guide colours.
+NAVY, TEAL, ORANGE, CREAM, INK = "#004A63", "#016B83", "#FE4F2D", "#F2F2EB", "#3A4A50"
+FONT = "Arial"
+
+FORMATS = {
+    "Capacity (MW)": "#,##0.0", "Start year": "0", "Retired year": "0", "Planned retirement": "0",
+    "Coal phaseout commitment (country)": "0", "Net-zero commitment (country)": "0",
+    "Latitude": "0.000000", "Longitude": "0.000000", "% State Ownership": "0.0",
+    "Capacity factor": "0.00", "Plant age (years)": "0", "Heat rate (Btu per kWh)": "#,##0.0",
+    "Emission factor (kg of CO2 per TJ)": "#,##0", "Emissions intensity (t CO₂/MWh)": "0.000",
+    "Annual CO2 (million tonnes / annum)": "0.000", "Remaining plant lifetime (years)": "0",
+    "Lifetime CO2 (million tonnes)": "0.000", FIRST_ANNOUNCED: "0",
+}
+
+
+def read_any(path: str) -> pd.DataFrame:
+    if Path(path).suffix.lower() == ".csv":
+        return pd.read_csv(path, low_memory=False)
+    return pd.read_excel(path)
+
+
+def order_units(df: pd.DataFrame, issues: list) -> pd.DataFrame:
+    df = df.rename(columns={
+        "Coal phaseout commitment": "Coal phaseout commitment (country)",
+        "Net-zero commitment": "Net-zero commitment (country)",
+    })
+    df = df.loc[:, ~df.columns.str.contains("Imputed", case=False)]
+    df = df.drop(columns=[c for c in DROP if c in df.columns])
+    missing = [c for c in UNIT_COLUMNS if c not in df.columns]
+    extra = [c for c in df.columns if c not in UNIT_COLUMNS]
+    for c in missing:
+        issues.append({"row": None, "unit_id": "", "issue": f"Release column missing from the source: {c}"})
+    for c in extra:
+        issues.append({"row": None, "unit_id": "", "issue": f"Source column not in the release layout, added at the end: {c}"})
+    df = df[[c for c in UNIT_COLUMNS if c in df.columns] + extra]
+    return sort_units(df)
+
+
+def sort_units(df: pd.DataFrame) -> pd.DataFrame:
+    keys = [c for c in ["Country/Area", "Plant name", "Unit name"] if c in df.columns]
+    return df.sort_values(keys, key=lambda s: s.astype(str).str.casefold(), kind="stable").reset_index(drop=True)
+
+
+def history_sheet(units: pd.DataFrame, path: str, info: list, is_history, label: str, issues: list):
+    """Unit fields from Units, history columns from the file; returns (frame, history columns)."""
+    hist = read_any(path)
+    if ID not in hist.columns:
+        raise ValueError(f"The {label} file has no '{ID}' column.")
+    cols = [c for c in hist.columns if is_history(c)]
+    if not cols:
+        raise ValueError(f"The {label} file has no history columns.")
+    hist[ID] = hist[ID].astype(str).str.strip()
+    dup = hist[ID].duplicated(keep="first")
+    for uid in hist.loc[dup, ID]:
+        issues.append({"row": None, "unit_id": uid, "issue": f"{label}: unit listed more than once; the first row is used"})
+    hist = hist.loc[~dup]
+    ids = set(units[ID].astype(str))
+    for uid in sorted(set(hist[ID]) - ids):
+        issues.append({"row": None, "unit_id": uid, "issue": f"{label}: unit is not in the GCPT and was left out of the sheet"})
+    absent = sorted(ids - set(hist[ID]))
+    for uid in absent:
+        issues.append({"row": None, "unit_id": uid, "issue": f"{label}: GCPT unit has no history in the file (row left blank)"})
+    base = units[[c for c in info if c in units.columns]].copy()
+    base[ID] = base[ID].astype(str)
+    out = base.merge(hist[[ID] + cols], on=ID, how="left")
+    return out, cols, hist
+
+
+def status_change_checks(units, hist, cols, issues):
+    """The latest half-year should match the release status; flag where it doesn't."""
+    periods = sorted([c for c in cols if PERIOD.match(c)], key=lambda c: (int(c[3:]), c[:2]))
+    if not periods:
+        return
+    latest = periods[-1]
+    m = units[[ID, "Status"]].astype({ID: str}).merge(hist[[ID, latest]], on=ID, how="inner")
+    norm = lambda s: s.fillna("").astype(str).str.strip().str.lower().str.replace(r"\s*-\s*inferred.*$", "", regex=True)
+    for _, r in m[norm(m["Status"]) != norm(m[latest])].iterrows():
+        issues.append({"row": None, "unit_id": r[ID], "issue": f"Status Changes: {latest} is '{r[latest]}' but the GCPT status is '{r['Status']}'"})
+    if "Retired year" in hist.columns:
+        u = units[[ID, "Retired year"]].astype({ID: str}).merge(hist[[ID, "Retired year"]], on=ID, suffixes=("", "_h"))
+        a, b = pd.to_numeric(u["Retired year"], errors="coerce"), pd.to_numeric(u["Retired year_h"], errors="coerce")
+        n = int((~((a == b) | (a.isna() & b.isna()))).sum())
+        if n:
+            issues.append({"row": None, "unit_id": "", "issue": f"Status Changes: the uploaded file's Retired year differs from the GCPT for {n:,} units (the sheet uses the GCPT values)"})
+
+
+def col_letter(i: int) -> str:
+    s = ""
+    i += 1
+    while i:
+        i, r = divmod(i - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def fill(text: str, ctx: dict, columns: list) -> str:
+    def repl(m):
+        key = m.group(1)
+        if key.startswith("col:"):
+            name = key[4:]
+            return col_letter(columns.index(name)) if name in columns else "?"
+        return str(ctx.get(key, m.group(0)))
+    return re.sub(r"\{([^{}]+)\}", repl, text)
+
+
+def write_release(units: pd.DataFrame, output: str, about_path: str, ctx: dict,
+                  status_changes: tuple | None = None, planned: tuple | None = None):
+    import xlsxwriter
+
+    about = json.loads(Path(about_path).read_text())
+    columns = list(units.columns)
+    has = {"status_changes": status_changes is not None, "planned_retirements": planned is not None}
+    wb = xlsxwriter.Workbook(output, {"nan_inf_to_errors": True, "strings_to_urls": False})
+    f = lambda **k: wb.add_format({"font_name": FONT, "font_size": 10, "font_color": INK, **k})
+    title = f(bold=True, font_size=16, font_color="#FFFFFF", bg_color=NAVY, valign="vcenter")
+    release = f(bold=True, font_size=12, font_color="#FFFFFF", bg_color=NAVY, valign="vcenter")
+    para = f(bg_color=CREAM, text_wrap=True, valign="top", font_size=10.5)
+    section = f(bold=True, font_size=13, font_color=ORANGE, bg_color=CREAM, valign="bottom")
+    term = f(bold=True, bg_color=CREAM, text_wrap=True, valign="top", font_size=10.5)
+    blank = f(bg_color=CREAM)
+
+    # ---- About ----
+    ws = wb.add_worksheet("About")
+    ws.hide_gridlines(2)
+    ws.fit_to_pages(1, 0)
+    ws.set_paper(9)
+    ws.set_column(0, 0, 34)
+    ws.set_column(1, 1, 110)
+    ws.set_column(2, 20, 9, blank)
+    row = 0
+
+    def line(text, fmt, height=None, span=True):
+        nonlocal row
+        if span:
+            ws.merge_range(row, 0, row, 1, text, fmt)
+        else:
+            ws.write(row, 0, text, fmt)
+        ws.set_row(row, height or max(16, 14 * -(-len(text) // 170)))
+        row += 1
+
+    def pair(a, b):
+        nonlocal row
+        ws.write(row, 0, a, term)
+        ws.write(row, 1, b, para)
+        ws.set_row(row, max(16, 14 * -(-len(b) // 135)))
+        row += 1
+
+    def gap():
+        nonlocal row
+        ws.merge_range(row, 0, row, 1, "", blank)
+        ws.set_row(row, 10)
+        row += 1
+
+    line(fill(about["title"], ctx, columns), title, 30)
+    line(f"{ctx['release']} Release", release, 22)
+    gap()
+    for key in ["copyright", "citation", "contact"]:
+        line(fill(about[key], ctx, columns), para)
+    gap()
+    line(about["about_heading"], section, 24)
+    line(fill(about["about"], ctx, columns), para)
+    gap()
+    line(about["sheets_heading"], section, 24)
+    shown = {"Units": True, "Status Changes": has["status_changes"], "Planned Retirements": has["planned_retirements"]}
+    for name, text in about["sheets"].items():
+        if shown.get(name):
+            pair(name, fill(text, ctx, columns))
+    gap()
+    line("Notes", section, 24)
+    k = 0
+    for note in about["notes"]:
+        if note.get("requires") and not has.get(note["requires"]):
+            continue
+        if note.get("unless") and has.get(note["unless"]):
+            continue
+        if "{col:" in note["text"] and any(m[4:] not in columns for m in re.findall(r"\{(col:[^{}]+)\}", note["text"])):
+            continue
+        k += 1
+        line(f"{k}. " + fill(note["text"], ctx, columns), para)
+    gap()
+    line(about["status_heading"], section, 24)
+    for a, b in about["statuses"]:
+        pair(a, b)
+    gap()
+    line(about["fields_heading"], section, 24)
+    short = {"Local area": "Local area (taluk, county)", "Major area": "Major area (prefecture, district)", "Subnational unit": "Subnational unit (province, state)"}
+    for a, b in about["fields"]:
+        if short.get(a, a) in columns:
+            pair(a, fill(b, ctx, columns))
+    gap()
+    line(about["co2_heading"], section, 24)
+    for a, b in about["co2"]:
+        pair(a, fill(b, ctx, columns))
+    for _ in range(3):
+        gap()
+
+    # ---- Data sheets ----
+    head = f(bold=True, font_color="#FFFFFF", bg_color=NAVY, text_wrap=True, valign="vcenter", border=1, border_color="#FFFFFF")
+    head_hist = f(bold=True, font_color="#FFFFFF", bg_color=TEAL, text_wrap=True, valign="vcenter", border=1, border_color="#FFFFFF")
+    cell_formats = {}
+
+    def data_sheet(name, frame, history=()):
+        sheet = wb.add_worksheet(name)
+        cols = list(frame.columns)
+        sheet.set_row(0, 42)
+        for j, c in enumerate(cols):
+            sheet.write(0, j, c, head_hist if c in history else head)
+            fmt_key = FORMATS.get(c)
+            if fmt_key and fmt_key not in cell_formats:
+                cell_formats[fmt_key] = f(num_format=fmt_key)
+            sample = frame[c].dropna().astype(str).head(300)
+            width = max([len(c) * 0.55 + 2] + [min(len(v), 48) + 2 for v in sample.tolist()] or [10])
+            width = 10 if c in history else min(max(width, 9), 50)
+            sheet.set_column(j, j, width, cell_formats.get(fmt_key) if fmt_key else f())
+        base = f()
+        for i, rec in enumerate(frame.itertuples(index=False, name=None), start=1):
+            for j, v in enumerate(rec):
+                if v is None or (isinstance(v, float) and v != v):
+                    continue
+                if isinstance(v, str):
+                    sheet.write_string(i, j, v)
+                else:
+                    sheet.write_number(i, j, float(v))
+        sheet.freeze_panes(1, 2)
+        sheet.autofilter(0, 0, len(frame), len(cols) - 1)
+        return sheet
+
+    data_sheet("Units", units)
+    if status_changes is not None:
+        frame, hist_cols = status_changes
+        data_sheet("Status Changes", frame, set(hist_cols))
+    if planned is not None:
+        frame, hist_cols = planned
+        data_sheet("Planned Retirements", frame, set(hist_cols))
+    wb.close()
+
+
+def history_span(cols, pattern, key):
+    found = sorted([c for c in cols if pattern.match(c)], key=key)
+    return (found[0], found[-1]) if found else ("", "")
+
+
+def finalize(units: pd.DataFrame, output: str, about_path: str, release: str, accessed: str,
+             issues: list, status_changes_path: str = "", planned_path: str = "") -> pd.DataFrame:
+    units = order_units(units, issues)
+    ctx = {"release": release, "ember_accessed": accessed}
+    sc = pr = None
+    if status_changes_path:
+        frame, cols, hist = history_sheet(units, status_changes_path, STATUS_CHANGE_INFO, lambda c: bool(PERIOD.match(str(c))), "Status Changes", issues)
+        status_change_checks(units, hist, cols, issues)
+        ctx["sc_first"], ctx["sc_last"] = history_span(cols, PERIOD, lambda c: (int(c[3:]), c[:2]))
+        sc = (frame, cols)
+    if planned_path:
+        frame, cols, hist = history_sheet(units, planned_path, PLANNED_INFO, lambda c: c == FIRST_ANNOUNCED or bool(PLANNED_YEAR.match(str(c))), "Planned Retirements", issues)
+        years = [c for c in cols if PLANNED_YEAR.match(c)]
+        ctx["pr_first"], ctx["pr_last"] = (min(years)[-4:], max(years)[-4:]) if years else ("", "")
+        pr = (frame, cols)
+    write_release(units, output, about_path, ctx, sc, pr)
+    return units

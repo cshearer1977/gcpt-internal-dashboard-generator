@@ -8,9 +8,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;600&family=Plus+Jakarta+Sans:wght@400;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=20261207.116">
-  <link rel="stylesheet" href="gem-theme.css?v=20261207.116">
-  <link rel="stylesheet" href="charts.css?v=20261207.116">
+  <link rel="stylesheet" href="styles.css?v=20261207.117">
+  <link rel="stylesheet" href="gem-theme.css?v=20261207.117">
+  <link rel="stylesheet" href="charts.css?v=20261207.117">
   <style>.progress-panel,.error-panel{margin:24px auto}</style>
   <style>.multi-region-picker{position:relative;display:grid;gap:5px;color:#607482;font-size:.78rem;font-weight:700}.multi-region-picker[hidden]{display:none}.multi-region-picker details{position:relative}.multi-region-picker summary{min-width:190px;list-style:none;border:1px solid #d8e2e8;border-radius:8px;padding:9px 34px 9px 10px;background:#fff;color:#172b3a;font-size:.88rem;cursor:pointer}.multi-region-picker summary::-webkit-details-marker{display:none}.region-checkboxes{position:absolute;z-index:20;top:calc(100% + 4px);left:0;width:min(360px,80vw);max-height:320px;overflow:auto;padding:10px;background:#fff;border:1px solid #d8e2e8;box-shadow:0 10px 28px rgba(0,36,48,.18)}.region-checkboxes label{display:flex!important;align-items:center;gap:8px;padding:6px;font-size:.84rem;color:#172b3a}.region-checkboxes input{accent-color:#016b83}</style>
   <style>.download-button{margin-left:auto;border:1px solid #016b83;border-radius:0;padding:9px 14px;background:#fff;color:#016b83;font:inherit;font-size:.88rem;font-weight:750;cursor:pointer}.download-button:hover{background:#a5e9e4}.chart-panel{position:relative}@media(max-width:620px){.download-button{width:100%;margin-left:0}}</style>
@@ -36,13 +36,16 @@
         <div class="form-heading"><button class="back-button" type="button" data-workflow-back>← Back</button><div><span>Step 1</span><strong>Build the GCPT</strong></div></div>
         <label class="file-field"><span>Raw GCPT export</span><small>CSV or Excel export from the database</small><input id="raw-gcpt-file" type="file" accept=".csv,.xlsx,.xls" required><b id="raw-gcpt-name">Choose file</b></label>
         <label class="period-field"><span>GCPT data year</span><input id="gcpt-data-year" type="number" min="2000" max="2100" value="2026" required><small>The year represented by the release data</small></label>
+        <label class="period-field"><span>Release name</span><input id="gcpt-release" type="text" value="January 2027" required><small>Shown on the About sheet, e.g. January 2027 or July 2027</small></label>
+        <label class="file-field"><span>Status changes <em>(optional)</em></span><small>Full half-year status history; becomes the Status Changes sheet</small><input id="sc-history-file" type="file" accept=".csv,.xlsx,.xls"><b id="sc-history-name">Choose file</b></label>
+        <label class="file-field"><span>Planned retirements <em>(optional)</em></span><small>Planned retirement history by release; becomes the Planned Retirements sheet</small><input id="pr-history-file" type="file" accept=".csv,.xlsx,.xls"><b id="pr-history-name">Choose file</b></label>
         <button id="build-gcpt-button" class="primary-button" type="submit">Build GCPT</button>
         <p id="gcpt-host-note" class="runtime-note">The internal Apps Script version securely retrieves the current Ember and commitments data.</p>
       </form>
       <section id="gcpt-result" class="upload-card" hidden>
-        <div class="form-heading"><div><span>Step 1 complete</span><strong>Finalized GCPT ready</strong></div></div>
+        <div class="form-heading"><div><span>Step 1 complete</span><strong>Final GCPT ready</strong></div></div>
         <p id="gcpt-result-summary"></p>
-        <div class="result-actions"><button id="download-gcpt" class="secondary-button" type="button">Download GCPT</button><button id="continue-dashboard" class="primary-button" type="button">Continue to dashboard</button></div>
+        <div class="result-actions"><button id="download-gcpt" class="secondary-button" type="button">Download GCPT</button><button id="download-gcpt-qa" class="secondary-button" type="button" hidden>Download QA (CSV)</button><button id="continue-dashboard" class="primary-button" type="button">Continue to dashboard</button></div>
       </section>
       <form id="generator-form" class="upload-card" hidden>
         <div class="form-heading"><button class="back-button" type="button" data-workflow-back>← Back</button><div><span>Step 2</span><strong>Build and publish dashboard</strong></div></div>
@@ -107,8 +110,8 @@
       </div>
     </section>
   </main>
-  <footer>Internal analytical tool · Source files are processed locally and are not stored by this site · Release 2026.12.7.116</footer>
-  <script type="module" src="app.js?v=20261207.116"></script>
+  <footer>Internal analytical tool · Source files are processed locally and are not stored by this site · Release 2026.12.7.117</footer>
+  <script type="module" src="app.js?v=20261207.117"></script>
 </body>
 </html>
 

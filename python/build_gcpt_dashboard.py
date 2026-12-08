@@ -104,7 +104,18 @@ def read_history_input(path: Path, sheet: str | int) -> pd.DataFrame:
     return pd.read_excel(path, sheet_name=sheet)
 
 
+# Published releases label the commitment columns "(country)"; the dashboard uses the short names.
+RELEASE_COLUMN_NAMES = {
+    "Coal phaseout commitment (country)": "Coal phaseout commitment",
+    "Net-zero commitment (country)": "Net-zero commitment",
+}
+
+
 def read_latest_gcpt(path: Path) -> pd.DataFrame:
+    return _read_latest_gcpt(path).rename(columns=RELEASE_COLUMN_NAMES)
+
+
+def _read_latest_gcpt(path: Path) -> pd.DataFrame:
     if path.suffix.lower() == ".csv":
         return pd.read_csv(path)
     workbook = pd.ExcelFile(path)

@@ -63,7 +63,8 @@ def normalized(value):
     return " ".join(value.split())
 
 
-def build(source: str, ember_path: str, commitments_path: str, year: int, output: str, qa_path: str):
+def build(source: str, ember_path: str, commitments_path: str, year: int, output: str, qa_path: str,
+          release: str = "", accessed: str = "", status_changes_path: str = "", planned_path: str = ""):
     year = int(year)
     df = read_table(source)
     required = {"Country/Area", "Capacity (MW)", "Status", "Combustion technology", "Coal type"}
@@ -209,12 +210,17 @@ def build(source: str, ember_path: str, commitments_path: str, year: int, output
     df = df.loc[:, ~df.columns.str.contains("Imputed", case=False)]
     df = df.drop(columns=["Status (detail)", "Research Status", "Last Updated"], errors="ignore")
 
-    Path(qa_path).write_text(json.dumps({"rows": len(df), "issues": issues}, ensure_ascii=False))
-    with pd.ExcelWriter(output, engine="openpyxl") as writer:
-        df.to_excel(writer, sheet_name="Units", index=False)
-        pd.DataFrame(issues, columns=["row", "unit_id", "issue"]).to_excel(
-            writer, sheet_name="QA", index=False
-        )
+    # Step 3: the public release workbook (About, Units, Status Changes, Planned Retirements).
+    # QA findings go to a separate file and never into the release.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from release_workbook import finalize
+    from datetime import date
+    about = Path(__file__).resolve().parent.parent / "data" / "gcpt_about.json"
+    today = date.today()
+    release = release or (f"January {year + 1}" if today.year > year or today.month >= 10 else f"July {year}")
+    accessed = accessed or f"{today.day} {today:%B %Y}"
+    df = finalize(df, output, str(about), release, accessed, issues, status_changes_path, planned_path)
+    Path(qa_path).write_text(json.dumps({"rows": len(df), "release": release, "issues": issues}, ensure_ascii=False, default=str))
 
 
 if __name__ == "__main__":

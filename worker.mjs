@@ -17,20 +17,29 @@ async function buildGcpt(message){
     postProgress('Loading GCPT builder…','Preparing the spreadsheet calculation engine.');
     pyodide=await loadPyodide();
     await pyodide.loadPackage(['numpy','pandas','micropip']);
-    await pyodide.runPythonAsync("import micropip; await micropip.install('openpyxl')");
-    const builder=message.sources?.gcptBuilder||await fetchText('python/build_gcpt.py');
-    const FS=pyodide.FS;['/work','/work/python'].forEach(path=>{try{FS.mkdir(path)}catch{}});
+    await pyodide.runPythonAsync("import micropip; await micropip.install(['openpyxl','xlsxwriter'])");
+    const src=message.sources||{};
+    const [builder,release,about]=await Promise.all([
+      src.gcptBuilder||fetchText('python/build_gcpt.py'),
+      src.gcptRelease||fetchText('python/release_workbook.py'),
+      src.gcptAbout||fetchText('data/gcpt_about.json'),
+    ]);
+    const FS=pyodide.FS;['/work','/work/python','/work/data'].forEach(path=>{try{FS.mkdir(path)}catch{}});
     const sourceName=safeName(message.source.name,'raw-gcpt');
     FS.writeFile(`/work/${sourceName}`,new Uint8Array(message.source.data));
     FS.writeFile('/work/ember.json',message.ember);
     FS.writeFile('/work/commitments.csv',message.commitments);
     FS.writeFile('/work/python/build_gcpt.py',builder);
-    pyodide.globals.set('gcpt_source',`/work/${sourceName}`);
-    pyodide.globals.set('gcpt_year',Number(message.year));
-    postProgress('Building the GCPT…','Adding capacity factors, emissions estimates, commitments, and QA checks.');
+    FS.writeFile('/work/python/release_workbook.py',release);
+    FS.writeFile('/work/data/gcpt_about.json',about);
+    // Optional history sheets for the release: status changes and planned retirements.
+    const extra=(file,stem)=>{if(!file)return '';const path=`/work/${safeName(file.name,stem)}`;FS.writeFile(path,new Uint8Array(file.data));return path;};
+    pyodide.globals.set('gcpt_args',[`/work/${sourceName}`,'/work/ember.json','/work/commitments.csv',String(Number(message.year)),'/work/GCPT.xlsx','/work/gcpt_qa.json',
+      String(message.release||''),'',extra(message.statusChanges,'status-changes'),extra(message.planned,'planned-retirements')]);
+    postProgress('Building the GCPT…','Adding capacity factors, emissions estimates and commitments, then writing the release workbook.');
     await pyodide.runPythonAsync(`
 import runpy, sys
-sys.argv=['build_gcpt.py',gcpt_source,'/work/ember.json','/work/commitments.csv',str(gcpt_year),'/work/GCPT.xlsx','/work/gcpt_qa.json']
+sys.argv=['build_gcpt.py',*gcpt_args.to_py()]
 runpy.run_path('/work/python/build_gcpt.py',run_name='__main__')
 `);
     const data=FS.readFile('/work/GCPT.xlsx').slice().buffer;
