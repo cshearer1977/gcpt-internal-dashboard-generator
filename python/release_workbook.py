@@ -180,8 +180,8 @@ def status_changes_sheet(units: pd.DataFrame, path: str, period, issues: list):
 
 
 def planned_retirements_sheet(units: pd.DataFrame, path: str, period, issues: list):
-    """Units with any planned retirement history (the file may list only those). The latest
-    release's column is checked against the GCPT's Planned retirement field."""
+    """Units with any planned retirement history (the file may list only those). The release
+    year's column is checked against the GCPT's Planned retirement field."""
     label = "Planned Retirements"
     hist, cols = load_history(path, label, lambda c: c == FIRST_ANNOUNCED or bool(PLANNED_COL.match(c)), issues)
     year_cols = [c for c in cols if PLANNED_COL.match(c)]
@@ -191,10 +191,14 @@ def planned_retirements_sheet(units: pd.DataFrame, path: str, period, issues: li
     for uid in sorted(set(hist[ID]) - ids):
         issues.append({"row": None, "unit_id": uid, "issue": f"{label}: unit is not in the GCPT and was left out of the sheet"})
     out = unit_details(units, PLANNED_INFO).merge(hist[[ID] + cols], on=ID, how="inner")
+    # Planned retirement history is annual: the release year's column holds that year to date (through
+    # H1 for a July release, the full year for a January one), so it should match the GCPT field.
     if year_cols and period:
         last = year_cols[-1]
         half, year = PLANNED_COL.match(last).groups()
-        if int(year) == int(period[3:]) and (half is None or half == period[:2]):
+        if int(year) < int(period[3:]):
+            issues.append({"row": None, "unit_id": "", "issue": f"{label}: the file ends at '{last}' and has no column for {period[3:]}, the release year"})
+        elif int(year) == int(period[3:]):
             m = units[[ID, "Planned retirement"]].astype({ID: str}).merge(hist[[ID, last]], on=ID, how="left")
             a, b = pd.to_numeric(m["Planned retirement"], errors="coerce"), pd.to_numeric(m[last], errors="coerce")
             for _, r in m[~((a == b) | (a.isna() & b.isna()))].iterrows():
