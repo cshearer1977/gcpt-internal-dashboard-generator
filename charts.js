@@ -1245,7 +1245,7 @@ function applyFigureOptions(spec) {
     const from = Number(o.ageGroup);
     spec = { ...spec, rows: collapseAges(spec.rows, from), ...(spec.panels ? { panels: spec.panels.map((p) => ({ ...p, rows: collapseAges(p.rows, from) })) } : {}) };
   }
-  const s = { ...spec, paris: o.paris ?? !!spec.parisDefault, hideLegend: !!o.hideLegend, hideTitle: !!o.hideTitle, hideSubtitle: !!o.hideSubtitle, noValues: !!o.hideAll, showValues: !!o.values && !o.hideAll, valueWhich: o.which || 'auto', stackLabels: o.stackLabels || 'totals', highlightLatest: !!o.highlight && !o.partial && !!spec.timeSeries, partialLatest: !!o.partial && !!spec.timeSeries, axisPrefs: axisPrefs.get(spec.editKey) || {}, valueFormat: valueFormats.get(spec.editKey) || {} };
+  const s = { ...spec, noTotals: !!spec.noTotals || !!o.hideTotals, paris: o.paris ?? !!spec.parisDefault, hideLegend: !!o.hideLegend, hideTitle: !!o.hideTitle, hideSubtitle: !!o.hideSubtitle, noValues: !!o.hideAll, showValues: !!o.values && !o.hideAll, valueWhich: o.which || 'auto', stackLabels: o.stackLabels || 'totals', highlightLatest: !!o.highlight && !o.partial && !!spec.timeSeries, partialLatest: !!o.partial && !!spec.timeSeries, axisPrefs: axisPrefs.get(spec.editKey) || {}, valueFormat: valueFormats.get(spec.editKey) || {} };
   // Retirements are shown as positive by default whatever sign the data carries; the toggle
   // draws them below zero.
   const target = retirementTargets(spec), sign = o.negative ? -1 : 1;
@@ -1267,6 +1267,8 @@ function figureControls(spec, prepared, figSvg = '') {
   // Hide title / subtitle: the figure closes up, so the chart starts higher (title-less figures for slides).
   items.push(['hideTitle', 'Hide title', !!o.hideTitle], ['hideSubtitle', 'Hide subtitle', !!o.hideSubtitle]);
   if (prepared.hasLegend || o.hideLegend) items.push(['hideLegend', 'Hide legend', !!o.hideLegend]);
+  // Horizontal stacks (Closure commitments, ranking bars) can drop the total at the end of each bar.
+  if (prepared.kind === 'stacked-h' && (!spec.noTotals || o.hideTotals)) items.push(['hideTotals', 'Hide totals', !!o.hideTotals]);
   // Paris Agreement marker on charts whose years include 2015.
   if (prepared.parisAvailable) items.push(['paris', 'Show Paris Agreement', !!prepared.paris]);
 
