@@ -415,8 +415,16 @@ elif view=='commitments':
         f['year']=np.where(f['tier']=='plan',plan,np.where(f['tier']=='pledge',pledge,np.nan))
         names={'plan':'Planned retirement','pledge':'Country phaseout','nz':'Net-zero target','none':'No commitment'}
         panels=[]
-        for g in geos:
-            x=f if g=='Global' else f[f[region_column].astype(str).map(lambda s:g in s.split(' | '))]
+        inside=lambda g:pd.Series(True,index=f.index) if g=='Global' else f[region_column].astype(str).map(lambda s:g in s.split(' | '))
+        groups=[(g,inside(g)) for g in geos]
+        # Other: Global's units outside every other place shown (overlapping places are counted once).
+        if q.get('commit_other') and 'Global' in geos and len(geos)>1:
+            rest=pd.Series(True,index=f.index)
+            for g in geos:
+                if g!='Global':rest&=~inside(g)
+            if float(f.loc[rest,'v'].sum())>0:groups.append(('Other',rest))
+        for g,mask in groups:
+            x=f[mask]
             tiers={names[t]:float(x.loc[x.tier==t,'v'].sum()) for t in names}
             plan_left=[float(x.loc[(x.tier=='plan')&~(x.year<y),'v'].sum()) for y in years]
             pledge_left=[float(x.loc[(x.tier=='pledge')&~(x.year<y),'v'].sum()) for y in years]
