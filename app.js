@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged} from './charts.js?v=20261209.119';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261209.119';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged} from './charts.js?v=20261209.120';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261209.120';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -84,7 +84,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261209.119',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261209.120',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -279,6 +279,8 @@ async function renderView(){
 
 function draw(data){
   lastViewData=data;
+  // The internal site disables Download CSV while a view is calculating; re-enable it once there are rows.
+  $('#download-view').disabled=!data?.rows?.length;
   if(data.error){$('#summary-cards').replaceChildren();$('#chart-panel').innerHTML=`<div class="empty-state">${data.error}</div>`;$('#table-panel').innerHTML='';return;}
   drawCards(data);
   drawBars(data);drawTable(data.columns||[],data.rows||[]);
@@ -651,5 +653,5 @@ function drawTable(columns,rows){const panel=$('#table-panel');if(!rows.length){
 $('#try-again').onclick=()=>{errorPanel.hidden=true;setup.hidden=false;};
 $('#new-dashboard').onclick=()=>{dashboard.hidden=true;setup.hidden=false;};
 $('#clear-data').onclick=()=>{if(confirm('Clear the processed dashboard data from this browser session?')){worker?.terminate();worker=null;metadata=null;builtGcptFile=null;form.reset();$('#gcpt-file').required=true;$('#history-name').textContent='Choose file';$('#gcpt-name').textContent='Choose file';dashboard.hidden=true;setup.hidden=false;showWorkflow('workflow-choice');}};
-$('#download-view').onclick=()=>{if(!lastViewData?.rows?.length)return;const columns=lastViewData.columns;const quote=value=>`"${String(value??'').replaceAll('"','""')}"`;const csv=[columns.map(c=>quote(c.label)).join(','),...lastViewData.rows.map(row=>columns.map(c=>quote(row[c.key])).join(','))].join('\n');const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=`gcpt-${activeView.replaceAll('_','-')}.csv`;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);};
+$('#download-view').onclick=()=>{if(!lastViewData?.rows?.length)return;const columns=lastViewData.columns;const quote=value=>`"${String(value??'').replaceAll('"','""')}"`;const csv=[columns.map(c=>quote(c.label)).join(','),...lastViewData.rows.map(row=>columns.map(c=>quote(row[c.key])).join(','))].join('\n');const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=`gcpt-${activeView.replaceAll('_','-')}.csv`;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),1000);};
 
