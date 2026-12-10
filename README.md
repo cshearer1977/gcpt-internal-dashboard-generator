@@ -1,6 +1,6 @@
 # GCPT internal dashboard generator
 
-A browser-based workflow for building the enriched Global Coal Plant Tracker and publishing the internal GCPT dashboard. Project managers can start from a raw GCPT database export or skip directly to the dashboard when they already have a finalized GCPT workbook.
+A browser-based workflow for building the Global Coal Plant Tracker and publishing the internal GCPT dashboard. Project managers can start from a raw GCPT database export or skip directly to the dashboard when they already have a finalized GCPT workbook.
 
 ## Privacy
 
@@ -34,7 +34,7 @@ GitHub Pages deployment is configured in `.github/workflows/pages.yml`. In the r
 
 ## Apps Script configuration
 
-The GCPT builder is available in the internal Apps Script deployment. Add these Script Properties before deploying:
+The GCPT builder is available in the internal Apps Script deployment. It uses the following preconfigured Script Properties before deploying:
 
 - `EMBER_API_KEY`: Ember API key used for yearly coal generation
 - `GCPT_COMMITMENTS_SHEET_ID`: optional; defaults to the current coal phaseout/net-zero workbook
