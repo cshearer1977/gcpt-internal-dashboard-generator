@@ -609,50 +609,47 @@ elif view=='age':
         total=float(table['Total'].sum());result['cards']=[card('Average age',f'{average:.1f} years'),card('Median age',f'{median:.1f} years'),card('Most common age range',mode),card(f'Total ({series_unit})',fmt(total))]
         result['chartType']='stacked';result['series']=technologies;result['chart']=chart_rows(table)
         cols=['Age range (years)']+technologies+['Total'];result['columns']=[{'key':c,'label':c.title() if c not in ['IGCC','Age range (years)'] else c,'numeric':c!='Age range (years)'} for c in cols];result['rows']=records(table[cols])
-elif view=='status_all':
-    status=q['status'];frequency=q.get('frequency','half_year');capacity_unit=q.get('capacity_unit','mw');ordered=summary['historical_periods']+[summary['latest_period']]
+elif view in ['status_all','changes_all']:
+    # Countries by status / by changes: one line per chosen status (or change), counting countries with
+    # any of it in each period; the table is tidy (one row per country and period, a column per status).
+    picks=[s for s in (q.get('statuses') or [q.get('status')]) if s];frequency=q.get('frequency','half_year' if view=='status_all' else 'annual');capacity_unit=q.get('capacity_unit','mw');ordered=summary['historical_periods']+[summary['latest_period']]
     start=q.get('start_period',ordered[0]);end=q.get('end_period',ordered[-1]);start_i=ordered.index(start) if start in ordered else 0;end_i=ordered.index(end) if end in ordered else len(ordered)-1;low,high=sorted([start_i,end_i]);visible_periods=ordered[low:high+1]
-    if frequency=='annual':visible_periods=[p for p in visible_periods if p.startswith('H2 ')]
-    d=agg[(agg.analysis=='status')&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==status)&(agg.geography.isin(countries))&(agg.period.isin(visible_periods))][['geography','period','value']]
-    p=d.pivot_table(index='geography',columns='period',values='value',aggfunc='sum',fill_value=0).reindex(index=countries,columns=visible_periods,fill_value=0).rename_axis('country').reset_index()
-    counts=[int((p[period_name]>0).sum()) for period_name in visible_periods];totals=[float(p[period_name].sum()) for period_name in visible_periods]
-    display_periods=[period_name[3:] if frequency=='annual' else period_name for period_name in visible_periods];p=p.rename(columns=dict(zip(visible_periods,display_periods)))
-    series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
-    if metric=='capacity_mw' and capacity_unit=='gw':
-        for period_name in display_periods:p[period_name]=p[period_name]/1000
-        totals=[value/1000 for value in totals];series_unit='GW'
-    first=counts[0] if counts else 0;latest=counts[-1] if counts else 0;percent=(latest-first)/first if first else 0
-    result['cards']=[card(f'{display_periods[0] if display_periods else start} countries',f'{first:,}'),card(f'{display_periods[-1] if display_periods else end} countries',f'{latest:,}'),card('Net change',f'{latest-first:+,}'),card('Percent change',f'{percent:.1%}')]
-    result['chartType']='line-zero';result['chart']=[{'label':label,'value':value,'unit':'countries'} for label,value in zip(display_periods,counts)]
-    total_row={'country':'Total',**dict(zip(display_periods,totals))};count_row={'country':'Total number of countries',**dict(zip(display_periods,counts))};rows=records(p[['country']+display_periods])+[total_row,count_row]
-    result['columns']=[{'key':'country','label':'Country'}]+[{'key':c,'label':c,'numeric':True} for c in display_periods];result['rows']=rows
-elif view=='changes_all':
-    category=q['status'];frequency=q.get('frequency','annual');capacity_unit=q.get('capacity_unit','mw');ordered=summary['historical_periods']+[summary['latest_period']]
-    start=q.get('start_period',ordered[0]);end=q.get('end_period',ordered[-1]);start_i=ordered.index(start) if start in ordered else 0;end_i=ordered.index(end) if end in ordered else len(ordered)-1;low,high=sorted([start_i,end_i]);visible_periods=ordered[low:high+1]
-    if frequency=='annual':
-        visible_labels=[]
+    if view=='status_all':
+        if frequency=='annual':visible_periods=[p for p in visible_periods if p.startswith('H2 ')]
+        labels=[p[3:] if frequency=='annual' else p for p in visible_periods];analysis='status';keys=visible_periods
+    elif frequency=='annual':
+        labels=[]
         for period_name in visible_periods:
             year=period_name[-4:]
-            if period_name.startswith('H2 ') or period_name==summary['latest_period']:
-                if year not in visible_labels:visible_labels.append(year)
-        analysis='annual_change'
+            if (period_name.startswith('H2 ') or period_name==summary['latest_period']) and year not in labels:labels.append(year)
+        analysis='annual_change';keys=labels
     else:
-        visible_labels=visible_periods;analysis='change'
-    d=agg[(agg.analysis==analysis)&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category==category)&(agg.geography.isin(countries))][['geography','period','value']].copy();d['period']=d.period.astype(str)
-    p=d.pivot_table(index='geography',columns='period',values='value',aggfunc='sum',fill_value=0).reindex(index=countries,columns=visible_labels,fill_value=0).rename_axis('country').reset_index()
-    counts=[int((p[label].abs()>0).sum()) for label in visible_labels];totals=[float(p[label].sum()) for label in visible_labels]
-    series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
-    if metric=='capacity_mw' and capacity_unit=='gw':
-        for label in visible_labels:p[label]=p[label]/1000
-        totals=[value/1000 for value in totals];series_unit='GW'
-    p['Last period with activity']=p.apply(lambda row:next((label for label in reversed(visible_labels) if abs(float(row[label]))>0),'None'),axis=1)
-    first=counts[0] if counts else 0;latest=counts[-1] if counts else 0;percent=(latest-first)/first if first else 0
-    first_label=visible_labels[0] if visible_labels else start;last_label=visible_labels[-1] if visible_labels else end
-    result['cards']=[card(f'{first_label} countries',f'{first:,}'),card(f'{last_label} countries',f'{latest:,}'),card('Net change',f'{latest-first:+,}'),card('Percent change',f'{percent:.1%}')]
-    result['chartType']='line-zero';result['chart']=[{'label':label,'value':value,'unit':'countries'} for label,value in zip(visible_labels,counts)]
-    total_row={'country':'Total',**dict(zip(visible_labels,totals)),'Last period with activity':'—'};count_row={'country':'Total number of countries',**dict(zip(visible_labels,counts)),'Last period with activity':'—'}
-    rows=records(p[['country']+visible_labels+['Last period with activity']])+[total_row,count_row]
-    result['columns']=[{'key':'country','label':'Country'}]+[{'key':label,'label':label,'numeric':True} for label in visible_labels]+[{'key':'Last period with activity','label':'Last period with activity'}];result['rows']=rows
+        labels=visible_periods;analysis='change';keys=visible_periods
+    series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric];scale=1
+    if metric=='capacity_mw' and capacity_unit=='gw':scale=1000;series_unit='GW'
+    name=lambda s:str(s)[:1].upper()+str(s)[1:]
+    names=[name(s) for s in picks]
+    d=agg[(agg.analysis==analysis)&(agg.metric==metric)&(agg.plant_type==pt)&(agg.category.isin(picks))&(agg.geography.isin(countries))][['geography','period','category','value']].copy();d['period']=d.period.astype(str)
+    d=d[d.period.isin(keys)];d['period']=d.period.map(dict(zip(keys,labels)))
+    wide=d.pivot_table(index=['geography','period'],columns='category',values='value',aggfunc='sum',fill_value=0)
+    full=pd.MultiIndex.from_product([countries,labels],names=['geography','period'])
+    wide=wide.reindex(index=full,columns=picks,fill_value=0)
+    counts={s:[int((wide[s].xs(l,level='period').abs()>0).sum()) for l in labels] for s in picks}
+    totals={s:[float(wide[s].xs(l,level='period').sum())/scale for l in labels] for s in picks}
+    active=wide.abs().sum(axis=1).groupby(level='geography').sum();keep=[c for c in countries if active.get(c,0)>0]
+    t=(wide/scale).loc[keep].reset_index();t.columns=['country','period']+names
+    order={l:i for i,l in enumerate(labels)};t=t.sort_values(['country','period'],key=lambda s:s.map(order) if s.name=='period' else s.astype(str).str.casefold())
+    period_label='Year' if frequency=='annual' else 'Period'
+    rows=records(t)+[{'country':'All countries','period':l,**{n:totals[s][i] for s,n in zip(picks,names)},'_summary':1} for i,l in enumerate(labels)]+[{'country':'Number of countries','period':l,**{n:counts[s][i] for s,n in zip(picks,names)},'_summary':1} for i,l in enumerate(labels)]
+    result['columns']=[{'key':'country','label':'Country'},{'key':'period','label':period_label}]+[{'key':n,'label':f'{n} ({series_unit})','numeric':True} for n in names];result['rows']=rows
+    first_label=labels[0] if labels else start;last_label=labels[-1] if labels else end
+    if len(picks)==1:
+        c=counts[picks[0]];first=c[0] if c else 0;latest=c[-1] if c else 0;percent=(latest-first)/first if first else 0
+        result['cards']=[card(f'{first_label} countries',f'{first:,}'),card(f'{last_label} countries',f'{latest:,}'),card('Net change',f'{latest-first:+,}'),card('Percent change',f'{percent:.1%}')]
+    else:
+        result['cards']=[card(f'{n} · {last_label} countries',f"{(counts[s][-1] if labels else 0):,} ({(counts[s][-1]-counts[s][0] if labels else 0):+,} since {first_label})") for s,n in zip(picks,names)]
+    result['chartType']='country-lines';result['series']=names;result['seriesUnit']=series_unit
+    result['chart']=[{'label':l,'values':{n:counts[s][i] for s,n in zip(picks,names)}} for i,l in enumerate(labels)]
 json.dumps(result)
 `);
     self.postMessage({type:'result',id:message.id,data:JSON.parse(result)});

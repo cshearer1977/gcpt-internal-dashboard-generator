@@ -38,6 +38,11 @@ const statusChangesEnd = worker.indexOf("elif view in ['additions_retirements','
 if ([metadataStart, metadataEnd, statusChangesStart, statusChangesEnd].some((i) => i < 0)) throw new Error('Could not find permit-aware status changes blocks.');
 const metadataCode = worker.slice(metadataStart, metadataEnd);
 const statusChangesCode = worker.slice(statusChangesStart, statusChangesEnd);
+// Countries by status / by changes: the hosted worker runs the same block as worker.mjs.
+const countryStart = worker.indexOf("elif view in ['status_all','changes_all']:");
+const countryEnd = worker.indexOf('json.dumps(result)', countryStart);
+if (countryStart < 0 || countryEnd < 0) throw new Error('Could not find the countries-by-status block.');
+const countryCode = worker.slice(countryStart, countryEnd);
 const coverageStartMarker = '# Which units each geography covers';
 const coverageStart = worker.indexOf(coverageStartMarker);
 const coverageEnd = worker.indexOf("if release_half=='H1'", coverageStart);
@@ -89,6 +94,14 @@ const replaceCoverageStart = hostedCoverageStart >= 0 ? hostedCoverageStart : cu
 const hostedCoverageEnd = assets.workerSource.indexOf("if release_half=='H1'", replaceCoverageStart);
 if (replaceCoverageStart < 0 || hostedCoverageEnd < 0) throw new Error('Could not find hosted geography coverage metadata.');
 assets.workerSource = assets.workerSource.slice(0, replaceCoverageStart) + coverageCode + assets.workerSource.slice(hostedCoverageEnd);
+{
+  const ws = assets.workerSource;
+  let hs = ws.indexOf("elif view in ['status_all','changes_all']:");
+  if (hs < 0) hs = ws.indexOf("elif view=='status_all':");
+  const he = ws.indexOf('json.dumps(result)', hs);
+  if (hs < 0 || he < 0) throw new Error('Could not find the hosted countries-by-status block.');
+  assets.workerSource = ws.slice(0, hs) + countryCode + ws.slice(he);
+}
 const hostedMetadataStart = assets.workerSource.indexOf("'change_categories':");
 const hostedMetadataEnd = assets.workerSource.indexOf("'addition_years':", hostedMetadataStart);
 const hostedStatusChangesStart = assets.workerSource.indexOf("elif view=='status_changes':");
@@ -164,7 +177,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.9.122');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.11.123');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');
