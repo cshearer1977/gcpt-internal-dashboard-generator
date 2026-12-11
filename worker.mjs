@@ -642,6 +642,11 @@ elif view in ['status_all','changes_all']:
     period_label='Year' if frequency=='annual' else 'Period'
     rows=records(t)+[{'country':'All countries','period':l,**{n:totals[s][i] for s,n in zip(picks,names)},'_summary':1} for i,l in enumerate(labels)]+[{'country':'Number of countries','period':l,**{n:counts[s][i] for s,n in zip(picks,names)},'_summary':1} for i,l in enumerate(labels)]
     result['columns']=[{'key':'country','label':'Country'},{'key':'period','label':period_label}]+[{'key':n,'label':f'{n} ({series_unit})','numeric':True} for n in names];result['rows']=rows
+    # Countries by changes with one change: each country's last period with that change, on every row.
+    if view=='changes_all' and len(picks)==1:
+        nz=t[t[names[0]].abs()>0];last=nz.assign(_o=nz['period'].map(order)).sort_values('_o').groupby('country')['period'].last()
+        for r in rows:r['last_activity']='—' if r.get('_summary') else last.get(r['country'],'None')
+        result['columns'].append({'key':'last_activity','label':'Last period with activity'})
     first_label=labels[0] if labels else start;last_label=labels[-1] if labels else end
     if len(picks)==1:
         c=counts[picks[0]];first=c[0] if c else 0;latest=c[-1] if c else 0;percent=(latest-first)/first if first else 0
