@@ -1,0 +1,309 @@
+{
+  "_comment": "About sheet for the public GCPT release. Placeholders in braces are filled at build time: {release} (e.g. January 2027), {ember_accessed}, {sc_first}/{sc_last}, {pr_first}/{pr_last}, and {col:<column name>} for the column letter in the Units sheet. A note with \"unless\" is left out when that sheet is in the workbook; the history sheets are described under \"Sheets in this workbook\".",
+  "title": "Global Coal Plant Tracker, Global Energy Monitor",
+  "contact": "Contact: Christine Shearer, Project Manager, Global Energy Monitor - christine.shearer@globalenergymonitor.org",
+  "copyright": "Copyright © Global Energy Monitor. Global Coal Plant Tracker, {release} release. Distributed under a Creative Commons Attribution 4.0 International License.",
+  "citation": "Recommended Citation: \"Global Energy Monitor, Global Coal Plant Tracker, {release} release.\" (See the CC license for attribution requirements if sharing or adapting the data set.)",
+  "about_heading": "About the Global Coal Plant Tracker (GCPT)",
+  "about": "The Global Coal Plant Tracker includes global coal-fired units that are 30 megawatts (MW) or larger within the following parameters: all operating and mothballed units; all units retired since 2000; and all units proposed since 2010.",
+  "notes": [
+    {
+      "text": "For the GCPT Methodology, see https://globalenergymonitor.org/projects/global-coal-plant-tracker#faqs"
+    },
+    {
+      "text": "For CO2 calculation method, see \"Estimating carbon dioxide emissions from coal plants\" at https://www.gem.wiki/Estimating_carbon_dioxide_emissions_from_coal_plants"
+    },
+    {
+      "text": "For summary statistics by province, country, region, etc., see \"Summary Data\" at https://globalenergymonitor.org/projects/global-coal-plant-tracker#whats-inside"
+    },
+    {
+      "text": "For GEM reports and briefings using GCPT data, see https://globalenergymonitor.org/reports-and-briefings"
+    },
+    {
+      "text": "A sheet of Status Changes Over Time is available upon request.",
+      "unless": "status_changes"
+    },
+    {
+      "text": "For more information on coal plant ownership, see the Global Energy Ownership Tracker (GEOT): https://globalenergymonitor.org/projects/global-energy-ownership-tracker. The GEOT maps each level of the ownership chain from the direct owner (the lowest-level identified owner in the chain of ownership) to their highest-level ultimate parents (e.g., corporations, investment firms, and governments). Ownership links are reported with the percentage of ownership, including owners that have controlling interest and those with minority, non-controlling interests over a 5% threshold. Companies IDs, such as PermIDs, are also included."
+    },
+    {
+      "text": "As of January 2026, the GCPT features columns detailing country-level coal phaseout and net-zero plans (Columns {col:Coal phaseout commitment (country)} and {col:Net-zero commitment (country)}). For a full list of country commitments and sources, see https://www.gem.wiki/Planning_the_end_of_coal-fired_power:_Phaseout_targets_and_NDCs"
+    },
+    {
+      "text": "As of July 2026, the GCPT features standardized coal source categories (Column {col:Coal source}) and separate coal source notes (Column {col:Coal source notes}). For details on the coal source methodology, see https://www.gem.wiki/Coal_source_methodology_for_the_Global_Coal_Plant_Tracker"
+    },
+    {
+      "text": "The July 2026 update also includes harmonized subnational unit names (Column {col:Subnational unit (province, state)}) and details about state-owned enterprises (Columns {col:SOE status} and {col:% State Ownership})."
+    },
+    {
+      "text": "As of the {release} release, the GCPT includes an estimated emissions intensity for each unit (Column {col:Emissions intensity (t CO₂/MWh)})."
+    }
+  ],
+  "status_heading": "Status Definitions",
+  "statuses": [
+    [
+      "Announced",
+      "Projects that have appeared in corporate or governmental planning documents but have not yet moved actively forward by applying for permits or seeking land, coal, or financing."
+    ],
+    [
+      "Pre-permit",
+      "Projects that have actively moved forward in one or more of the following ways: applying for environmental permits, acquiring land, acquiring coal, acquiring water rights, acquiring transmission arrangements, or securing financing. In India the key criterion for moving a project from \"announced\" to \"pre-permit\" is the existence of a \"terms of reference\" (TOR) letter by the Ministry of Environment, Forests, and Climate Change. In China, \"pre-permit\" means a feasibility study has been completed."
+    ],
+    [
+      "Permitted",
+      "Projects that have secured all environmental permits but have not broken ground. In India the key criterion for moving a project from \"pre-permit\" to \"permitted\" is the approval of an \"environmental clearance\" (EC) by the Ministry of Environment, Forests, and Climate Change. In China, \"permitted\" means a plant has received a permit from the National Development and Reform Commission (NDRC), allowing for construction, or the equivalent approval at the province level."
+    ],
+    [
+      "Construction",
+      "Projects where physical construction (i.e. concrete and steel, not just a ground-breaking ceremony or early site preparation) has begun."
+    ],
+    [
+      "Shelved",
+      "Projects where sufficient evidence is found to indicate that a project is no longer moving forward, but not enough to declare it definitively cancelled. Projects where construction has been put on hold are also considered \"shelved.\" A project that shows no activity over a period of 2 years is categorized as \"shelved\" unless there is evidence to the contrary."
+    ],
+    [
+      "Cancelled",
+      "In some cases a sponsor announces that it has cancelled a project. More often a project fails to advance and then quietly disappears from related documents. In addition, a plant that shows no activity or with no known developments over a period of 4 years is categorized as \"cancelled\" (or two years since being marked \"shelved\"), unless there is evidence to the contrary. Proposed projects that are switched to natural gas are considered \"cancelled\" as coal plants."
+    ],
+    [
+      "Operating",
+      "Units that have been formally commissioned or that have entered commercial operation."
+    ],
+    [
+      "Mothballed",
+      "Units that have been deactivated or put into an inactive state but are not retired."
+    ],
+    [
+      "Retired",
+      "Units that have been permanently decommissioned or converted to another fuel."
+    ]
+  ],
+  "fields_heading": "GCPT Field Descriptions",
+  "fields": [
+    [
+      "GEM unit/phase ID",
+      "ID unique to the coal-fired unit"
+    ],
+    [
+      "GEM location ID",
+      "ID unique to the entire power station"
+    ],
+    [
+      "Country/Area",
+      "Country where the power station is/was located or is/was in development"
+    ],
+    [
+      "Country ISO 3",
+      "Standardized three-letter country code"
+    ],
+    [
+      "Wiki URL",
+      "Link to GEM's power station wiki page, featuring narrative descriptions and source attribution"
+    ],
+    [
+      "Plant name",
+      "Identical label across all units at the same power station"
+    ],
+    [
+      "Unit name",
+      "Unique label for each unit at the same power station"
+    ],
+    [
+      "Plant name (other)",
+      "Alternative and former labels for the power station"
+    ],
+    [
+      "Plant name (local)",
+      "Power station name in a local language or government plan"
+    ],
+    [
+      "Capacity (MW)",
+      "Nameplate/gross/installed capacity, in megawatts"
+    ],
+    [
+      "Status",
+      "Status designation, see more details above"
+    ],
+    [
+      "Start year",
+      "Year the unit was commissioned"
+    ],
+    [
+      "Retired year",
+      "Year the unit was decommissioned"
+    ],
+    [
+      "Planned retirement",
+      "Year a specific unit is planned to retire (specific, not national commitments)"
+    ],
+    [
+      "Coal phaseout commitment (country)",
+      "Year of planned country-level coal phaseout"
+    ],
+    [
+      "Net-zero commitment (country)",
+      "Year of country-level net-zero target"
+    ],
+    [
+      "Combustion technology",
+      "Power station technology type. For more info about each type, see https://www.gem.wiki/Coal_power_technologies"
+    ],
+    [
+      "Coal type",
+      "Anthracite, bituminous, lignite, subbituminous, waste coal, or unknown"
+    ],
+    [
+      "Coal source",
+      "Domestic, imported, domestic/imported, or unknown"
+    ],
+    [
+      "Coal source notes",
+      "Mine, region, or country of coal origin, to highest level of known specificity"
+    ],
+    [
+      "Minemouth",
+      "Power station within 10 kilometers of known coal mine"
+    ],
+    [
+      "Conversion to (fuel)",
+      "Fuel details connected to another GEM tracker, used when a project conversion is planned"
+    ],
+    [
+      "Conversion to (GEM unit ID)",
+      "Specific ID connected to another GEM tracker, used when a project conversion is planned"
+    ],
+    [
+      "Alternate Fuel",
+      "Details about co-firing with another fuel, generally excluding any start-up fuels or cold-start fuels"
+    ],
+    [
+      "Location",
+      "Closest location (e.g. city or town)"
+    ],
+    [
+      "Local area",
+      "Taluk, county"
+    ],
+    [
+      "Major area",
+      "Prefecture, district"
+    ],
+    [
+      "Subnational unit",
+      "Province, state"
+    ],
+    [
+      "Subregion",
+      "Global subregion"
+    ],
+    [
+      "Region",
+      "Global region"
+    ],
+    [
+      "Latitude",
+      "WGS 84 Decimal latitude"
+    ],
+    [
+      "Longitude",
+      "WGS 84 Decimal longitude"
+    ],
+    [
+      "Location accuracy",
+      "Whether coordinates are exact or approximate"
+    ],
+    [
+      "Owner",
+      "Lowest level, direct power station owner(s)"
+    ],
+    [
+      "Owner GEM Entity ID",
+      "GEOT ID unique to the entity"
+    ],
+    [
+      "Parent",
+      "Highest level power station owner(s) and their share of ownership, if known"
+    ],
+    [
+      "Parent GEM Entity ID",
+      "GEOT ID unique to the parent or parent configuration"
+    ],
+    [
+      "SOE status",
+      "Classification of the visible ultimate owners as full or partial state-owned enterprise"
+    ],
+    [
+      "% State Ownership",
+      "Exactly attributable state-owned share, including imputation logic when exact shares are not known"
+    ],
+    [
+      "Permits",
+      "Date the power station received environmental clearance"
+    ],
+    [
+      "Permit Date",
+      "Year of permit"
+    ],
+    [
+      "Permit Parsed",
+      "Permit date to highest level of known specificity"
+    ],
+    [
+      "Captive",
+      "Industry, if the power station is designated for particular non-grid use"
+    ],
+    [
+      "Captive industry use",
+      "Whether a captive power station provides heat, power, or both"
+    ],
+    [
+      "Captive residential use",
+      "Whether the plant sells excess heat, power, or both"
+    ],
+    [
+      "CHP",
+      "Whether the unit is used for combined heat and power"
+    ]
+  ],
+  "co2_heading": "CO2 Annual and Lifetime Estimates",
+  "co2": [
+    [
+      "Methodology",
+      "For CO2 calculation method, see \"Estimating carbon dioxide emissions from coal plants\" at https://www.gem.wiki/Estimating_carbon_dioxide_emissions_from_coal_plants"
+    ],
+    [
+      "Note",
+      "The GCPT estimates for CO2 emissions are intended to provide guidance on overall country and regional emissions over the lifecycle of the existing and proposed fleet of plants. They are not intended to provide detailed impact analysis for particular plants. For this reason, the average capacity factor by country is used for all plants. In general, newer plants will tend to have higher capacity factors than the average, and older plants will have lower capacity factors than the average. Similarly, heat rates and emission factors represent broad performance; these factors will differ for particular plants and coal supplies."
+    ],
+    [
+      "Capacity factor",
+      "Average capacity factor by country, based on GEM's global operating coal power capacity and Ember's power generation data (accessed {ember_accessed}). Plants that are retired or cancelled are given a capacity factor of 0, i.e. no generation is assumed. For Indonesia, capacity includes captive plants because Ember's generation data now includes captive generation. Because the GCPT excludes coal-fired units under 30 MW, the average capacity factor reported here likely overstates national averages in countries with a non-trivial share of small units."
+    ],
+    [
+      "Plant age",
+      "The age of the plant. For operating and mothballed plants it is the number of years since the plant began operating. For retired plants it is the age that the plant retired. Age is set to 0 for proposed plants and for plants that have been operating less than a year."
+    ],
+    [
+      "Lifetime",
+      "Lifetime emissions assume a plant lifetime of 35 years, based on the global average retirement age of 37 years. Plants older than 35 years are assumed to operate an additional 5 years. Plants with a planned retirement date are assumed to cease operations that year."
+    ],
+    [
+      "Heat rate",
+      "Heat rate is based on type of combustion technology, with performance penalties for older and smaller units. More discussion at https://www.gem.wiki/Estimating_carbon_dioxide_emissions_from_coal_plants"
+    ],
+    [
+      "Emission factor",
+      "Based on type of coal using the 2006 IPCC Guidelines for National Greenhouse Gas Inventories, Table 2.2, page 2.16."
+    ],
+    [
+      "Emissions intensity",
+      "Estimated tonnes of CO2 emitted per megawatt-hour generated, calculated from the heat rate and emission factor."
+    ]
+  ],
+  "sheets_heading": "Sheets in this workbook",
+  "sheets": {
+    "Units": "One row per coal-fired unit, with the fields described below.",
+    "Status Changes": "The status of each unit in every half-year from {sc_first} to {sc_last}.",
+    "Planned Retirements": "Units with a planned retirement: the planned retirement year recorded for each year from {pr_first} to {pr_last} ({pr_last} to date), and the year the planned retirement was first announced."
+  }
+}
