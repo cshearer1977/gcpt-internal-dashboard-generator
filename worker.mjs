@@ -397,9 +397,7 @@ elif view=='permits':
 elif view=='profile':
     # BEGIN PROFILE VIEW
     # Country profile: key numbers, capacity by status, the latest year's status changes, planned
-    # retirements with the country's pledges, the operating fleet's age profile, and its largest plants.
-    if '_plants' not in globals():
-        _pf=out/'profile_plants.csv';_plants=pd.read_csv(_pf) if _pf.exists() else None
+    # retirements with the country's pledges, and the operating fleet's age profile.
     if '_util' not in globals():
         _uf=out/'capacity_factor_history.csv';_util=pd.read_csv(_uf) if _uf.exists() else None
     c=q.get('country') or ''
@@ -474,31 +472,12 @@ elif view=='profile':
     nz=[i for i,l in enumerate(age_labels) if len(at.columns) and float(at.loc[l].sum())>0]
     age_rows=[{'label':l,'values':{t:float(at.loc[l,t]) for t in techs},'unit':u} for l in (age_labels[min(nz):max(nz)+1] if nz else [])]
     avg_age=float((au.age*au['Capacity (MW)']).sum()/au['Capacity (MW)'].sum()) if len(au) and au['Capacity (MW)'].sum() else None
-    # Largest plants: today's operating, mothballed, construction and pre-construction capacity.
-    plant_rows=[];plant_total=0
-    if _plants is not None and len(_plants):
-        p=_plants[_plants.country.astype(str)==c].copy()
-        p['current']=p[['Operating','Mothballed','Construction','Pre-construction']].sum(axis=1)
-        p=p[p.current>0].sort_values('current',ascending=False);plant_total=len(p)
-        def status_text(r):
-            parts=[(k.lower() if k!='Pre-construction' else 'pre-construction',r[k]) for k in ['Operating','Mothballed','Construction','Pre-construction'] if r[k]>0]
-            return '; '.join(f'{v:,.0f} MW {k}' for k,v in parts)
-        def years(r):
-            a,b=r.start_first,r.start_last
-            if pd.isna(a):return ''
-            return f'{int(a)}' if a==b else f'{int(a)}–{int(b)}'
-        for _,r in p.head(50).iterrows():
-            plant_rows.append({'plant':r.plant,'subnational':'' if pd.isna(r.subnational) else str(r.subnational),'capacity':float(r.current),'status':status_text(r),
-                               'start':years(r),'technology':'' if pd.isna(r.technology) else str(r.technology),'parent':'' if pd.isna(r.parent) or not str(r.parent) else str(r.parent),
-                               'captive':'Yes' if bool(r.captive) else '','wiki':'' if pd.isna(r.wiki) else str(r.wiki)})
     result['cards']=cards
     result['chartType']='profile';result['chart']=status_rows or [{'label':'—','value':0}]
     result['profile']={'country':c,'unit':u,'release':lp,'status':status_rows,'changes':change_rows,'changeSpan':span_text,
         'retire':retire_rows,'markers':markers,'unplanned':max(unplanned,0)/div,'age':age_rows,'techs':techs,'avgAge':avg_age,
-        'phaseout':phaseout,'netzero':netzero,'plantsTotal':plant_total,'utilNote':util_note,'plantsAvailable':_plants is not None}
-    result['columns']=[{'key':'plant','label':'Power station'},{'key':'subnational','label':'Province or state'},{'key':'capacity','label':'Capacity (MW)','numeric':True},
-        {'key':'status','label':'Status'},{'key':'start','label':'Start year'},{'key':'technology','label':'Technology'},{'key':'parent','label':'Parent'},{'key':'captive','label':'Captive'}]
-    result['rows']=plant_rows
+        'phaseout':phaseout,'netzero':netzero,'utilNote':util_note}
+    result['columns']=[];result['rows']=[]
     # END PROFILE VIEW
 elif view=='utilisation':
     # BEGIN UTILISATION VIEW

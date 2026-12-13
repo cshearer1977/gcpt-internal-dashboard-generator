@@ -199,8 +199,8 @@ if (!assets.workerSource.includes("q.get('activity_categories')")) throw new Err
     if (ws.split(restoreLine).length !== 2) throw new Error('Could not find the hosted release restore.');
     ws = ws.replace(restoreLine, restoreLine + optionalRestore);
   }
-  const optionalDecl = "\n// Published if present; releases made before these pages open without them.\nconst optionalReleaseFiles = ['capacity_factor_history.csv', 'profile_plants.csv'];\n";
-  ws = ws.replace("\n// Published if present; releases made before these pages open without them.\nconst optionalReleaseFiles = ['capacity_factor_history.csv'];\n", optionalDecl);
+  const optionalDecl = "\n// Published if present; releases made before these pages open without them.\nconst optionalReleaseFiles = ['capacity_factor_history.csv'];\n";
+  ws = ws.replace("\n// Published if present; releases made before these pages open without them.\nconst optionalReleaseFiles = ['capacity_factor_history.csv', 'profile_plants.csv'];\n", optionalDecl);
   if (!ws.includes(optionalDecl)) {
     const at = ws.indexOf('\nasync function exportRelease()');
     if (at < 0) throw new Error('Could not find the hosted release export.');

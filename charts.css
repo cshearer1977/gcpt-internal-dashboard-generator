@@ -224,7 +224,3 @@ button.region-group-title[aria-expanded="true"]::before { content: "▾ "; }
 #dashboard .visual-grid .profile-grid .profile-chart { grid-column: auto; min-width: 0; margin: 0; }
 .profile-grid .empty-state { padding: 60px 20px; }
 .profile-note { color: #7a888d; font: 400 .85rem "Barlow Semi Condensed", sans-serif; margin: 12px 0 0; }
-.visual-grid.profile-layout #table-panel th, .visual-grid.profile-layout #table-panel td { text-align: left; white-space: normal; vertical-align: top; }
-.visual-grid.profile-layout #table-panel th:nth-child(3), .visual-grid.profile-layout #table-panel td:nth-child(3) { text-align: right; white-space: nowrap; }
-.visual-grid.profile-layout #table-panel td:first-child { min-width: 200px; }
-.visual-grid.profile-layout #table-panel td:nth-child(4) { min-width: 220px; }

@@ -26,7 +26,7 @@ const views = [
 ];
 const descriptions = {
   overview:'QA results and a snapshot of the newly generated dashboard.',
-  profile:'One country at a glance: key numbers, capacity by status, the latest year’s status changes, planned retirements and pledges, the age of the fleet and its largest power stations. Download it all as a PDF brief.',
+  profile:'One country at a glance: key numbers, capacity by status, the latest year’s status changes, planned retirements and pledges, and the age of the fleet. Download it all as a PDF brief.',
   half_totals:'Capacity, units, or power stations over time for the selected status.',
   status_changes:'Status changes over time, shown half-yearly or as H2-to-H2 annual changes.',
   status_today:'What became of the units that made one status change in each period: their status in the latest GCPT, for one region or several side by side.',
@@ -328,7 +328,10 @@ function draw(data){
   $('#download-view').disabled=!data?.rows?.length;
   if(data.error){$('#summary-cards').replaceChildren();$('#chart-panel').innerHTML=`<div class="empty-state">${data.error}</div>`;$('#table-panel').innerHTML='';return;}
   drawCards(data);
-  drawBars(data);drawTable(data.columns||[],data.rows||[]);
+  drawBars(data);
+  // The country profile has no table: its figures and key numbers are the page.
+  $('#table-panel').hidden=data.chartType==='profile';
+  drawTable(data.columns||[],data.rows||[]);
 }
 // Summary cards: a name (with its chart colour where it has one), the figure, and what it measures.
 // Multi-series views build theirs from the chart data so they match the figure exactly.
@@ -773,8 +776,8 @@ enableFigureLinks(async panel=>{
 });
 // Ember's coal generation and power-sector coal emissions from step 1 (the internal site's protected
 // Country profile: key numbers (cards), four figures (capacity by status, the latest year's status
-// changes, planned retirements with the country's pledges, the operating fleet's age), the largest
-// power stations, and a one-click PDF brief of the whole page.
+// changes, planned retirements with the country's pledges, the operating fleet's age), and a
+// one-click PDF brief of the whole page.
 function profileSpecs(data){
   const P=data.profile,c=P.country,u=P.unit,rel=releaseLabel(P.release),slug=c.toLowerCase().replace(/[^a-z0-9]+/g,'-');
   const base=k=>({filename:`gcpt-profile-${slug}-${k}-${P.release.replace(' ','-').toLowerCase()}`,editKey:`profile:${c}:${k}`,unit:u,markers:[]});
@@ -810,12 +813,8 @@ function drawProfile(panel,data){
   const button=panel.querySelector('.profile-pdf');
   button.onclick=async()=>{button.disabled=true;const label=button.textContent;button.textContent='Preparing PDF…';
     try{
-      const rows=(data.rows||[]).slice(0,25);
       await exportBrief({title:`Coal power in ${P.country}`,subtitle:`Global Coal Plant Tracker, ${releaseLabel(P.release)} · Country profile`,
         cards:(data.cards||[]).map(c=>({label:String(c.label).replace(' · ',': ').replaceAll(' · ',', '),value:c.value})),specs:Object.keys(PROFILE_EMPTY).map(k=>specs[k]).filter(Boolean),
-        table:rows.length?{title:`Largest coal power stations in ${P.country}`,rows,note:`Ranked by operating, mothballed, construction and pre-construction capacity${P.plantsTotal>rows.length?`; the ${rows.length} largest of ${P.plantsTotal.toLocaleString('en-US')} power stations`:''}. Pre-construction covers announced, pre-permit and permitted projects.`,
-          columns:[{key:'plant',label:'Power station',width:270},{key:'subnational',label:'Province or state',width:120},{key:'capacity',label:'Capacity (MW)',width:116,align:'end',format:v=>Number(v).toLocaleString('en-US',{maximumFractionDigits:0})},
-            {key:'status',label:'Status',width:320},{key:'start',label:'Start year',width:96},{key:'parent',label:'Parent',width:140}]}:null,
         notes:P.utilNote,footer:`Global Energy Monitor · Global Coal Plant Tracker, ${releaseLabel(P.release)}`,
         filename:`gcpt-profile-${P.country.toLowerCase().replace(/[^a-z0-9]+/g,'-')}-${P.release.replace(' ','-').toLowerCase()}`});
     }catch(error){alert(error.message||'The PDF could not be created.');}
@@ -831,7 +830,7 @@ function emberBundle(references){
     return JSON.stringify({generation:parse(references?.ember),emissions:parse(references?.emissions),accessed});
   }catch{return null;}
 }
-function drawTable(columns,rows){const panel=$('#table-panel');if(!rows.length){panel.innerHTML='<div class="empty-state">No rows match this selection.</div>';return;}const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const heading=activeView==='status_rank'?'Country rankings':activeView==='profile'?'Largest power stations':'Data table';panel.innerHTML=`<h3>${escape(heading)}</h3><table><thead><tr>`+columns.map(c=>`<th>${escape(c.label)}</th>`).join('')+'</tr></thead><tbody>'+rows.map(row=>(row._summary?'<tr class="summary-row">':'<tr>')+columns.map(c=>{const value=row[c.key],display=c.numeric?(value==null||value===''?'':formatNumber(value)):activeView==='status_all'&&c.key==='category'?statusLabel(value):(value??'');return `<td>${escape(display)}</td>`;}).join('')+'</tr>').join('')+'</tbody></table>';}
+function drawTable(columns,rows){const panel=$('#table-panel');if(!rows.length){panel.innerHTML='<div class="empty-state">No rows match this selection.</div>';return;}const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const heading=activeView==='status_rank'?'Country rankings':'Data table';panel.innerHTML=`<h3>${escape(heading)}</h3><table><thead><tr>`+columns.map(c=>`<th>${escape(c.label)}</th>`).join('')+'</tr></thead><tbody>'+rows.map(row=>(row._summary?'<tr class="summary-row">':'<tr>')+columns.map(c=>{const value=row[c.key],display=c.numeric?(value==null||value===''?'':formatNumber(value)):activeView==='status_all'&&c.key==='category'?statusLabel(value):(value??'');return `<td>${escape(display)}</td>`;}).join('')+'</tr>').join('')+'</tbody></table>';}
 
 $('#try-again').onclick=()=>{errorPanel.hidden=true;setup.hidden=false;};
 $('#new-dashboard').onclick=()=>{dashboard.hidden=true;setup.hidden=false;};
