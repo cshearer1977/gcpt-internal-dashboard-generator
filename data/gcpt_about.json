@@ -24,19 +24,7 @@
       "unless": "status_changes"
     },
     {
-      "text": "For more information on coal plant ownership, see the Global Energy Ownership Tracker (GEOT): https://globalenergymonitor.org/projects/global-energy-ownership-tracker. The GEOT maps each level of the ownership chain from the direct owner (the lowest-level identified owner in the chain of ownership) to their highest-level ultimate parents (e.g., corporations, investment firms, and governments). Ownership links are reported with the percentage of ownership, including owners that have controlling interest and those with minority, non-controlling interests over a 5% threshold. Companies IDs, such as PermIDs, are also included."
-    },
-    {
       "text": "As of January 2026, the GCPT features columns detailing country-level coal phaseout and net-zero plans (Columns {col:Coal phaseout commitment (country)} and {col:Net-zero commitment (country)}). For a full list of country commitments and sources, see https://www.gem.wiki/Planning_the_end_of_coal-fired_power:_Phaseout_targets_and_NDCs"
-    },
-    {
-      "text": "As of July 2026, the GCPT features standardized coal source categories (Column {col:Coal source}) and separate coal source notes (Column {col:Coal source notes}). For details on the coal source methodology, see https://www.gem.wiki/Coal_source_methodology_for_the_Global_Coal_Plant_Tracker"
-    },
-    {
-      "text": "The July 2026 update also includes harmonized subnational unit names (Column {col:Subnational unit (province, state)}) and details about state-owned enterprises (Columns {col:SOE status} and {col:% State Ownership})."
-    },
-    {
-      "text": "As of the {release} release, the GCPT includes an estimated emissions intensity for each unit (Column {col:Emissions intensity (t CO₂/MWh)})."
     }
   ],
   "status_heading": "Status Definitions",

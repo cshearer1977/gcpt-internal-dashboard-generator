@@ -275,7 +275,7 @@ def write_qa(units: pd.DataFrame, issues: list, release: str, status_changes_pat
                                                 ("Release column", "Release layout"), ("Source column", "Release layout")] if text.startswith(prefix)), "GCPT export")
         if ":" in text and check.endswith("sheet"):
             text = text.split(":", 1)[1].strip()
-        rows.append({"Check": check, "Severity": "Review", "Issue": text, ID: uid,
+        rows.append({"Check": check, "Severity": it.get("severity", "Review"), "Issue": text, ID: uid,
                      "Plant name": lookup(uid, "Plant name"), "Unit name": lookup(uid, "Unit name"), "Country/Area": lookup(uid, "Country/Area"),
                      "Status": lookup(uid, "Status"), "Start year": lookup(uid, "Start year"), "Retired year": lookup(uid, "Retired year"),
                      "Expected": "", "Found": "", "Source row": it.get("row") or ""})

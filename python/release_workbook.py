@@ -69,6 +69,21 @@ def read_any(path: str) -> pd.DataFrame:
     return pd.read_excel(path)
 
 
+# Field names in the About sheet that stand for longer column names.
+FIELD_SHORT = {"Local area": "Local area (taluk, county)", "Major area": "Major area (prefecture, district)", "Subnational unit": "Subnational unit (province, state)"}
+ABOUT_PATH = Path(__file__).resolve().parent.parent / "data" / "gcpt_about.json"
+
+
+def described_fields(about: dict | None = None) -> set:
+    """Columns the About sheet's field list describes."""
+    if about is None:
+        try:
+            about = json.loads(ABOUT_PATH.read_text())
+        except (OSError, ValueError):
+            return set()
+    return {FIELD_SHORT.get(a, a) for a, _ in about.get("fields", [])}
+
+
 def order_units(df: pd.DataFrame, issues: list) -> pd.DataFrame:
     df = df.rename(columns={
         "Coal phaseout commitment": "Coal phaseout commitment (country)",
@@ -80,8 +95,14 @@ def order_units(df: pd.DataFrame, issues: list) -> pd.DataFrame:
     extra = [c for c in df.columns if c not in UNIT_COLUMNS]
     for c in missing:
         issues.append({"row": None, "unit_id": "", "issue": f"Release column missing from the source: {c}"})
+    described = described_fields()
     for c in extra:
-        issues.append({"row": None, "unit_id": "", "issue": f"Source column not in the release layout, added at the end: {c}"})
+        if c in described:
+            issues.append({"row": None, "unit_id": "", "issue": f"Source column not in the release layout, added at the end: {c}"})
+        else:
+            issues.append({"row": None, "unit_id": "", "severity": "High",
+                           "issue": f"New column with no description, added at the end of Units and listed in About as 'Description needed': {c}. "
+                                    "Add a description to the fields in data/gcpt_about.json before publishing."})
     df = df[[c for c in UNIT_COLUMNS if c in df.columns] + extra]
     return sort_units(df)
 
@@ -312,10 +333,15 @@ def write_release(units: pd.DataFrame, output: str, about_path: str, ctx: dict,
         pair(a, b)
     gap()
     line(about["fields_heading"], section, 24)
-    short = {"Local area": "Local area (taluk, county)", "Major area": "Major area (prefecture, district)", "Subnational unit": "Subnational unit (province, state)"}
     for a, b in about["fields"]:
-        if short.get(a, a) in columns:
+        if FIELD_SHORT.get(a, a) in columns:
             pair(a, fill(b, ctx, columns))
+    # Columns new to the release, with no description yet: listed so the gap is visible (and flagged
+    # High in the QA file) until a description is added to data/gcpt_about.json.
+    described = described_fields(about)
+    for c in columns:
+        if c not in UNIT_COLUMNS and c not in described:
+            pair(c, "Description needed")
     gap()
     line(about["co2_heading"], section, 24)
     for a, b in about["co2"]:
