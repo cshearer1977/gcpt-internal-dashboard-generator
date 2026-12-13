@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261212.131';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261212.131';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261212.132';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261212.132';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -95,7 +95,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261212.131',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261212.132',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -141,9 +141,18 @@ form.addEventListener('submit',async event=>{
   event.preventDefault();
   const history=$('#history-file').files[0],gcpt=$('#gcpt-file').files[0]||builtGcptFile,period=$('#latest-period').value.trim().toUpperCase();
   if(!history||!gcpt||!/^H[12] \d{4}$/.test(period))return;
-  showProgress('Reading source files…','Both files remain on this device.');ensureWorker();
-  const [historyData,gcptData]=await Promise.all([history.arrayBuffer(),gcpt.arrayBuffer()]);
-  worker.postMessage({type:'build',history:{name:history.name,data:historyData},gcpt:{name:gcpt.name,data:gcptData},period,ember:builtEmber},[historyData,gcptData]);
+  try{
+    showProgress('Reading source files…','Both files remain on this device.');
+    // A publisher who starts with a finalized GCPT skips step 1, so retrieve Ember history here too.
+    // GitHub Pages cannot access the protected API key; it still builds the other dashboard pages.
+    if(!builtEmber&&globalThis.google?.script?.run){
+      showProgress('Retrieving Ember history…','Adding capacity-factor, generation and emissions trends.');
+      builtEmber=emberBundle(await hostedCall('getGcptReferenceData'));
+    }
+    ensureWorker();
+    const [historyData,gcptData]=await Promise.all([history.arrayBuffer(),gcpt.arrayBuffer()]);
+    worker.postMessage({type:'build',history:{name:history.name,data:historyData},gcpt:{name:gcpt.name,data:gcptData},period,ember:builtEmber},[historyData,gcptData]);
+  }catch(error){showWorkflow('generator-form');showError(error.message);}
 });
 
 function initializeDashboard(){
@@ -492,7 +501,7 @@ function chartSpec(data){
     const hollow=Object.fromEntries(series.map(s=>[s,rows.map((r,i)=>r.notes?.[s]?i:-1).filter(i=>i>=0)]));
     const tip=(i,p)=>{const r=p.rows[i],names=(p.activeSeries||series);
       return tooltipTable(r.label,names.filter(s=>r.values[s]!=null).map(s=>({name:s,value:r.values[s],color:p.colors?.[s]||'#7F142A'})),uu)
-        +names.filter(s=>r.values[s]==null).map(s=>`<div class="tip-note">${h(s)}: no Ember data</div>`).join('')
+        +names.filter(s=>r.values[s]==null&&!r.notes?.[s]).map(s=>`<div class="tip-note">${h(s)}: no Ember data</div>`).join('')
         +names.filter(s=>r.notes?.[s]).map(s=>`<div class="tip-note">${h(s)}: ${h(r.notes[s])}</div>`).join('');};
     const titles={capacity_factor:'Coal power capacity factor',emissions_mt:'CO₂ emissions from coal power',generation_twh:'Coal power generation',intensity_t_mwh:'Emissions intensity of coal power',capacity_avg_mw:'Average operating coal capacity'};
     spec={...base,kind:'lines',timeSeries:true,gaps:true,hollow,unit:uu,seriesNoun:'Places',integer:false,colors:series.length===1?{[series[0]]:'#7F142A'}:undefined,
@@ -503,7 +512,8 @@ function chartSpec(data){
       :show==='capacity_avg_mw'?`Capacity is ${capText}.`:'Generation is Ember’s yearly coal power generation, including captive plants where Ember estimates them.',
       'Capacity before 2015 is rebuilt from start and retirement years. Groups and regions count only countries with Ember data.',
       (data.utilPartial||[]).length||data.utilProvisional?`Hollow points: partial coverage${data.utilProvisional?` or provisional data (${data.utilProvisional})`:''}.`:'',
-      (data.utilChecks||[]).length?`Capacity factors above 85% or below 10% need checking (${data.utilChecks.join(', ')}).`:'',
+      (data.utilHidden||[]).length?`Capacity factors above 90% are left out, as Ember’s generation and GEM’s capacity don’t match (${data.utilHidden.join(', ')}).`:'',
+      (data.utilChecks||[]).length?`Capacity factors below 10% need checking (${data.utilChecks.join(', ')}).`:'',
       (data.utilSubnational||[]).length?`Provinces and states are not shown: Ember’s API has no subnational data.`:''].filter(Boolean).join(' ');
   }else if(type==='commitments'){
     // Closure commitments: today's fleet by its firmest commitment to close (bars, one per place),

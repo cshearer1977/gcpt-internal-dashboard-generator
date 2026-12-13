@@ -16,7 +16,10 @@ import numpy as np
 import pandas as pd
 
 
-GLOBAL_AVERAGE = 0.55
+GLOBAL_AVERAGE = 0.55  # fallback only, if no country has a usable capacity factor
+# A whole fleet averaging more than 90% over a year almost always means Ember's generation and the
+# GCPT's capacity don't match (plants are unavailable 10-15% of the year for maintenance and outages).
+CF_MAX = 0.90
 AVERAGE_LIFETIME = 35
 MISSING_AGE = 30
 # Countries whose Ember coal generation leaves out captive plants, so their captive units are left out
@@ -153,9 +156,29 @@ def build(source: str, ember_path: str, commitments_path: str, year: int, output
     )
     cf["Value"] = pd.to_numeric(cf["Value"], errors="coerce")
     maximum = cf["_capacity"] * 8760 / 1e6
-    cf["Capacity factor"] = (cf["Value"] / maximum).round(2)
-    cf.loc[(cf["_capacity"] > 0) & (cf["Value"].fillna(0) == 0), "Capacity factor"] = GLOBAL_AVERAGE
-    cf.loc[cf["Capacity factor"] > 0.72, "Capacity factor"] = GLOBAL_AVERAGE
+    raw = cf["Value"] / maximum
+    # The global average capacity factor for the year: generation over capacity across the countries
+    # whose own capacity factor is plausible. It stands in where a country's is not.
+    usable = (cf["_capacity"] > 0) & (cf["Value"].fillna(0) > 0) & (raw <= CF_MAX)
+    global_cf = round(float(cf.loc[usable, "Value"].sum() / maximum[usable].sum()), 2) if usable.any() else GLOBAL_AVERAGE
+    cf["Capacity factor"] = raw.round(2)
+    # Countries with operating units but no Ember generation (missing, or reported as zero) take the
+    # global average, so the release never reports a running fleet with no emissions. A country whose
+    # units are all mothballed keeps a capacity factor of 0.
+    operating_mw = capacity[status.eq("operating")].groupby(df.loc[status.eq("operating"), "Country"]).sum()
+    has_operating = cf["Country"].map(operating_mw).fillna(0) > 0
+    no_generation = (cf["_capacity"] > 0) & has_operating & (cf["Value"].isna() | cf["Value"].eq(0))
+    for row in cf.loc[no_generation].itertuples():
+        what = "has no coal generation data" if pd.isna(row.Value) else "reports zero coal generation"
+        issues.append({"issue": f"Ember {what} for {row.Country}; the global average capacity factor of "
+                                f"{global_cf:.0%} is used instead. Check the country match, the units' status and Ember's data.",
+                       "row": None, "unit_id": ""})
+    for row in cf.loc[raw > CF_MAX].itertuples():
+        issues.append({"issue": f"Capacity factor for {row.Country} is {raw[row.Index]:.0%} (Ember generation against GCPT capacity); "
+                                f"the global average of {global_cf:.0%} is used instead. Check the country's capacity and start years.",
+                       "row": None, "unit_id": ""})
+    cf.loc[no_generation, "Capacity factor"] = global_cf
+    cf.loc[raw > CF_MAX, "Capacity factor"] = global_cf
     cf["Capacity factor"] = cf["Capacity factor"].fillna(0).clip(0, 1)
     proposed_statuses = ["announced", "pre-permit", "permitted", "construction", "shelved"]
     countries_with_proposed = set(df.loc[status.isin(proposed_statuses), "Country"])
@@ -163,7 +186,7 @@ def build(source: str, ember_path: str, commitments_path: str, year: int, output
     countries_with_retired = set(df.loc[status.eq("retired"), "Country"])
     proposed_only = countries_with_proposed - countries_with_running - countries_with_retired
     proposed_rows = df.loc[df["Country"].isin(proposed_only), ["Country", "Country ISO 3"]].drop_duplicates()
-    proposed_rows["Capacity factor"] = GLOBAL_AVERAGE
+    proposed_rows["Capacity factor"] = global_cf
     cf_lookup = pd.concat([
         cf[["Country", "Country ISO 3", "Capacity factor"]], proposed_rows,
     ], ignore_index=True).drop_duplicates(["Country", "Country ISO 3"], keep="first")

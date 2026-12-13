@@ -429,13 +429,17 @@ elif view=='utilisation':
             notes={}
             for g in geos:
                 r=info(g,y)
-                if r is None or vals[g] is None:continue
+                if r is None:continue
+                # Above 90% Ember's generation and GEM's capacity don't match: left off the chart, flagged.
+                if col=='capacity_factor' and isinstance(r.check,str) and r.check=='High' and vals[g] is not None:
+                    vals[g]=None;notes[g]=f"Above 90% ({float(r.capacity_factor):.0f}%): not shown; Ember generation and GEM capacity don't match";continue
+                if vals[g] is None:continue
                 bits=[]
                 miss=[m for m in str(r.missing).split(', ') if m and m!='nan'] if isinstance(r.missing,str) else []
                 if miss:miss=', '.join(miss[:5])+(f' and {len(miss)-5} more' if len(miss)>5 else '')
                 if pd.notna(r.coverage) and 0<float(r.coverage)<0.999:bits.append(f"Partial: countries with {float(r.coverage):.0%} of capacity" + (f" (missing {miss})" if miss else ''))
                 if bool(r.provisional):bits.append('Provisional')
-                if col in ('capacity_factor','capacity_avg_mw') and isinstance(r.check,str) and r.check:bits.append(f"{r.check} capacity factor: check")
+                if col in ('capacity_factor','capacity_avg_mw') and isinstance(r.check,str) and r.check:bits.append('Below 10%: check' if r.check=='Low' else 'Capacity factor above 90%: check')
                 if bits:notes[g]='; '.join(bits)
             rows.append({'label':str(y),'values':vals,'unit':series_unit,'notes':notes})
         last_year=years[-1] if years else None
@@ -447,13 +451,16 @@ elif view=='utilisation':
             if last_year is None:break
             r=info(g,last_year);v=val(g,last_year)
             tag=' (provisional)' if r is not None and bool(r.provisional) else ''
-            result['cards'].append(card(f"{g} · {name}, {last_year}{tag}",f"{fmt_u(v)}{'%' if series_unit=='%' else ' '+series_unit}" if v is not None else 'No Ember data'))
+            hidden_high=col=='capacity_factor' and r is not None and isinstance(r.check,str) and r.check=='High' and v is not None
+            value='Not shown (>90%)' if hidden_high else (f"{fmt_u(v)}{'%' if series_unit=='%' else ' '+series_unit}" if v is not None else 'No Ember data')
+            result['cards'].append(card(f"{g} · {name}, {last_year}{tag}",value))
             if col=='emissions_mt' and len(geos)<=2 and r is not None and pd.notna(r.ember_emissions_mt):
                 result['cards'].append(card(f"{g} · Ember’s estimate, {last_year}",f"{float(r.ember_emissions_mt):,.1f} Mt CO₂e"))
         partial=sorted({g for r in rows for g,n in r['notes'].items() if n.startswith('Partial')})
-        checks=sorted({g for r in rows for g,n in r['notes'].items() if 'check' in n})
+        checks=sorted({g for r in rows for g,n in r['notes'].items() if 'Below 10%' in n})
+        hidden=sorted({g for r in rows for g,n in r['notes'].items() if n.startswith('Above 90%')})
         result['chartType']='utilisation';result['series']=geos;result['chart']=rows
-        result['utilShow']=col;result['utilName']=name;result['utilUnit']=series_unit;result['utilPartial']=partial;result['utilChecks']=checks
+        result['utilShow']=col;result['utilName']=name;result['utilUnit']=series_unit;result['utilPartial']=partial;result['utilChecks']=checks;result['utilHidden']=hidden
         result['utilProvisional']=str(last_year) if last_year is not None and len(d[(d.year==last_year)&d.provisional.astype(bool)&d[col].notna()]) else ''
         result['utilSubnational']=sub
         result['utilAccessed']=str(_util['ember_accessed'].dropna().iloc[0]) if 'ember_accessed' in _util.columns and _util['ember_accessed'].notna().any() else ''

@@ -392,7 +392,7 @@ CF_FIRST_YEAR = 2000
 CF_STATUS_FROM = 2015          # first year whose year-end capacity comes from the status history
 CF_MISSING_AGE = 30            # heat-rate age when a unit has no start year (as in the GCPT build)
 CF_DEFAULT_EMISSION_FACTOR = 96100
-CF_CHECK_HIGH, CF_CHECK_LOW = 85, 10
+CF_CHECK_HIGH, CF_CHECK_LOW = 90, 10  # above 90%: not shown, as in the GCPT build's capacity factors
 CF_COLUMNS = [
     "geography", "year", "capacity_avg_mw", "capacity_end_mw", "generation_twh", "capacity_factor",
     "emissions_mt", "intensity_t_mwh", "ember_emissions_mt", "coverage", "missing", "assumed_share",

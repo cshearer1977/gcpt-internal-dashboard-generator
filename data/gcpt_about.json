@@ -277,7 +277,7 @@
     ],
     [
       "Capacity factor",
-      "Average capacity factor by country, based on GEM's global operating coal power capacity and Ember's power generation data (accessed {ember_accessed}). Plants that are retired or cancelled are given a capacity factor of 0, i.e. no generation is assumed. For Indonesia, capacity includes captive plants because Ember's generation data now includes captive generation. Because the GCPT excludes coal-fired units under 30 MW, the average capacity factor reported here likely overstates national averages in countries with a non-trivial share of small units."
+      "Average capacity factor by country, based on GEM's global operating coal power capacity and Ember's power generation data (accessed {ember_accessed}). Plants that are retired or cancelled are given a capacity factor of 0, i.e. no generation is assumed. Where a country's capacity factor is above 90%, or it has operating units but no generation data or zero generation, and for countries with only proposed plants, a capacity-weighted global average calculated from countries with usable data is used. For Indonesia, capacity includes captive plants because Ember's generation data now includes captive generation. Because the GCPT excludes coal-fired units under 30 MW, the average capacity factor reported here likely overstates national averages in countries with a non-trivial share of small units."
     ],
     [
       "Plant age",
