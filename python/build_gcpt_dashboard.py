@@ -154,7 +154,13 @@ def read_units_workbook(path, label: str = "GCPT workbook") -> pd.DataFrame:
     """A GCPT export or release as a table of units: a CSV, or the workbook's units sheet."""
     path = Path(path)
     if path.suffix.lower() == ".csv":
-        return pd.read_csv(path, low_memory=False)
+        # Excel saves CSVs as UTF-8 with a byte-order mark, or in the Windows character set.
+        for encoding in ("utf-8-sig", "cp1252"):
+            try:
+                return pd.read_csv(path, low_memory=False, encoding=encoding)
+            except UnicodeDecodeError:
+                continue
+        return pd.read_csv(path, low_memory=False, encoding="latin-1")
     workbook = pd.ExcelFile(path)
     return pd.read_excel(workbook, sheet_name=units_sheet_name(workbook, label))
 
