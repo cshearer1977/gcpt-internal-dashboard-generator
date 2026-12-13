@@ -1,5 +1,5 @@
-import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261212.139';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261212.139';
+import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261213.140';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261213.140';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -63,10 +63,10 @@ $('#download-gcpt-changes').addEventListener('click',()=>{if(gcptChangesCsv)save
 function showGcptChecks(qa){
   const by=qa?.qa_by_check||{},n=v=>Number(v||0).toLocaleString();
   const line=(label,count,detail='')=>`<li class="${count?'':'clear'}"><span>${label}</span><b>${count?`${n(count)} to review${detail}`:'Passed'}</b></li>`;
-  const high=qa?.high?` (${n(qa.high)} high priority)`:'';
-  $('#gcpt-result-checks').innerHTML=line('GCPT export',by['GCPT export'])+line('Status history',by['Status history'],high)
+  const high=label=>qa?.high_by_check?.[label]?` (${n(qa.high_by_check[label])} high priority)`:'';
+  $('#gcpt-result-checks').innerHTML=line('GCPT export',by['GCPT export'],high('GCPT export'))+line('Status history',by['Status history'],high('Status history'))
     +line('Status Changes sheet',by['Status Changes sheet'])+(by['Planned Retirements sheet']!=null||qa?.planned?line('Planned Retirements sheet',by['Planned Retirements sheet']):'')
-    +(by['Release layout']?line('Release layout',by['Release layout']):'')
+    +(by['Release layout']?line('Release layout',by['Release layout'],high('Release layout')):'')
     +(qa?.previous?`<li><span>Since the last public release</span><b>${n(qa.added)} added · ${n(qa.removed)} removed</b></li>`:'');
 }
 async function optionalFile(id){const file=$(id).files[0];return file?{name:file.name,data:await file.arrayBuffer()}:undefined;}
@@ -96,7 +96,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261212.139',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261213.140',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}

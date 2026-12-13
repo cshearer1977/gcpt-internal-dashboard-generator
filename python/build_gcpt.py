@@ -272,7 +272,8 @@ def write_qa(units: pd.DataFrame, issues: list, release: str, status_changes_pat
     for it in issues:
         text, uid = str(it["issue"]), str(it.get("unit_id") or "")
         check = next((name for prefix, name in [("Status Changes:", "Status Changes sheet"), ("Planned Retirements:", "Planned Retirements sheet"),
-                                                ("Release column", "Release layout"), ("Source column", "Release layout")] if text.startswith(prefix)), "GCPT export")
+                                                ("Release column", "Release layout"), ("Source column", "Release layout"),
+                                                ("New column", "Release layout")] if text.startswith(prefix)), "GCPT export")
         if ":" in text and check.endswith("sheet"):
             text = text.split(":", 1)[1].strip()
         rows.append({"Check": check, "Severity": it.get("severity", "Review"), "Issue": text, ID: uid,
@@ -323,8 +324,10 @@ def write_qa(units: pd.DataFrame, issues: list, release: str, status_changes_pat
         changes.to_csv(out / "gcpt_added_removed.csv", index=False)
 
     counts = qa["Check"].value_counts().to_dict()
+    high_by_check = qa.loc[qa["Severity"].eq("High"), "Check"].value_counts().to_dict()
     summary = {"rows": len(units), "release": release, "period": period, "qa_count": len(qa), "qa_by_check": counts,
-               "high": int(qa["Severity"].eq("High").sum()), "previous": bool(previous_path), "planned": bool(planned_path),
+               "high": int(qa["Severity"].eq("High").sum()), "high_by_check": high_by_check,
+               "previous": bool(previous_path), "planned": bool(planned_path),
                "added": int(changes["Change"].eq("Added").sum()) if len(changes) else 0,
                "removed": int(changes["Change"].eq("Removed").sum()) if len(changes) else 0}
     Path(qa_path).write_text(json.dumps(summary, ensure_ascii=False, default=str))
