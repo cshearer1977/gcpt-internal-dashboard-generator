@@ -116,20 +116,51 @@ def read_latest_gcpt(path: Path) -> pd.DataFrame:
     return _read_latest_gcpt(path).rename(columns=RELEASE_COLUMN_NAMES)
 
 
-def _read_latest_gcpt(path: Path) -> pd.DataFrame:
+# Finding the units in a GCPT workbook. A public release opens with an About sheet and may also
+# carry Status Changes and Planned Retirements sheets, which have the unit ID column too, so the ID
+# alone can't identify the units sheet.
+UNIT_ATTRIBUTE_COLUMNS = {
+    "Combustion technology", "Coal type", "Latitude", "Longitude", "Owner", "Parent",
+    "Planned retirement", "Location accuracy", "Coal source",
+}
+HISTORY_COLUMN = re.compile(r"^(?:H[12] \d{4}|Planned retirement (?:H[12] )?\d{4})$")
+
+
+def units_sheet_name(workbook: pd.ExcelFile, label: str = "GCPT workbook") -> str:
+    """The units sheet: the only sheet; else one named Units; else the sheet with unit IDs, no
+    half-year or yearly history columns and the most unit attributes. Stops rather than guess."""
+    names = workbook.sheet_names
+    if len(names) == 1:
+        return names[0]
+    for name in names:
+        if re.sub(r"\s+", "", str(name)).casefold() == "units":
+            return name
+    scored = []
+    for name in names:
+        columns = {str(c).strip() for c in pd.read_excel(workbook, sheet_name=name, nrows=0).columns}
+        if "GEM unit/phase ID" not in columns or any(HISTORY_COLUMN.match(c) for c in columns):
+            continue
+        scored.append((len(columns & UNIT_ATTRIBUTE_COLUMNS), name))
+    scored.sort(key=lambda item: -item[0])
+    if scored and scored[0][0] > 0 and (len(scored) == 1 or scored[0][0] > scored[1][0]):
+        return scored[0][1]
+    raise ValueError(
+        f"Couldn't tell which sheet holds the units in the {label} (sheets: {', '.join(map(str, names))}). "
+        "Rename it 'Units' and upload again."
+    )
+
+
+def read_units_workbook(path, label: str = "GCPT workbook") -> pd.DataFrame:
+    """A GCPT export or release as a table of units: a CSV, or the workbook's units sheet."""
+    path = Path(path)
     if path.suffix.lower() == ".csv":
-        return pd.read_csv(path)
+        return pd.read_csv(path, low_memory=False)
     workbook = pd.ExcelFile(path)
-    if "Units" in workbook.sheet_names:
-        sheet: str | int = "Units"
-    elif len(workbook.sheet_names) == 1:
-        sheet = workbook.sheet_names[0]
-    else:
-        raise ValueError(
-            "Latest GCPT workbook has no Units sheet and contains multiple sheets: "
-            f"{workbook.sheet_names}"
-        )
-    return pd.read_excel(workbook, sheet_name=sheet)
+    return pd.read_excel(workbook, sheet_name=units_sheet_name(workbook, label))
+
+
+def _read_latest_gcpt(path: Path) -> pd.DataFrame:
+    return read_units_workbook(path, "latest GCPT workbook")
 
 
 def period_key(label: str) -> tuple[int, int]:

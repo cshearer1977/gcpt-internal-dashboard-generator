@@ -55,10 +55,9 @@ HEAT_RATE = {
 
 
 def read_table(path: str) -> pd.DataFrame:
-    if Path(path).suffix.lower() == ".csv":
-        return pd.read_csv(path)
-    book = pd.ExcelFile(path)
-    return pd.read_excel(path, sheet_name="Units" if "Units" in book.sheet_names else book.sheet_names[0])
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from build_gcpt_dashboard import read_units_workbook
+    return read_units_workbook(path, "GCPT export")
 
 
 def normalized(value):
@@ -254,11 +253,10 @@ def build(source: str, ember_path: str, commitments_path: str, year: int, output
 
 
 def read_units(path: str) -> pd.DataFrame:
-    """A GCPT release or export: its Units sheet, or the only sheet, or a CSV."""
-    if Path(path).suffix.lower() == ".csv":
-        return pd.read_csv(path, low_memory=False)
-    book = pd.ExcelFile(path)
-    return pd.read_excel(book, sheet_name="Units" if "Units" in book.sheet_names else book.sheet_names[0])
+    """A GCPT release or export: a CSV, or the workbook's units sheet (see units_sheet_name)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from build_gcpt_dashboard import read_units_workbook
+    return read_units_workbook(path, "last public release")
 
 
 def write_qa(units: pd.DataFrame, issues: list, release: str, status_changes_path: str, previous_path: str, qa_path: str, planned_path: str = ""):
