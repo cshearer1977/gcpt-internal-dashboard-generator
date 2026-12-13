@@ -653,9 +653,9 @@ elif view=='planned_retirements' and q.get('retire_show') in ('remaining','remai
     def members(g):
         if region_column not in units.columns:return units.iloc[0:0]
         return units[units[region_column].fillna('').astype(str).str.split(' | ',regex=False).apply(lambda labels:g in labels)]
-    fleets={};lefts={}
+    fleets={};lefts={};overdue={}
     for g in geos:
-        fleets[g],lefts[g],_=remaining_after_plans(members(g),list(range(first,max(hi,first)+1)),first)
+        fleets[g],lefts[g],overdue[g]=remaining_after_plans(members(g),list(range(first,max(hi,first)+1)),first)
     conv=lambda g,v:(v/fleets[g]*100 if fleets[g] else None) if share else v/scale
     rows=[{'label':lp,'values':{g:conv(g,fleets[g]) for g in geos},'unit':series_unit}]+[{'label':str(y),'values':{g:conv(g,lefts[g][y]) for g in geos},'unit':series_unit} for y in years]
     markers=[]
@@ -669,6 +669,7 @@ elif view=='planned_retirements' and q.get('retire_show') in ('remaining','remai
     result['cards']=[card(f"{g} · left in {end}, of today’s {fleets[g]/1000:,.1f} GW fleet",fmt_u(conv(g,lefts[g].get(end,0)))) for g in geos[:6]]
     result['chartType']='remaining';result['series']=geos;result['chart']=rows;result['markers']=markers;result['remainShare']=share
     result['remainFleet']={g:conv(g,fleets[g]) for g in geos}
+    result['remainOverdue']={g:overdue[g]/1000 for g in geos};result['remainSpread']=[str(first),str(first+4)]
     result['columns']=[{'key':'year','label':'Year'}]+[{'key':g,'label':g+(' (% of today)' if share else f' ({series_unit})'),'numeric':True} for g in geos]
     result['rows']=[{'year':r['label'],**{g:(None if r['values'][g] is None else round(r['values'][g],3)) for g in geos}} for r in rows]
     # END REMAINING VIEW

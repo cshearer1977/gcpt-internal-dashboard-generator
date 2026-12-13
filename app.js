@@ -1,5 +1,5 @@
-import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261213.142';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261213.142';
+import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261213.143';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261213.143';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -96,7 +96,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261213.142',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261213.143',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -519,7 +519,7 @@ function chartSpec(data){
     note=[show==='capacity_factor'?`Capacity factor is Ember’s coal power generation divided by what ${capText} would produce running all year.`
       :show==='emissions_mt'||show==='intensity_t_mwh'?'CO₂ is Ember’s coal power generation times the fleet’s emissions intensity in GEM’s unit data (heat rate by technology, size and age; emission factor by coal type).'
       :show==='capacity_avg_mw'?`Capacity is ${capText}.`:'Generation is Ember’s yearly coal power generation, including captive plants where Ember estimates them.',
-      'Capacity before 2015 is rebuilt from start and retirement years. Groups and regions count only countries with Ember data.',
+      'Groups and regions count only countries with Ember data.',
       (data.utilPartial||[]).length||data.utilProvisional?`Hollow points: partial coverage${data.utilProvisional?` or provisional data (${data.utilProvisional})`:''}.`:'',
       (data.utilHidden||[]).length?`Capacity factors above 90% are left out, as Ember’s generation and GEM’s capacity don’t match (${data.utilHidden.join(', ')}).`:'',
       (data.utilChecks||[]).length?`Capacity factors below 10% need checking (${data.utilChecks.join(', ')}).`:'',
@@ -535,7 +535,10 @@ function chartSpec(data){
       tooltip:(i,p)=>tooltipTable(rowsR[i].label,(p.activeSeries||series).filter(s=>rowsR[i].values[s]!=null).map(s=>({name:s,value:rowsR[i].values[s],color:p.colors?.[s]||'#7F142A'})),tipUnit)};
     if(one)spec={...spec,colors:{[series[0]]:'#7F142A'},area:true,refLine:{label:share?'Today’s fleet (100%)':'Today’s fleet',color:'#6e8c91'},
       legend:[{name:series[0],color:'#7F142A'},{name:'Today’s fleet',color:'#6e8c91',shape:'dash'},...(data.markers||[]).map(m=>({name:m.kind==='netzero'?'Net-zero target':'Coal phaseout pledge',color:m.kind==='netzero'?'#4A57A8':'#7F142A',shape:'line'}))]};
-    note='Today’s operating and mothballed fleet, less each unit’s planned retirement; units without one stay (no plant lifetime is assumed). Capacity already past its planned retirement year is spread evenly over the first five years, as such plants often close late.';
+    const od=data.remainOverdue||{},odTotal=series.reduce((t,s)=>t+(Number(od[s])||0),0),[s0,s1]=data.remainSpread||[];
+    note=['Today’s operating and mothballed fleet, less each unit’s planned retirement; units without one stay (no plant lifetime is assumed).',
+      odTotal>0?(one?`${formatValue(odTotal)} GW already past its planned retirement year is spread evenly over the next five years, from ${s0}–${s1}.`
+        :`Capacity already past its planned retirement year (${series.filter(s=>od[s]>0).map(s=>`${s} ${formatValue(od[s])} GW`).join(', ')}) is spread evenly over the next five years, from ${s0}–${s1}.`):''].filter(Boolean).join(' ');
   }else if(type==='commitments'){
     // Closure commitments: today's fleet by its firmest commitment to close (bars, one per place),
     // or capacity left each year to 2050 if plans and pledges hold (stacked areas, a grid for several
@@ -809,7 +812,7 @@ function profileSpecs(data){
       source:src('A unit can make more than one change in a year.')};}
   if(P.remain.length){const rows=P.remain.map(r=>({label:r.label,values:{'Still operating':r.value},ref:r.ref,unit:u})),last=rows.at(-1);
     const notes=['Today’s operating and mothballed fleet, less each unit’s planned retirement. Units without a planned retirement stay; no plant lifetime is assumed.',
-      P.overdue>0?`${formatValue(P.overdue)} ${u} already past its planned retirement year is spread evenly over ${rows[1]?.label}–${rows[5]?.label??rows.at(-1)?.label}, as such plants often close late.`:''].filter(Boolean).join(' ');
+      P.overdue>0?`${formatValue(P.overdue)} ${u} already past its planned retirement year is spread evenly over the next five years, from ${rows[1]?.label}–${rows[5]?.label??rows.at(-1)?.label}.`:''].filter(Boolean).join(' ');
     specs.retire={...base('remaining'),kind:'lines',timeSeries:true,rows,series:['Still operating'],colors:{'Still operating':'#7F142A'},area:true,markers:P.markers,
       refLine:{label:'Today’s fleet',color:'#6e8c91'},title:`Coal capacity left in ${c} after planned retirements, ${rows[0].label}–${last.label}`,subtitle:['Operating and mothballed capacity',u].join(' · '),
       legend:[{name:'Still operating',color:'#7F142A'},{name:'Today’s fleet',color:'#6e8c91',shape:'dash'},...P.markers.map(m=>({name:m.kind==='netzero'?'Net-zero target':'Coal phaseout pledge',color:m.kind==='netzero'?'#4A57A8':'#7F142A',shape:'line'}))],
