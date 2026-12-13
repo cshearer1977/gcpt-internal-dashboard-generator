@@ -19,6 +19,10 @@ import pandas as pd
 GLOBAL_AVERAGE = 0.55
 AVERAGE_LIFETIME = 35
 MISSING_AGE = 30
+# Countries whose Ember coal generation leaves out captive plants, so their captive units are left out
+# of the capacity behind the capacity factor. Empty: Ember now includes captive generation for
+# Indonesia (estimated back to 2000), so every operating and mothballed unit counts.
+CAPTIVE_EXCLUDED_COUNTRIES = ()
 
 COUNTRY_ALIASES = {
     "Global": "WLD", "Bosnia and Herzegovina": "BIH", "Bolivia": "BOL",
@@ -137,7 +141,7 @@ def build(source: str, ember_path: str, commitments_path: str, year: int, output
     status = df["Status"].astype("string").str.strip().str.lower()
     running = status.isin(["operating", "mothballed"])
     captive = df.get("Captive", pd.Series(index=df.index, dtype=object)).fillna("").astype(str).str.strip().ne("")
-    usable = running & ~((df["Country"] == "Indonesia") & captive)
+    usable = running & ~(df["Country"].isin(CAPTIVE_EXCLUDED_COUNTRIES) & captive)
     country_capacity = (df.loc[usable].assign(_capacity=capacity[usable])
                         .groupby(["Country", "Country ISO 3"], as_index=False)["_capacity"].sum())
     ember["Year"] = pd.to_numeric(ember["Year"], errors="coerce")
