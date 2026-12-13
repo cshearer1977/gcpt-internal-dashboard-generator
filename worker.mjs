@@ -461,15 +461,12 @@ elif view=='profile':
     markers=[m for m in [{'label':'Coal phaseout','year':str(phaseout),'kind':'phaseout'} if phaseout and start_y<=phaseout<=2050 else None,
                          {'label':'Net zero','year':str(netzero),'kind':'netzero'} if netzero and start_y<=netzero<=2050 else None] if m]
     # Today's operating and mothballed fleet if planned retirements happen: each unit leaves in its
-    # planned retirement year (one already past due leaves in the first year shown). A planned year
-    # that is the country's phaseout year counts as a pledge, not a plan, as on Closure commitments.
-    # Units without a planned retirement stay: no plant lifetime is assumed.
+    # planned retirement year (one already past due leaves in the first year shown), including a plan
+    # that falls in the country's phaseout year. Units without one stay: no plant lifetime is assumed.
     def remaining_after_plans(uu,years,first):
         live=uu[uu['Status'].astype(str).str.strip().str.lower().isin(['operating','mothballed'])]
         cap=pd.to_numeric(live['Capacity (MW)'],errors='coerce').fillna(0)
         plan=pd.to_numeric(live['Planned retirement'],errors='coerce') if 'Planned retirement' in live.columns else pd.Series(float('nan'),index=live.index)
-        pledge=pd.to_numeric(live['Coal phaseout commitment'],errors='coerce') if 'Coal phaseout commitment' in live.columns else pd.Series(float('nan'),index=live.index)
-        plan=plan.where(~(plan.notna()&pledge.notna()&plan.eq(pledge)))
         plan=plan.where(plan.isna()|(plan>=first),first)
         total=float(cap.sum())
         return total,{y:total-float(cap[plan.le(y)].sum()) for y in years},float(cap[plan.notna()&(plan<=first)&(pd.to_numeric(live['Planned retirement'],errors='coerce')<first)].sum()) if 'Planned retirement' in live.columns else 0.0
@@ -633,15 +630,12 @@ elif view=='planned_retirements' and q.get('retire_show') in ('remaining','remai
     # Planned retirements page, "Capacity remaining": today's operating and mothballed capacity still
     # online each year if planned retirements happen, in GW/MW or as a share of today's fleet.
     # Today's operating and mothballed fleet if planned retirements happen: each unit leaves in its
-    # planned retirement year (one already past due leaves in the first year shown). A planned year
-    # that is the country's phaseout year counts as a pledge, not a plan, as on Closure commitments.
-    # Units without a planned retirement stay: no plant lifetime is assumed.
+    # planned retirement year (one already past due leaves in the first year shown), including a plan
+    # that falls in the country's phaseout year. Units without one stay: no plant lifetime is assumed.
     def remaining_after_plans(uu,years,first):
         live=uu[uu['Status'].astype(str).str.strip().str.lower().isin(['operating','mothballed'])]
         cap=pd.to_numeric(live['Capacity (MW)'],errors='coerce').fillna(0)
         plan=pd.to_numeric(live['Planned retirement'],errors='coerce') if 'Planned retirement' in live.columns else pd.Series(float('nan'),index=live.index)
-        pledge=pd.to_numeric(live['Coal phaseout commitment'],errors='coerce') if 'Coal phaseout commitment' in live.columns else pd.Series(float('nan'),index=live.index)
-        plan=plan.where(~(plan.notna()&pledge.notna()&plan.eq(pledge)))
         plan=plan.where(plan.isna()|(plan>=first),first)
         total=float(cap.sum())
         return total,{y:total-float(cap[plan.le(y)].sum()) for y in years},float(cap[plan.notna()&(plan<=first)&(pd.to_numeric(live['Planned retirement'],errors='coerce')<first)].sum()) if 'Planned retirement' in live.columns else 0.0

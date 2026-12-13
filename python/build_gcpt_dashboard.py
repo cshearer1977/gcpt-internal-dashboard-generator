@@ -723,13 +723,9 @@ def main() -> None:
             "GEM unit/phase ID", "GEM location ID", "Capacity (MW)",
             "Plant type", source_column,
         ]
-        if source_column == "Planned retirement":
-            event_columns.append("Coal phaseout commitment")
+        # A GCPT planned retirement is always a plant's own announced plan, never a date filled in
+        # from a country pledge, so it counts even when it falls in the phaseout year.
         event = units[event_columns].copy()
-        if source_column == "Planned retirement":
-            planned_year = pd.to_numeric(event[source_column], errors="coerce")
-            phaseout_year = pd.to_numeric(event["Coal phaseout commitment"], errors="coerce")
-            event = event[phaseout_year.isna() | planned_year.ne(phaseout_year)]
         event["period"] = pd.to_numeric(event[source_column], errors="coerce")
         upper_year = 2100 if source_column == "Planned retirement" else int(latest_year)
         event = event[event["period"].between(2000, upper_year, inclusive="both")]
