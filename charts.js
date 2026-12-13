@@ -2224,3 +2224,153 @@ export function showFigureLink(panel, url, note = '') {
   input.addEventListener('focus', () => input.select());
   copy();
 }
+
+// ---------- PDF brief ----------
+// A multi-page A4 PDF built in the browser with no library: each page is drawn as one SVG (header,
+// key numbers, the figures exactly as exported, tables, notes), rasterised to JPEG and wrapped in
+// a minimal PDF. Text is not selectable, but the figures keep GEM's fonts, colours and edits.
+const BRIEF_W = 1190, BRIEF_H = 1684, BRIEF_M = 64; // A4 at two units per point
+
+function fitText(text, size, weight, family, maxWidth) {
+  let s = String(text ?? '');
+  if (textWidth(s, size, weight, family) <= maxWidth) return s;
+  while (s.length > 1 && textWidth(`${s}…`, size, weight, family) > maxWidth) s = s.slice(0, -1);
+  return `${s.trimEnd()}…`;
+}
+
+function pdfFromJpegs(pages, title) {
+  const enc = new TextEncoder(), parts = [], offsets = [];
+  let pos = 0;
+  const push = (x) => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); pos += b.length; };
+  const obj = (n, ...body) => { offsets[n] = pos; push(`${n} 0 obj\n`); body.forEach(push); push('\nendobj\n'); };
+  const pdfText = (s) => `(${String(s).replace(/[^\x20-\x7e]/g, '').replace(/[()\\]/g, (c) => `\\${c}`)})`;
+  push('%PDF-1.4\n%âãÏÓ\n');
+  const n = pages.length, kids = pages.map((_, i) => `${3 + 3 * i} 0 R`).join(' ');
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, `<< /Type /Pages /Kids [${kids}] /Count ${n} >>`);
+  pages.forEach((p, i) => {
+    const pg = 3 + 3 * i, content = `q 595.28 0 0 841.89 0 0 cm /Im0 Do Q`;
+    obj(pg, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 ${pg + 2} 0 R >> >> /Contents ${pg + 1} 0 R >>`);
+    obj(pg + 1, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+    obj(pg + 2, `<< /Type /XObject /Subtype /Image /Width ${p.width} /Height ${p.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.bytes.length} >>\nstream\n`, p.bytes, '\nendstream');
+  });
+  const info = 3 + 3 * n;
+  obj(info, `<< /Title ${pdfText(title)} /Producer (Global Energy Monitor) >>`);
+  const xref = pos;
+  push(`xref\n0 ${info + 1}\n0000000000 65535 f \n${offsets.slice(1).map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`);
+  push(`trailer\n<< /Size ${info + 1} /Root 1 0 R /Info ${info} 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts, { type: 'application/pdf' });
+}
+
+async function svgToJpeg(svg, width, height, scale = 1.25) {
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  try {
+    const img = new Image();
+    img.decoding = 'sync';
+    await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = () => reject(new Error('A page of the brief could not be rendered.')); img.src = url; });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), width: canvas.width, height: canvas.height };
+  } finally { URL.revokeObjectURL(url); }
+}
+
+// brief: {title, subtitle, cards:[{label,value}], specs:[spec], table:{title, columns:[{key,label,width,align}], rows, note}, notes, footer, filename}
+// The page measures text to wrap and fit it; the brief embeds GEM's fonts, so the page must have
+// them loaded too or lines measured in a fallback font overrun.
+let briefFonts;
+function ensureBriefFonts() {
+  briefFonts ??= Promise.all(FONT_FILES.map(([family, weight, url]) => {
+    try { const face = new FontFace(family, `url(${url})`, { weight }); document.fonts.add(face); return face.load().catch(() => null); } catch { return null; }
+  }));
+  return briefFonts;
+}
+
+export async function exportBrief(brief) {
+  await ensureBriefFonts();
+  const { fontCss, logo } = await loadChartAssets();
+  const CW = BRIEF_W - 2 * BRIEF_M, bottom = BRIEF_H - BRIEF_M - 40;
+  const blocks = [];
+  // Header: title and subtitle, logo on the right.
+  {
+    const logoH = 52, logoW = logoH * LOGO_RATIO, lines = wrapText(brief.title, 44, 700, HEAD, CW - logoW - 32);
+    let s = `<image href="${logo}" x="${CW - logoW}" y="0" width="${r1(logoW)}" height="${logoH}"/>`, y = 0;
+    lines.forEach((l, i) => { s += `<text x="0" y="${44 + i * 54}" style="font:700 44px '${HEAD}';fill:#002430">${esc(l)}</text>`; });
+    y = 44 + (lines.length - 1) * 54 + 18;
+    wrapText(brief.subtitle, 20, 400, HEAD, CW).forEach((l) => { y += 28; s += `<text x="0" y="${y}" style="font:400 20px '${HEAD}';fill:#5B6B70">${esc(l)}</text>`; });
+    blocks.push({ h: y + 16, svg: s });
+  }
+  // Key numbers: a grid of four columns.
+  if (brief.cards?.length) {
+    const cols = 4, gap = 16, cw = (CW - gap * (cols - 1)) / cols, ch = 104;
+    let s = '';
+    brief.cards.forEach((c, i) => {
+      const x = (i % cols) * (cw + gap), y = Math.floor(i / cols) * (ch + gap);
+      s += `<rect x="${r1(x)}" y="${y}" width="${r1(cw)}" height="${ch}" fill="#EEF3F4"/>`;
+      s += `<text x="${r1(x + 16)}" y="${y + 50}" style="font:700 30px '${HEAD}';fill:#002430">${esc(fitText(c.value, 30, 700, HEAD, cw - 32))}</text>`;
+      wrapText(c.label, 15, 400, HEAD, cw - 32).slice(0, 2).forEach((l, k) => { s += `<text x="${r1(x + 16)}" y="${y + 76 + k * 19}" style="font:400 15px '${HEAD}';fill:#5B6B70">${esc(l)}</text>`; });
+    });
+    const rows = Math.ceil(brief.cards.length / cols);
+    blocks.push({ h: rows * ch + (rows - 1) * gap + 40, svg: s });
+  }
+  // Figures, as exported (without their own logo; the header carries it).
+  for (const spec of brief.specs || []) {
+    const fig = buildFigure(prepare(resolveSpec(spec)), CW, { exportMode: true, logoHref: '', fontCss });
+    const maxH = bottom - BRIEF_M, k = fig.height > maxH ? maxH / fig.height : 1;
+    const inner = fig.svg.replace(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" class="gem-chart" viewBox="([^"]+)" width="[^"]+" height="[^"]+"/, `<svg viewBox="$1" width="${r1(fig.width * k)}" height="${r1(fig.height * k)}"`);
+    blocks.push({ h: fig.height * k + 44, svg: inner, nested: true, rule: true });
+  }
+  // Table, split across pages with its header repeated.
+  if (brief.table?.rows?.length) {
+    const t = brief.table, rowH = 30, head = 64;
+    const header = (y0) => {
+      let s = `<text x="0" y="${y0 + 26}" style="font:700 24px '${HEAD}';fill:#002430">${esc(t.title)}</text>`;
+      let x = 0;
+      t.columns.forEach((c) => { s += `<text x="${r1(c.align === 'end' ? x + c.width - 8 : x)}" y="${y0 + 56}" text-anchor="${c.align === 'end' ? 'end' : 'start'}" style="font:600 15px '${BODY}';fill:#5B6B70">${esc(c.label)}</text>`; x += c.width; });
+      return s + `<line x1="0" x2="${CW}" y1="${y0 + head}" y2="${y0 + head}" stroke="#3A4A50" stroke-width="1.5"/>`;
+    };
+    const rowSvg = (r, y0) => {
+      let s = '', x = 0;
+      t.columns.forEach((c) => {
+        const v = c.format ? c.format(r[c.key]) : String(r[c.key] ?? '');
+        s += `<text x="${r1(c.align === 'end' ? x + c.width - 8 : x)}" y="${y0 + 21}" text-anchor="${c.align === 'end' ? 'end' : 'start'}" style="font:400 15px '${BODY}';fill:#3A4A50">${esc(fitText(v, 15, 400, BODY, c.width - 12))}</text>`;
+        x += c.width;
+      });
+      return s + `<line x1="0" x2="${CW}" y1="${y0 + rowH}" y2="${y0 + rowH}" stroke="#DCE3E5" stroke-width="1"/>`;
+    };
+    let chunk = [];
+    const flush = () => { if (!chunk.length) return; const rows = chunk; blocks.push({ h: head + rows.length * rowH + 30, svg: header(0) + rows.map((r, i) => rowSvg(r, head + i * rowH)).join('') }); chunk = []; };
+    const perPage = Math.floor((bottom - BRIEF_M - head - 30) / rowH);
+    t.rows.forEach((r) => { chunk.push(r); if (chunk.length === perPage) flush(); });
+    flush();
+    if (t.note) blocks.push({ h: 0, svg: '', note: t.note });
+  }
+  const noteText = [brief.table?.note, brief.notes].filter(Boolean).join(' ');
+  if (noteText) {
+    const lines = wrapText(noteText, 15, 400, HEAD, CW);
+    blocks.push({ h: lines.length * 22 + 12, svg: lines.map((l, i) => `<text x="0" y="${18 + i * 22}" style="font:400 15px '${HEAD}';fill:#5B6B70">${esc(l)}</text>`).join('') });
+  }
+  // Flow the blocks onto pages.
+  const pages = [];
+  let page = [], y = BRIEF_M;
+  for (const b of blocks.filter((x) => x.h > 0)) {
+    if (page.length && y + b.h > bottom) { pages.push(page); page = []; y = BRIEF_M; }
+    page.push({ ...b, y }); y += b.h;
+  }
+  if (page.length) pages.push(page);
+  const out = [];
+  for (let i = 0; i < pages.length; i++) {
+    const body = pages[i].map((b) => (b.nested
+      ? `<g transform="translate(${BRIEF_M},${r1(b.y + 20)})">${b.svg}</g>${b.rule ? `<line x1="${BRIEF_M}" x2="${BRIEF_W - BRIEF_M}" y1="${r1(b.y + 4)}" y2="${r1(b.y + 4)}" stroke="#DCE3E5" stroke-width="1.5"/>` : ''}`
+      : `<g transform="translate(${BRIEF_M},${r1(b.y)})">${b.svg}</g>`)).join('');
+    const foot = `<text x="${BRIEF_M}" y="${BRIEF_H - BRIEF_M + 8}" style="font:400 14px '${HEAD}';fill:#5B6B70">${esc(brief.footer || '')}</text><text x="${BRIEF_W - BRIEF_M}" y="${BRIEF_H - BRIEF_M + 8}" text-anchor="end" style="font:400 14px '${HEAD}';fill:#5B6B70">${i + 1} / ${pages.length}</text>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${BRIEF_W} ${BRIEF_H}" width="${BRIEF_W}" height="${BRIEF_H}">${svgStyle(fontCss)}<rect width="${BRIEF_W}" height="${BRIEF_H}" fill="#FFFFFF"/>${body}${foot}</svg>`;
+    out.push(await svgToJpeg(svg, BRIEF_W, BRIEF_H));
+  }
+  download(pdfFromJpegs(out, brief.title), `${brief.filename || 'gem-brief'}.pdf`);
+  return out.length;
+}

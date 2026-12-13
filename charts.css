@@ -214,3 +214,13 @@ button.region-group-title[aria-expanded="true"]::before { content: "▾ "; }
 .figure-link small { color: #5d6c71; line-height: 1.35; }
 .figure-link-status { color: #016b83; font-weight: 600; min-height: 1em; }
 .figure-link-note { margin: 6px 0 0 !important; color: #016b83 !important; font-weight: 600; }
+
+/* Country profile: the page's figures in a grid, with a PDF button above them. */
+.filter-bar #country-filter-wrap { order: 0; }
+.profile-head { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
+.profile-head p { margin: 0; color: #5B6B70; font-weight: 600; }
+.profile-head .download-button { margin-left: auto; }
+.profile-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(560px, 1fr)); gap: 36px 32px; }
+.profile-grid .profile-chart { min-width: 0; }
+.profile-grid .empty-state { padding: 28px 0; }
+.profile-note { color: #5B6B70; font-size: .85rem; margin: 18px 0 0; }

@@ -394,6 +394,112 @@ elif view=='permits':
                 cols=['rank','place']+statuses+['Total']
                 result['columns']=[{'key':'rank','label':'Rank','numeric':True},{'key':'place','label':singular.capitalize()}]+[{'key':c,'label':c,'numeric':True} for c in statuses+['Total']];result['rows']=records(p[cols])
         result['permitStationsSplit']=stations_split
+elif view=='profile':
+    # BEGIN PROFILE VIEW
+    # Country profile: key numbers, capacity by status, the latest year's status changes, planned
+    # retirements with the country's pledges, the operating fleet's age profile, and its largest plants.
+    if '_plants' not in globals():
+        _pf=out/'profile_plants.csv';_plants=pd.read_csv(_pf) if _pf.exists() else None
+    if '_util' not in globals():
+        _uf=out/'capacity_factor_history.csv';_util=pd.read_csv(_uf) if _uf.exists() else None
+    c=q.get('country') or ''
+    if c not in countries:c='China' if 'China' in countries else (countries[0] if countries else '')
+    lp=summary['latest_period']
+    if '_pstatus' not in globals():
+        _x=agg[(agg.analysis=='status')&(agg.plant_type=='All')&(agg.period==lp)&agg.metric.isin(['capacity_mw','units'])]
+        _pstatus=_x.groupby(['metric','geography','category']).value.sum()
+    def status_mw(g,cat):return float(_pstatus.get(('capacity_mw',g,cat),0.0))
+    def units_of(cat):return int(_pstatus.get(('units',c,cat),0))
+    order=['operating','mothballed','construction','permitted','pre-permit','announced','shelved']
+    names={'pre-permit':'Pre-permit'}
+    mw={s:status_mw(c,s) for s in order}
+    big=max([mw[s] for s in order]+[status_mw(c,'retired'),0])>=1000
+    div,u=(1000,'GW') if big else (1,'MW')
+    def amount(v):
+        v=float(v)/div
+        return (f'{v:,.1f} GW' if v<100 else f'{v:,.0f} GW') if u=='GW' else f'{v:,.0f} MW'
+    ops={cc:status_mw(cc,'operating') for cc in countries};op_world=sum(ops.values())
+    ranked=sorted(countries,key=lambda cc:-ops[cc])
+    rank=ranked.index(c)+1 if mw['operating']>0 else None
+    pre=mw['permitted']+mw['pre-permit']+mw['announced']
+    # Retired since 2000 (by retirement year) and cancelled in the status history.
+    ev=agg[(agg.analysis=='year_event')&(agg.geography==c)&(agg.metric=='capacity_mw')&(agg.plant_type=='All')].copy();ev['y']=pd.to_numeric(ev.period,errors='coerce')
+    retired2000=float(ev[(ev.category=='Retired year')&(ev.y>=2000)].value.sum())
+    cu=units[units['Country/Area'].astype(str)==c] if 'Country/Area' in units.columns else units.iloc[0:0]
+    def first_year(col):
+        v=pd.to_numeric(cu[col],errors='coerce').dropna() if col in cu.columns else pd.Series(dtype=float)
+        return int(v.iloc[0]) if len(v) else None
+    phaseout,netzero=first_year('Coal phaseout commitment'),first_year('Net-zero commitment')
+    cards=[card('Operating'+(f", {units_of('operating'):,} units" if units_of('operating') else ''),amount(mw['operating'])),
+           card('Share of world operating capacity',('<0.1%' if mw['operating']/op_world<0.001 else f"{mw['operating']/op_world:.1%}") if op_world and mw['operating'] else '—'),
+           card('World rank, operating capacity',f'{rank} of {sum(1 for v in ops.values() if v>0)}' if rank else '—'),
+           card('Under construction',amount(mw['construction'])),
+           card('Pre-construction',amount(pre)),
+           card('Retired since 2000',amount(retired2000)),
+           card('Coal phaseout pledge',str(phaseout) if phaseout else 'None'),
+           card('Net-zero target',str(netzero) if netzero else 'None')]
+    util_note=''
+    if _util is not None and len(_util):
+        x=_util[(_util.geography==c)&_util.capacity_factor.notna()].sort_values('year')
+        if len(x):
+            r=x.iloc[-1];prov=' (provisional)' if bool(r.provisional) else ''
+            hi=isinstance(r.check,str) and r.check=='High'
+            cards.insert(3,card(f"Capacity factor, {int(r.year)}{prov}",'Not shown (>90%)' if hi else f"{float(r.capacity_factor):.0f}%"))
+            if pd.notna(r.emissions_mt):cards.insert(4,card(f"CO₂ from coal power, {int(r.year)}{prov}",f"{float(r.emissions_mt):,.0f} Mt" if float(r.emissions_mt)>=10 else f"{float(r.emissions_mt):,.1f} Mt"))
+            util_note=f"Capacity factor and CO₂ for {int(r.year)} use Ember’s coal generation"+(f" (accessed {r.ember_accessed})" if 'ember_accessed' in x.columns and isinstance(r.ember_accessed,str) else '')+'.'
+    status_rows=[{'label':names.get(s,s.capitalize()),'value':mw[s]/div} for s in order if mw[s]>0]
+    # The latest year's status changes (H2 to H2, or to the latest half).
+    lab=summary['annual_periods'][-1] if summary['annual_periods'] else None
+    span_text=(f"H2 {int(lab)-1} to {lp}" if lp.endswith(str(lab)) else f"H2 {int(lab)-1} to H2 {lab}") if lab else ''
+    flow=['Newly proposed','Re-proposed','Proposal advanced','Started construction','Resumed construction','Started operating','Resumed operating','Proposal moved back','Suspended construction','Shelved','Cancelled','Mothballed','Retired']
+    ch=agg[(agg.analysis=='annual_change')&(agg.geography==c)&(agg.metric=='capacity_mw')&(agg.plant_type=='All')&(agg.period.astype(str)==str(lab))]
+    chv=ch.groupby('category').value.sum().abs()
+    change_rows=[{'label':k,'value':float(chv.get(k,0))/div} for k in flow if float(chv.get(k,0))>0]
+    # Planned retirements from next year to 2050, with the country's phaseout and net-zero years.
+    start_y=int(lp[-4:])+(1 if lp.startswith('H2') else 0)
+    pr=ev[(ev.category=='Planned retirement')&(ev.y>=start_y)&(ev.y<=2050)].groupby('y').value.sum().abs()
+    last_y=int(max([y for y,v in pr.items() if v>0]+[start_y+4,phaseout or 0,netzero or 0]))
+    retire_rows=[{'label':str(y),'value':float(pr.get(y,0))/div} for y in range(start_y,min(last_y,2050)+1)]
+    markers=[m for m in [{'label':'Coal phaseout','year':str(phaseout),'kind':'phaseout'} if phaseout and start_y<=phaseout<=2050 else None,
+                         {'label':'Net zero','year':str(netzero),'kind':'netzero'} if netzero and start_y<=netzero<=2050 else None] if m]
+    unplanned=mw['operating']+mw['mothballed']-float(pr.sum())
+    # Age profile of operating and mothballed units, by combustion technology.
+    bounds=list(range(0,81,5));age_labels=[f'{lo}–{lo+5}' if lo==0 else f'{lo+1}–{lo+5}' for lo in bounds]+['86+']
+    au=cu[cu['Status'].astype(str).str.lower().isin(['operating','mothballed'])].copy()
+    au['age']=pd.to_numeric(au['Plant age (years)'],errors='coerce');au=au[au.age.notna()&au.age.ge(0)]
+    au['technology']=au['Combustion technology'].fillna('unknown').astype(str).str.strip().replace('','unknown')
+    au['band']=pd.cut(au.age,bins=[-0.001]+[x+5 for x in bounds]+[float('inf')],labels=age_labels,right=True)
+    techs=[t for t in ['subcritical','supercritical','ultra-supercritical','IGCC','unknown'] if t in set(au.technology)]+sorted(set(au.technology)-{'subcritical','supercritical','ultra-supercritical','IGCC','unknown'})
+    at=au.groupby(['band','technology'],observed=False)['Capacity (MW)'].sum().unstack(fill_value=0).reindex(index=age_labels,columns=techs,fill_value=0)/div if len(au) else pd.DataFrame(index=age_labels)
+    nz=[i for i,l in enumerate(age_labels) if len(at.columns) and float(at.loc[l].sum())>0]
+    age_rows=[{'label':l,'values':{t:float(at.loc[l,t]) for t in techs},'unit':u} for l in (age_labels[min(nz):max(nz)+1] if nz else [])]
+    avg_age=float((au.age*au['Capacity (MW)']).sum()/au['Capacity (MW)'].sum()) if len(au) and au['Capacity (MW)'].sum() else None
+    # Largest plants: today's operating, mothballed, construction and pre-construction capacity.
+    plant_rows=[];plant_total=0
+    if _plants is not None and len(_plants):
+        p=_plants[_plants.country.astype(str)==c].copy()
+        p['current']=p[['Operating','Mothballed','Construction','Pre-construction']].sum(axis=1)
+        p=p[p.current>0].sort_values('current',ascending=False);plant_total=len(p)
+        def status_text(r):
+            parts=[(k.lower() if k!='Pre-construction' else 'pre-construction',r[k]) for k in ['Operating','Mothballed','Construction','Pre-construction'] if r[k]>0]
+            return '; '.join(f'{v:,.0f} MW {k}' for k,v in parts)
+        def years(r):
+            a,b=r.start_first,r.start_last
+            if pd.isna(a):return ''
+            return f'{int(a)}' if a==b else f'{int(a)}–{int(b)}'
+        for _,r in p.head(50).iterrows():
+            plant_rows.append({'plant':r.plant,'subnational':'' if pd.isna(r.subnational) else str(r.subnational),'capacity':float(r.current),'status':status_text(r),
+                               'start':years(r),'technology':'' if pd.isna(r.technology) else str(r.technology),'parent':'' if pd.isna(r.parent) or not str(r.parent) else str(r.parent),
+                               'captive':'Yes' if bool(r.captive) else '','wiki':'' if pd.isna(r.wiki) else str(r.wiki)})
+    result['cards']=cards
+    result['chartType']='profile';result['chart']=status_rows or [{'label':'—','value':0}]
+    result['profile']={'country':c,'unit':u,'release':lp,'status':status_rows,'changes':change_rows,'changeSpan':span_text,
+        'retire':retire_rows,'markers':markers,'unplanned':max(unplanned,0)/div,'age':age_rows,'techs':techs,'avgAge':avg_age,
+        'phaseout':phaseout,'netzero':netzero,'plantsTotal':plant_total,'utilNote':util_note,'plantsAvailable':_plants is not None}
+    result['columns']=[{'key':'plant','label':'Power station'},{'key':'subnational','label':'Province or state'},{'key':'capacity','label':'Capacity (MW)','numeric':True},
+        {'key':'status','label':'Status'},{'key':'start','label':'Start year'},{'key':'technology','label':'Technology'},{'key':'parent','label':'Parent'},{'key':'captive','label':'Captive'}]
+    result['rows']=plant_rows
+    # END PROFILE VIEW
 elif view=='utilisation':
     # BEGIN UTILISATION VIEW
     # Capacity factor and emissions by place and year: Ember's coal generation over GEM's average

@@ -163,17 +163,18 @@ if (!assets.workerSource.includes("q.get('activity_categories')")) throw new Err
 // step 1's Ember data in its dashboard build, and keeps the page's table in published releases
 // (optional, so releases published before it still open).
 {
-  const startMarker = "elif view=='utilisation':";
-  const endMarker = '    # END UTILISATION VIEW\n';
-  const us = worker.indexOf(startMarker), ue = worker.indexOf(endMarker, us);
-  if (us < 0 || ue < 0) throw new Error('Could not find the utilisation view block.');
-  const utilCode = worker.slice(us, ue + endMarker.length);
+  // Capacity factor & emissions and Country profile run the same view blocks as worker.mjs.
   let ws = assets.workerSource;
-  const hs = ws.indexOf(startMarker);
-  if (hs >= 0) ws = ws.slice(0, hs) + ws.slice(ws.indexOf(endMarker, hs) + endMarker.length);
-  const commitAt = ws.indexOf("elif view=='commitments':");
-  if (commitAt < 0) throw new Error('Could not find where the hosted worker adds views.');
-  ws = ws.slice(0, commitAt) + utilCode + ws.slice(commitAt);
+  for (const [startMarker, endMarker] of [["elif view=='utilisation':", '    # END UTILISATION VIEW\n'], ["elif view=='profile':", '    # END PROFILE VIEW\n']]) {
+    const us = worker.indexOf(startMarker), ue = worker.indexOf(endMarker, us);
+    if (us < 0 || ue < 0) throw new Error(`Could not find the view block ${startMarker}`);
+    const code = worker.slice(us, ue + endMarker.length);
+    const hs = ws.indexOf(startMarker);
+    if (hs >= 0) ws = ws.slice(0, hs) + ws.slice(ws.indexOf(endMarker, hs) + endMarker.length);
+    const commitAt = ws.indexOf("elif view=='commitments':");
+    if (commitAt < 0) throw new Error('Could not find where the hosted worker adds views.');
+    ws = ws.slice(0, commitAt) + code + ws.slice(commitAt);
+  }
   const writeBuilder = "FS.writeFile('/work/python/build_gcpt_dashboard.py',builder);FS.writeFile('/work/data/status changes key.csv',statusKey);";
   const writeEmber = "if(message.ember)FS.writeFile('/work/ember_coal.json',message.ember);";
   if (!ws.includes(writeBuilder + writeEmber)) {
@@ -198,7 +199,8 @@ if (!assets.workerSource.includes("q.get('activity_categories')")) throw new Err
     if (ws.split(restoreLine).length !== 2) throw new Error('Could not find the hosted release restore.');
     ws = ws.replace(restoreLine, restoreLine + optionalRestore);
   }
-  const optionalDecl = "\n// Published if present; releases made before these pages open without them.\nconst optionalReleaseFiles = ['capacity_factor_history.csv'];\n";
+  const optionalDecl = "\n// Published if present; releases made before these pages open without them.\nconst optionalReleaseFiles = ['capacity_factor_history.csv', 'profile_plants.csv'];\n";
+  ws = ws.replace("\n// Published if present; releases made before these pages open without them.\nconst optionalReleaseFiles = ['capacity_factor_history.csv'];\n", optionalDecl);
   if (!ws.includes(optionalDecl)) {
     const at = ws.indexOf('\nasync function exportRelease()');
     if (at < 0) throw new Error('Could not find the hosted release export.');
@@ -221,7 +223,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.12.132');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.12.133');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');

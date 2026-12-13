@@ -544,6 +544,47 @@ def capacity_factor_history(latest: pd.DataFrame, units: pd.DataFrame, membershi
     return out[CF_COLUMNS].sort_values(["geography", "year"]).reset_index(drop=True), info
 
 
+# Country profile: one row per power station, for the profile's table of largest plants.
+PLANT_BUCKETS = {
+    "operating": "Operating", "mothballed": "Mothballed", "construction": "Construction",
+    "permitted": "Pre-construction", "pre-permit": "Pre-construction", "announced": "Pre-construction",
+    "shelved": "Shelved", "retired": "Retired", "cancelled": "Cancelled",
+}
+
+
+def profile_plants(latest: pd.DataFrame) -> pd.DataFrame:
+    u = latest.copy()
+    u["_status"] = u["Status"].astype("string").str.strip().str.lower()
+    u["_bucket"] = u["_status"].map(PLANT_BUCKETS).fillna("Other")
+    u["_mw"] = pd.to_numeric(u["Capacity (MW)"], errors="coerce").fillna(0)
+    u["_start"] = pd.to_numeric(u["Start year"], errors="coerce")
+    key = u["GEM location ID"].astype("string").fillna(u["Plant name"].astype("string"))
+    u["_key"] = key
+    caps = u.pivot_table(index="_key", columns="_bucket", values="_mw", aggfunc="sum", fill_value=0)
+    first = lambda col: u.groupby("_key")[col].agg(lambda s: s.dropna().astype(str).iloc[0] if s.notna().any() else "") if col in u.columns else None
+    # The owner and technology of the plant's largest unit that is not cancelled or retired.
+    live = u[~u["_status"].isin(["cancelled", "retired"])].sort_values("_mw", ascending=False)
+    lead = live.drop_duplicates("_key").set_index("_key")
+    ran = u[u["_status"].isin(["operating", "mothballed", "retired"])]
+    out = pd.DataFrame(index=caps.index)
+    out["country"] = first("Country/Area")
+    out["plant"] = first("Plant name")
+    out["subnational"] = first("Subnational unit (province, state)")
+    out["wiki"] = first("Wiki URL")
+    for col, name in [("Owner", "owner"), ("Parent", "parent"), ("Combustion technology", "technology")]:
+        out[name] = lead[col].reindex(out.index).fillna("").astype(str) if col in lead.columns else ""
+    out["captive"] = u.assign(_c=u.get("Captive", pd.Series("", index=u.index)).fillna("").astype(str).str.strip().ne("")).groupby("_key")["_c"].any()
+    out["units"] = u.groupby("_key").size()
+    out["start_first"] = ran.groupby("_key")["_start"].min()
+    out["start_last"] = ran.groupby("_key")["_start"].max()
+    for b in ["Operating", "Mothballed", "Construction", "Pre-construction", "Shelved", "Retired", "Cancelled"]:
+        out[b] = caps[b] if b in caps.columns else 0.0
+    out = out.reset_index(drop=True)
+    out["owner"] = out["owner"].str.replace(r"\s*\[[^\]]*\]", "", regex=True).str.strip()
+    out["parent"] = out["parent"].str.replace(r"\s*\[[^\]]*\]", "", regex=True).str.strip()
+    return out.sort_values(["country", "plant"]).reset_index(drop=True)
+
+
 def main() -> None:
     args = parse_args()
     if not PERIOD_PATTERN.match(args.latest_period):
@@ -935,6 +976,7 @@ def main() -> None:
     unmapped.to_csv(output_dir / "unmapped_transitions.csv", index=False)
     utilisation, utilisation_info = capacity_factor_history(latest, units, memberships, all_periods, args.ember)
     utilisation.to_csv(output_dir / "capacity_factor_history.csv", index=False)
+    profile_plants(latest).to_csv(output_dir / "profile_plants.csv", index=False)
 
     summary = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
