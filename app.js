@@ -802,8 +802,8 @@ const PROFILE_EMPTY={status:'No operating, mothballed or proposed capacity.',cha
 function drawProfile(panel,data){
   const P=data.profile,specs=profileSpecs(data),h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   panel._chart=null; // the page's own charts sit in sub-panels
-  panel.innerHTML=`<div class="profile-head"><p>${h(P.country)} · ${h(releaseLabel(P.release))}</p><button type="button" class="download-button profile-pdf">Download profile (PDF)</button></div>`
-    +`<div class="profile-grid">${Object.keys(PROFILE_EMPTY).map(k=>`<div class="chart-panel profile-chart" data-k="${k}"></div>`).join('')}</div>`
+  panel.innerHTML=`<div class="profile-head"><button type="button" class="download-button profile-pdf">Download profile (PDF)</button></div>`
+    +`<div class="profile-grid">${Object.keys(PROFILE_EMPTY).map(k=>`<div class="panel chart-panel profile-chart" data-k="${k}"></div>`).join('')}</div>`
     +(P.utilNote?`<p class="profile-note">${h(P.utilNote)}</p>`:'');
   Object.keys(PROFILE_EMPTY).forEach(k=>{const el=panel.querySelector(`.profile-chart[data-k="${k}"]`);if(specs[k])renderChart(el,specs[k]);else el.innerHTML=`<div class="empty-state">${h(PROFILE_EMPTY[k])}</div>`;});
   const button=panel.querySelector('.profile-pdf');
@@ -811,7 +811,7 @@ function drawProfile(panel,data){
     try{
       const rows=(data.rows||[]).slice(0,25);
       await exportBrief({title:`Coal power in ${P.country}`,subtitle:`Global Coal Plant Tracker, ${releaseLabel(P.release)} · Country profile`,
-        cards:(data.cards||[]).map(c=>({label:c.label,value:c.value})),specs:Object.keys(PROFILE_EMPTY).map(k=>specs[k]).filter(Boolean),
+        cards:(data.cards||[]).map(c=>({label:String(c.label).replace(' · ',': ').replaceAll(' · ',', '),value:c.value})),specs:Object.keys(PROFILE_EMPTY).map(k=>specs[k]).filter(Boolean),
         table:rows.length?{title:`Largest coal power stations in ${P.country}`,rows,note:`Ranked by operating, mothballed, construction and pre-construction capacity${P.plantsTotal>rows.length?`; the ${rows.length} largest of ${P.plantsTotal.toLocaleString('en-US')} power stations`:''}. Pre-construction covers announced, pre-permit and permitted projects.`,
           columns:[{key:'plant',label:'Power station',width:270},{key:'subnational',label:'Province or state',width:120},{key:'capacity',label:'Capacity (MW)',width:116,align:'end',format:v=>Number(v).toLocaleString('en-US',{maximumFractionDigits:0})},
             {key:'status',label:'Status',width:320},{key:'start',label:'Start year',width:96},{key:'parent',label:'Parent',width:140}]}:null,

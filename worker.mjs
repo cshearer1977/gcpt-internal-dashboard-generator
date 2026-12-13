@@ -430,22 +430,22 @@ elif view=='profile':
         v=pd.to_numeric(cu[col],errors='coerce').dropna() if col in cu.columns else pd.Series(dtype=float)
         return int(v.iloc[0]) if len(v) else None
     phaseout,netzero=first_year('Coal phaseout commitment'),first_year('Net-zero commitment')
-    cards=[card('Operating'+(f", {units_of('operating'):,} units" if units_of('operating') else ''),amount(mw['operating'])),
-           card('Share of world operating capacity',('<0.1%' if mw['operating']/op_world<0.001 else f"{mw['operating']/op_world:.1%}") if op_world and mw['operating'] else '—'),
-           card('World rank, operating capacity',f'{rank} of {sum(1 for v in ops.values() if v>0)}' if rank else '—'),
-           card('Under construction',amount(mw['construction'])),
-           card('Pre-construction',amount(pre)),
-           card('Retired since 2000',amount(retired2000)),
-           card('Coal phaseout pledge',str(phaseout) if phaseout else 'None'),
-           card('Net-zero target',str(netzero) if netzero else 'None')]
+    nops=sum(1 for v in ops.values() if v>0);nu=units_of('operating')
+    share=(('<0.1%' if mw['operating']/op_world<0.001 else f"{mw['operating']/op_world:.1%}") if op_world and mw['operating'] else '—')
+    cards=[card('Operating'+(f' · {nu:,} units' if nu else '')+(f' · rank {rank} of {nops} worldwide' if rank else ''),amount(mw['operating'])),
+           card('Share of world · operating capacity',share),
+           card(f"In development · {amount(mw['construction'])} construction, {amount(pre)} pre-construction",amount(mw['construction']+pre)),
+           card('Retired · since 2000',amount(retired2000)),
+           card('Coal phaseout · country pledge',str(phaseout) if phaseout else 'None'),
+           card('Net zero · country target',str(netzero) if netzero else 'None')]
     util_note=''
     if _util is not None and len(_util):
         x=_util[(_util.geography==c)&_util.capacity_factor.notna()].sort_values('year')
         if len(x):
             r=x.iloc[-1];prov=' (provisional)' if bool(r.provisional) else ''
             hi=isinstance(r.check,str) and r.check=='High'
-            cards.insert(3,card(f"Capacity factor, {int(r.year)}{prov}",'Not shown (>90%)' if hi else f"{float(r.capacity_factor):.0f}%"))
-            if pd.notna(r.emissions_mt):cards.insert(4,card(f"CO₂ from coal power, {int(r.year)}{prov}",f"{float(r.emissions_mt):,.0f} Mt" if float(r.emissions_mt)>=10 else f"{float(r.emissions_mt):,.1f} Mt"))
+            cards.insert(2,card(f"Capacity factor · {int(r.year)}{', provisional' if prov else ''}",'Not shown (>90%)' if hi else f"{float(r.capacity_factor):.0f}%"))
+            if pd.notna(r.emissions_mt):cards.insert(3,card(f"CO₂ from coal power · {int(r.year)}{', provisional' if prov else ''}",f"{float(r.emissions_mt):,.0f} Mt" if float(r.emissions_mt)>=10 else f"{float(r.emissions_mt):,.1f} Mt"))
             util_note=f"Capacity factor and CO₂ for {int(r.year)} use Ember’s coal generation"+(f" (accessed {r.ember_accessed})" if 'ember_accessed' in x.columns and isinstance(r.ember_accessed,str) else '')+'.'
     status_rows=[{'label':names.get(s,s.capitalize()),'value':mw[s]/div} for s in order if mw[s]>0]
     # The latest year's status changes (H2 to H2, or to the latest half).
