@@ -433,7 +433,7 @@ CF_CHECK_HIGH, CF_CHECK_LOW = 90, 10  # above 90%: not shown, as in the GCPT bui
 CF_COLUMNS = [
     "geography", "year", "capacity_avg_mw", "capacity_end_mw", "generation_twh", "capacity_factor",
     "emissions_mt", "intensity_t_mwh", "ember_emissions_mt", "coverage", "missing", "assumed_share",
-    "provisional", "check", "ember_accessed",
+    "check", "ember_accessed",
 ]
 
 
@@ -570,7 +570,6 @@ def capacity_factor_history(latest: pd.DataFrame, units: pd.DataFrame, membershi
     out.loc[out["cov_cap"].fillna(0) <= 0, ["capacity_factor", "generation_twh", "emissions_mt", "ember_emissions_mt"]] = np.nan
     out["intensity_t_mwh"] = out["emissions_mt"] / out["generation_twh"]
     out["assumed_share"] = (out["assumed"] / out["capacity_avg_mw"]).round(4)
-    out["provisional"] = out["year"].eq(info["ember_latest_year"])
     out["check"] = np.where(out["capacity_factor"] > CF_CHECK_HIGH, "High", np.where(out["capacity_factor"] < CF_CHECK_LOW, "Low", ""))
     out["missing"] = out["missing"].fillna("")
     for col, digits in [("capacity_avg_mw", 1), ("capacity_end_mw", 1), ("generation_twh", 3), ("capacity_factor", 2),

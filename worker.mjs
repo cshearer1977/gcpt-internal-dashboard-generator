@@ -440,10 +440,10 @@ elif view=='profile':
     if _util is not None and len(_util):
         x=_util[(_util.geography==c)&_util.capacity_factor.notna()].sort_values('year')
         if len(x):
-            r=x.iloc[-1];prov=' (provisional)' if bool(r.provisional) else ''
+            r=x.iloc[-1]
             hi=isinstance(r.check,str) and r.check=='High'
-            cards.insert(2,card(f"Capacity factor · {int(r.year)}{', provisional' if prov else ''}",'Not shown (>90%)' if hi else f"{float(r.capacity_factor):.0f}%"))
-            if pd.notna(r.emissions_mt):cards.insert(3,card(f"CO₂ from coal power · {int(r.year)}{', provisional' if prov else ''}",f"{float(r.emissions_mt):,.0f} Mt" if float(r.emissions_mt)>=10 else f"{float(r.emissions_mt):,.1f} Mt"))
+            cards.insert(2,card(f"Capacity factor · {int(r.year)}",'Not shown (>90%)' if hi else f"{float(r.capacity_factor):.0f}%"))
+            if pd.notna(r.emissions_mt):cards.insert(3,card(f"CO₂ from coal power · {int(r.year)}",f"{float(r.emissions_mt):,.0f} Mt" if float(r.emissions_mt)>=10 else f"{float(r.emissions_mt):,.1f} Mt"))
             util_note=f"Capacity factor and CO₂ for {int(r.year)} use Ember’s coal generation"+(f" (accessed {r.ember_accessed})" if 'ember_accessed' in x.columns and isinstance(r.ember_accessed,str) else '')+'.'
     status_rows=[{'label':names.get(s,s.capitalize()),'value':mw[s]/div} for s in order if mw[s]>0]
     # The latest year's status changes (H2 to H2, or to the latest half).
@@ -541,7 +541,6 @@ elif view=='utilisation':
                 miss=[m for m in str(r.missing).split(', ') if m and m!='nan'] if isinstance(r.missing,str) else []
                 if miss:miss=', '.join(miss[:5])+(f' and {len(miss)-5} more' if len(miss)>5 else '')
                 if pd.notna(r.coverage) and 0<float(r.coverage)<0.999:bits.append(f"Partial: countries with {float(r.coverage):.0%} of capacity" + (f" (missing {miss})" if miss else ''))
-                if bool(r.provisional):bits.append('Provisional')
                 if col in ('capacity_factor','capacity_avg_mw') and isinstance(r.check,str) and r.check:bits.append('Below 10%: check' if r.check=='Low' else 'Capacity factor above 90%: check')
                 if bits:notes[g]='; '.join(bits)
             rows.append({'label':str(y),'values':vals,'unit':series_unit,'notes':notes})
@@ -553,7 +552,7 @@ elif view=='utilisation':
         for g in geos[:4]:
             if last_year is None:break
             r=info(g,last_year);v=val(g,last_year)
-            tag=' (provisional)' if r is not None and bool(r.provisional) else ''
+            tag=''
             hidden_high=col=='capacity_factor' and r is not None and isinstance(r.check,str) and r.check=='High' and v is not None
             value='Not shown (>90%)' if hidden_high else (f"{fmt_u(v)}{'%' if series_unit=='%' else ' '+series_unit}" if v is not None else 'No Ember data')
             result['cards'].append(card(f"{g} · {name}, {last_year}{tag}",value))
@@ -564,16 +563,15 @@ elif view=='utilisation':
         hidden=sorted({g for r in rows for g,n in r['notes'].items() if n.startswith('Above 90%')})
         result['chartType']='utilisation';result['series']=geos;result['chart']=rows
         result['utilShow']=col;result['utilName']=name;result['utilUnit']=series_unit;result['utilPartial']=partial;result['utilChecks']=checks;result['utilHidden']=hidden
-        result['utilProvisional']=str(last_year) if last_year is not None and len(d[(d.year==last_year)&d.provisional.astype(bool)&d[col].notna()]) else ''
+        result['utilProvisional']=''
         result['utilSubnational']=sub
         result['utilAccessed']=str(_util['ember_accessed'].dropna().iloc[0]) if 'ember_accessed' in _util.columns and _util['ember_accessed'].notna().any() else ''
         cols=[('geography','Place',False),('year','Year',False),('capacity_factor','Capacity factor (%)',True),('generation_twh','Coal power generation (TWh, Ember)',True),
               ('emissions_mt','CO₂ (Mt, GEM estimate)',True),('ember_emissions_mt','CO₂e (Mt, Ember)',True),('intensity_t_mwh','Emissions intensity (t CO₂/MWh)',True),
               ('capacity_avg_mw','Average operating capacity (MW)',True),('capacity_end_mw','Year-end operating capacity (MW)',True),('coverage','Capacity with Ember data (%)',True),
-              ('missing','Countries without Ember data',False),('assumed_share','Capacity on assumed start or retirement years (%)',True),('provisional','Provisional',False),('check','Check',False)]
+              ('missing','Countries without Ember data',False),('assumed_share','Capacity on assumed start or retirement years (%)',True),('check','Check',False)]
         t=d.sort_values(['geography','year']).copy()
         t['coverage']=(t['coverage']*100).round(1);t['assumed_share']=(t['assumed_share']*100).round(1)
-        t['provisional']=t['provisional'].map(lambda v:'Yes' if bool(v) else '')
         order={g:i for i,g in enumerate(geos)};t=t.assign(_o=t.geography.map(order)).sort_values(['_o','year'])
         result['columns']=[{'key':k,'label':l,'numeric':n} for k,l,n in cols]
         result['rows']=records(t[[k for k,_,_ in cols]])

@@ -1,5 +1,5 @@
-import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261213.143';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261213.143';
+import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261213.144';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261213.144';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -96,7 +96,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261213.143',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261213.144',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -504,8 +504,8 @@ function chartSpec(data){
     note='Operating includes mothballed capacity.';
   }else if(type==='utilisation'){
     // Capacity factor & emissions: a line per place. Years without Ember data leave a gap; hollow
-    // points mark partial coverage (a group's countries without Ember data), the provisional latest
-    // year and values outside the usual range.
+    // points mark partial coverage (a group's countries without Ember data) and capacity factors
+    // below 10%. Options can hide them; the footnote then lists those years instead.
     const uu=data.utilUnit||'',show=data.utilShow,h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const hollow=Object.fromEntries(series.map(s=>[s,rows.map((r,i)=>r.notes?.[s]?i:-1).filter(i=>i>=0)]));
     const tip=(i,p)=>{const r=p.rows[i],names=(p.activeSeries||series);
@@ -516,11 +516,17 @@ function chartSpec(data){
     spec={...base,kind:'lines',timeSeries:true,gaps:true,hollow,unit:uu,seriesNoun:'Places',integer:false,colors:series.length===1?{[series[0]]:'#7F142A'}:undefined,
       title:`${titles[show]||data.utilName}, ${span}`,subtitle:['{series}'],tooltip:tip};
     const capText='GEM’s average operating and mothballed capacity (the mean of the start and end of each year)';
+    // Years per place as ranges ("2023–2025, 2019"), for the footnote when hollow points are hidden.
+    const ranges=ys=>ys.sort((a,b)=>a-b).reduce((out,y)=>{const last=out.at(-1);if(last&&y===last[1]+1)last[1]=y;else out.push([y,y]);return out;},[]).map(([a,b])=>a===b?`${a}`:`${a}–${b}`).join(', ');
+    const yearsOf=test=>series.map(s=>[s,rows.filter(r=>r.values[s]!=null&&test(r.notes?.[s]||'')).map(r=>Number(r.label))]).filter(([,ys])=>ys.length).map(([s,ys])=>`${s} ${ranges(ys)}`).join('; ');
+    const partialYears=yearsOf(n=>n.startsWith('Partial')),lowYears=yearsOf(n=>n.includes('Below 10%'));
+    const hollowSentence=partialYears||lowYears?`Hollow points: ${[partialYears?'partial coverage':'',lowYears?'a capacity factor below 10%':''].filter(Boolean).join(' or ')}.`:'';
+    spec.hollowSwap=[hollowSentence,[partialYears?`Partial coverage (some member countries without Ember data): ${partialYears}.`:'',lowYears?`Capacity factor below 10%: ${lowYears}.`:''].filter(Boolean).join(' ')];
     note=[show==='capacity_factor'?`Capacity factor is Ember’s coal power generation divided by what ${capText} would produce running all year.`
       :show==='emissions_mt'||show==='intensity_t_mwh'?'CO₂ is Ember’s coal power generation times the fleet’s emissions intensity in GEM’s unit data (heat rate by technology, size and age; emission factor by coal type).'
       :show==='capacity_avg_mw'?`Capacity is ${capText}.`:'Generation is Ember’s yearly coal power generation, including captive plants where Ember estimates them.',
       'Groups and regions count only countries with Ember data.',
-      (data.utilPartial||[]).length||data.utilProvisional?`Hollow points: partial coverage${data.utilProvisional?` or provisional data (${data.utilProvisional})`:''}.`:'',
+      hollowSentence,
       (data.utilHidden||[]).length?`Capacity factors above 90% are left out, as Ember’s generation and GEM’s capacity don’t match (${data.utilHidden.join(', ')}).`:'',
       (data.utilChecks||[]).length?`Capacity factors below 10% need checking (${data.utilChecks.join(', ')}).`:'',
       (data.utilSubnational||[]).length?`Provinces and states are not shown: Ember’s API has no subnational data.`:''].filter(Boolean).join(' ');
@@ -735,7 +741,9 @@ function chartSpec(data){
   spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${note.trim()?`. ${note.trim()}`:''}`;
   if(type==='operating-history'){spec.editKey=view;return spec;}
   if(type==='remaining'){spec.editKey=`${view}:remaining:${data.remainShare?'share':'capacity'}:${series.length>1?'many':'one'}`;return spec;}
-  if(type==='utilisation'){spec.editKey=`${view}:${data.utilShow}`;spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}; Ember, yearly electricity data${data.utilAccessed?` (accessed ${data.utilAccessed})`:''}${note.trim()?`. ${note.trim()}`:''}`;return spec;}
+  if(type==='utilisation'){spec.editKey=`${view}:${data.utilShow}`;spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}; Ember, yearly electricity data${data.utilAccessed?` (accessed ${data.utilAccessed})`:''}${note.trim()?`. ${note.trim()}`:''}`;
+    // With hollow points hidden (Options), the footnote names the years they marked.
+    const [hs,ys]=spec.hollowSwap||[];if(hs)spec.hollowSource=spec.source.replace(hs,ys);return spec;}
   if(type==='status-today'){spec.editKey=`${view}:${spec.panels?'grid':'single'}`;return spec;}
   if(type==='commitments'){spec.editKey=`${view}:${data.commitShow}:${spec.panels?'grid':'single'}${data.commitShow==='today'?':'+$('#filter-commit-values').value:''}`;return spec;}
   if(type==='permits'){spec.editKey=`${view}:${data.permitScope}:${data.permitLayout||'ranked'}:${data.permitShow}${spec.panels?':grid':''}`;return spec;}

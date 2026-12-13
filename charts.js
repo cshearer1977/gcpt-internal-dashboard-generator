@@ -1268,6 +1268,7 @@ function applyFigureOptions(spec) {
     spec = { ...spec, rows: collapseAges(spec.rows, from), ...(spec.panels ? { panels: spec.panels.map((p) => ({ ...p, rows: collapseAges(p.rows, from) })) } : {}) };
   }
   const s = { ...spec, noTotals: !!spec.noTotals || !!o.hideTotals, paris: o.paris ?? !!spec.parisDefault, hideLegend: !!o.hideLegend, hideTitle: !!o.hideTitle, hideSubtitle: !!o.hideSubtitle, noValues: !!o.hideAll, showValues: !!o.values && !o.hideAll, valueWhich: o.which || 'auto', stackLabels: o.stackLabels || 'totals', highlightLatest: !!o.highlight && !o.partial && !!spec.timeSeries, partialLatest: !!o.partial && !!spec.timeSeries, axisPrefs: axisPrefs.get(spec.editKey) || {}, valueFormat: valueFormats.get(spec.editKey) || {} };
+  if (o.hideHollow) { s.hollow = undefined; if (spec.hollowSource) s.source = spec.hollowSource; }
   // Retirements are shown as positive by default whatever sign the data carries; the toggle
   // draws them below zero.
   const target = retirementTargets(spec), sign = o.negative ? -1 : 1;
@@ -1293,6 +1294,8 @@ function figureControls(spec, prepared, figSvg = '') {
   if (prepared.kind === 'stacked-h' && (!spec.noTotals || o.hideTotals)) items.push(['hideTotals', 'Hide totals', !!o.hideTotals]);
   // Paris Agreement marker on charts whose years include 2015.
   if (prepared.parisAvailable) items.push(['paris', 'Show Paris Agreement', !!prepared.paris]);
+  // Hollow points (e.g. partial coverage): can be hidden, with the footnote naming those years.
+  if (Object.values(spec.hollow || {}).some((v) => v.length)) items.push(['hideHollow', 'Hide hollow points', !!o.hideHollow]);
 
   // Highlight latest follows the GEM Color Guide's "pop and background": the latest period stands out
   // (GEM orange for one series; full colour against faded earlier periods for several). Mark latest as
