@@ -1,12 +1,11 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged} from './charts.js?v=20261211.124';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261211.124';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged} from './charts.js?v=20261212.125';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261212.125';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
 const progress = $('#progress-panel');
 const errorPanel = $('#error-panel');
 const dashboard = $('#dashboard');
-const statusQaPanel = $('#status-history-qa');
 let worker;
 let metadata;
 let activeView = 'overview';
@@ -48,15 +47,25 @@ $('#gcpt-file').addEventListener('change', e => setFileName(e.target,'#gcpt-name
 $('#raw-gcpt-file').addEventListener('change', e => setFileName(e.target,'#raw-gcpt-name'));
 $('#sc-history-file').addEventListener('change', e => setFileName(e.target,'#sc-history-name'));
 $('#pr-history-file').addEventListener('change', e => setFileName(e.target,'#pr-history-name'));
+$('#prev-release-file').addEventListener('change', e => setFileName(e.target,'#prev-release-name'));
 // The release name follows the data year (2026 data -> January 2027) until it is edited by hand.
 $('#gcpt-release').addEventListener('input',e=>{e.target.dataset.edited='1';});
 $('#gcpt-data-year').addEventListener('input',e=>{const y=Number(e.target.value),r=$('#gcpt-release');if(!r.dataset.edited&&Number.isInteger(y))r.value=`January ${y+1}`;});
-let gcptQa=null;
-$('#download-gcpt-qa').addEventListener('click',()=>{
-  const rows=gcptQa?.issues||[],quote=value=>`"${String(value??'').replaceAll('"','""')}"`,cols=['row','unit_id','issue'];
-  const csv=[['Row','GEM unit/phase ID','Issue'].map(quote).join(','),...rows.map(r=>cols.map(c=>quote(r[c])).join(','))].join('\n');
-  const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));link.download=`gcpt-qa-${String(gcptQa?.release||'release').replaceAll(' ','-').toLowerCase()}.csv`;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
-});
+let gcptQa=null,gcptQaCsv='',gcptChangesCsv='';
+const saveText=(text,name)=>{const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));link.download=name;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),1000);};
+const releaseSlug=()=>String(gcptQa?.release||'release').replaceAll(' ','-').toLowerCase();
+$('#download-gcpt-qa').addEventListener('click',()=>{if(gcptQaCsv)saveText(gcptQaCsv,`gcpt-qa-${releaseSlug()}.csv`);});
+$('#download-gcpt-changes').addEventListener('click',()=>{if(gcptChangesCsv)saveText(gcptChangesCsv,`gcpt-added-removed-units-${releaseSlug()}.csv`);});
+// Release ready: one line per check with what it found, and the added/removed count.
+function showGcptChecks(qa){
+  const by=qa?.qa_by_check||{},n=v=>Number(v||0).toLocaleString();
+  const line=(label,count,detail='')=>`<li class="${count?'':'clear'}"><span>${label}</span><b>${count?`${n(count)} to review${detail}`:'Passed'}</b></li>`;
+  const high=qa?.high?` (${n(qa.high)} high priority)`:'';
+  $('#gcpt-result-checks').innerHTML=line('GCPT export',by['GCPT export'])+line('Status history',by['Status history'],high)
+    +line('Status Changes sheet',by['Status Changes sheet'])+(by['Planned Retirements sheet']!=null||qa?.planned?line('Planned Retirements sheet',by['Planned Retirements sheet']):'')
+    +(by['Release layout']?line('Release layout',by['Release layout']):'')
+    +(qa?.previous?`<li><span>Since the last public release</span><b>${n(qa.added)} added · ${n(qa.removed)} removed</b></li>`:'');
+}
 async function optionalFile(id){const file=$(id).files[0];return file?{name:file.name,data:await file.arrayBuffer()}:undefined;}
 
 function showWorkflow(panel){
@@ -74,7 +83,7 @@ $('#download-gcpt').addEventListener('click',()=>{
   if(!builtGcptFile)return;const link=document.createElement('a');link.href=URL.createObjectURL(builtGcptFile);link.download=builtGcptFile.name;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 });
 
-function showProgress(title, message){ setup.hidden=true;dashboard.hidden=true;statusQaPanel.hidden=true;errorPanel.hidden=true;progress.hidden=false;$('#progress-title').textContent=title;$('#progress-message').textContent=message;window.scrollTo({top:0,behavior:'smooth'}); }
+function showProgress(title, message){ setup.hidden=true;dashboard.hidden=true;errorPanel.hidden=true;progress.hidden=false;$('#progress-title').textContent=title;$('#progress-message').textContent=message;window.scrollTo({top:0,behavior:'smooth'}); }
 function showError(message){ progress.hidden=true;dashboard.hidden=true;errorPanel.hidden=false;$('#error-message').textContent=message; }
 function optionList(select, items, preferred){ select.replaceChildren(...items.map(item=>new Option(item,item))); if(preferred&&items.includes(preferred))select.value=preferred; }
 function statusLabel(value){return String(value).split(' ').map(word=>word==='+'?word:word.charAt(0).toUpperCase()+word.slice(1)).join(' ');}
@@ -84,15 +93,15 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261211.124',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261212.125',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
-    if(msg.type==='built'){metadata=msg.metadata;(metadata.status_history_qa||[]).length?showStatusHistoryQa():initializeDashboard();return;}
+    if(msg.type==='built'){metadata=msg.metadata;initializeDashboard();return;}
     if(msg.type==='gcptBuilt'){
       gcptQa=msg.qa;builtGcptFile=new File([msg.data],`Global-Coal-Plant-Tracker-${String(msg.qa?.release||$('#gcpt-release').value).replaceAll(' ','-')}.xlsx`,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
       progress.hidden=true;setup.hidden=false;showWorkflow('gcpt-result');
-      const count=msg.qa?.issues?.length||0;$('#gcpt-result-summary').textContent=`${Number(msg.qa?.rows||0).toLocaleString()} units processed. ${count?`${count.toLocaleString()} QA items were flagged for review; they are in the QA download, not the release.`:'All automated QA checks passed.'}`;$('#download-gcpt-qa').hidden=!count;
+      gcptQaCsv=msg.qaCsv||'';gcptChangesCsv=msg.changesCsv||'';const count=msg.qa?.qa_count||0;$('#gcpt-result-summary').textContent=`${Number(msg.qa?.rows||0).toLocaleString()} units processed. ${count?`${count.toLocaleString()} findings to review across the checks below; they are in the QA download, not the release.`:'The export and the status history passed every check.'}`;showGcptChecks(msg.qa);$('#download-gcpt-qa').hidden=!count;$('#download-gcpt-changes').hidden=!gcptChangesCsv;
       return;
     }
     if(msg.type==='gcptError'){showWorkflow('gcpt-builder-form');showError(msg.message);return;}
@@ -105,20 +114,6 @@ function ensureWorker(){
 
 function query(params){ return new Promise(resolve=>{ const id=++requestId;pending.set(id,resolve);worker.postMessage({type:'query',id,params}); }); }
 
-const statusQaColumns=['severity','issue','GEM unit/phase ID','Plant name','Unit name','Country/Area','latest_status','Start year','Retired year','expected_period','observed_period','previous_period','previous_status'];
-function showStatusHistoryQa(){
-  const rows=metadata.status_history_qa||[],high=rows.filter(row=>row.severity==='High').length;
-  progress.hidden=true;setup.hidden=true;dashboard.hidden=true;errorPanel.hidden=true;statusQaPanel.hidden=false;
-  $('#status-qa-summary').textContent=`${rows.length.toLocaleString()} findings require review${high?`, including ${high.toLocaleString()} high-priority newly appearing units with earlier start or retirement years`:''}. These warnings do not prevent the dashboard build.`;
-  $('#status-qa-head').replaceChildren(Object.assign(document.createElement('tr'),{innerHTML:statusQaColumns.map(column=>`<th>${column.replaceAll('_',' ')}</th>`).join('')}));
-  const body=$('#status-qa-body');body.replaceChildren(...rows.map(row=>{const tr=document.createElement('tr');for(const column of statusQaColumns){const td=document.createElement('td');td.textContent=row[column]??'';if(column==='severity'&&row[column]==='High')td.className='qa-severity-high';tr.append(td);}return tr;}));
-  window.scrollTo({top:0,behavior:'smooth'});
-}
-$('#continue-after-status-qa').addEventListener('click',()=>initializeDashboard());
-$('#download-status-qa').addEventListener('click',()=>{
-  const rows=metadata?.status_history_qa||[],quote=value=>`"${String(value??'').replaceAll('"','""')}"`,csv=[statusQaColumns.map(quote).join(','),...rows.map(row=>statusQaColumns.map(column=>quote(row[column])).join(','))].join('\n');
-  const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));link.download=`gcpt-status-history-qa-${metadata.latest_period.replace(' ','-').toLowerCase()}.csv`;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
-});
 
 function hostedCall(name,...args){
   return new Promise((resolve,reject)=>{
@@ -133,9 +128,9 @@ $('#gcpt-builder-form').addEventListener('submit',async event=>{
   if(!source||!Number.isInteger(year))return;
   try{
     showProgress('Retrieving current reference data…','Loading Ember generation and closure commitments securely.');
-    const [references,data,statusChanges,planned]=await Promise.all([hostedCall('getGcptReferenceData'),source.arrayBuffer(),optionalFile('#sc-history-file'),optionalFile('#pr-history-file')]);
+    const [references,data,statusChanges,planned,previous]=await Promise.all([hostedCall('getGcptReferenceData'),source.arrayBuffer(),optionalFile('#sc-history-file'),optionalFile('#pr-history-file'),optionalFile('#prev-release-file')]);
     ensureWorker();
-    worker.postMessage({type:'buildGcpt',source:{name:source.name,data},year,release:$('#gcpt-release').value.trim(),statusChanges,planned,ember:references.ember,commitments:references.commitments},[data,...[statusChanges,planned].filter(Boolean).map(f=>f.data)]);
+    worker.postMessage({type:'buildGcpt',source:{name:source.name,data},year,release:$('#gcpt-release').value.trim(),statusChanges,planned,previous,ember:references.ember,commitments:references.commitments},[data,...[statusChanges,planned,previous].filter(Boolean).map(f=>f.data)]);
   }catch(error){showWorkflow('gcpt-builder-form');showError(error.message);}
 });
 
@@ -149,7 +144,7 @@ form.addEventListener('submit',async event=>{
 });
 
 function initializeDashboard(){
-  progress.hidden=true;setup.hidden=true;statusQaPanel.hidden=true;dashboard.hidden=false;
+  progress.hidden=true;setup.hidden=true;dashboard.hidden=false;
   viewFilterState={};
   $('#dashboard-title').textContent=`GCPT internal dashboard · ${metadata.latest_period}`;
   optionList($('#filter-geography'),metadata.geographies,'Global');

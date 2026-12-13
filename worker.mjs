@@ -19,10 +19,11 @@ async function buildGcpt(message){
     await pyodide.loadPackage(['numpy','pandas','micropip']);
     await pyodide.runPythonAsync("import micropip; await micropip.install(['openpyxl','xlsxwriter'])");
     const src=message.sources||{};
-    const [builder,release,about]=await Promise.all([
+    const [builder,release,about,dashboardBuilder]=await Promise.all([
       src.gcptBuilder||fetchText('python/build_gcpt.py'),
       src.gcptRelease||fetchText('python/release_workbook.py'),
       src.gcptAbout||fetchText('data/gcpt_about.json'),
+      src.dashboardBuilder||fetchText('python/build_gcpt_dashboard.py'), // its status-history checks run here
     ]);
     const FS=pyodide.FS;['/work','/work/python','/work/data'].forEach(path=>{try{FS.mkdir(path)}catch{}});
     const sourceName=safeName(message.source.name,'raw-gcpt');
@@ -32,11 +33,12 @@ async function buildGcpt(message){
     FS.writeFile('/work/python/build_gcpt.py',builder);
     FS.writeFile('/work/python/release_workbook.py',release);
     FS.writeFile('/work/data/gcpt_about.json',about);
+    FS.writeFile('/work/python/build_gcpt_dashboard.py',dashboardBuilder);
     // Optional history sheets for the release: status changes and planned retirements.
     const extra=(file,stem)=>{if(!file)return '';const path=`/work/${safeName(file.name,stem)}`;FS.writeFile(path,new Uint8Array(file.data));return path;};
     pyodide.globals.set('gcpt_args',[`/work/${sourceName}`,'/work/ember.json','/work/commitments.csv',String(Number(message.year)),'/work/GCPT.xlsx','/work/gcpt_qa.json',
-      String(message.release||''),'',extra(message.statusChanges,'status-changes'),extra(message.planned,'planned-retirements')]);
-    postProgress('Building the GCPT…','Adding capacity factors, emissions estimates and commitments, then writing the release workbook.');
+      String(message.release||''),'',extra(message.statusChanges,'status-changes'),extra(message.planned,'planned-retirements'),extra(message.previous,'last-public-release')]);
+    postProgress('Building the GCPT…','Checking the export and status history, adding capacity factors, emissions and commitments, and writing the release workbook.');
     await pyodide.runPythonAsync(`
 import runpy, sys
 sys.argv=['build_gcpt.py',*gcpt_args.to_py()]
@@ -44,7 +46,8 @@ runpy.run_path('/work/python/build_gcpt.py',run_name='__main__')
 `);
     const data=FS.readFile('/work/GCPT.xlsx').slice().buffer;
     const qa=JSON.parse(FS.readFile('/work/gcpt_qa.json',{encoding:'utf8'}));
-    self.postMessage({type:'gcptBuilt',data,qa},[data]);
+    const text=path=>{try{return FS.readFile(path,{encoding:'utf8'});}catch{return '';}};
+    self.postMessage({type:'gcptBuilt',data,qa,qaCsv:text('/work/gcpt_qa.csv'),changesCsv:text('/work/gcpt_added_removed.csv')},[data]);
   }catch(error){self.postMessage({type:'gcptError',message:cleanError(error)});}
 }
 
@@ -161,8 +164,7 @@ json.dumps({'latest_period':summary['latest_period'],'periods':summary['historic
 'addition_years':[str(y) for y in range(2000,actual_end+1)],
 'planned_years':[str(y) for y in range(planned_start,planned_end+1)],
 'countries':countries,'activity_entities':activity_entities,'geography_members':geography_members,'qa':summary['qa'],'latest_rows':summary['latest_rows'],'geography_count':summary['geography_count'],
-'new_ids':summary['new_ids'],'missing_ids':summary['missing_ids'],'publish_ready':summary['publish_ready'],
-'status_history_qa':summary.get('status_history_qa',[])})
+'new_ids':summary['new_ids'],'missing_ids':summary['missing_ids'],'publish_ready':summary['publish_ready']})
 `);
     self.postMessage({type:'built',metadata:JSON.parse(metadataJson)});
   }catch(error){self.postMessage({type:'error',message:cleanError(error)});}

@@ -108,3 +108,10 @@
   #setup.builder .step-panel { padding: 24px 20px; }
   #setup.builder .result-actions .primary-button { margin-left: 0; }
 }
+
+/* Release ready: what each check found */
+#setup.builder .result-checks { display: grid; gap: 6px; margin: 0; padding: 14px 16px; list-style: none; background: var(--l-cream); font-size: .93rem; }
+#setup.builder .result-checks li { display: flex; justify-content: space-between; gap: 16px; }
+#setup.builder .result-checks b { color: var(--l-navy); }
+#setup.builder .result-checks .clear b { color: var(--l-teal); }
+#setup.builder .result-checks:empty { display: none; }

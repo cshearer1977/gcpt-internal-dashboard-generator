@@ -64,8 +64,11 @@ def normalized(value):
 
 
 def build(source: str, ember_path: str, commitments_path: str, year: int, output: str, qa_path: str,
-          release: str = "", accessed: str = "", status_changes_path: str = "", planned_path: str = ""):
+          release: str = "", accessed: str = "", status_changes_path: str = "", planned_path: str = "",
+          previous_path: str = ""):
     year = int(year)
+    if not status_changes_path:
+        raise ValueError("The status changes file is required: it is checked here and becomes the Status Changes sheet.")
     df = read_table(source)
     required = {"Country/Area", "Capacity (MW)", "Status", "Combustion technology", "Coal type"}
     missing = sorted(required - set(df.columns))
@@ -220,8 +223,86 @@ def build(source: str, ember_path: str, commitments_path: str, year: int, output
     release = release or (f"January {year + 1}" if today.year > year or today.month >= 10 else f"July {year}")
     accessed = accessed or f"{today.day} {today:%B %Y}"
     df = finalize(df, output, str(about), release, accessed, issues, status_changes_path, planned_path)
-    Path(qa_path).write_text(json.dumps({"rows": len(df), "release": release, "issues": issues}, ensure_ascii=False, default=str))
+    write_qa(df, issues, release, status_changes_path, previous_path, qa_path, planned_path)
 
+
+def read_units(path: str) -> pd.DataFrame:
+    """A GCPT release or export: its Units sheet, or the only sheet, or a CSV."""
+    if Path(path).suffix.lower() == ".csv":
+        return pd.read_csv(path, low_memory=False)
+    book = pd.ExcelFile(path)
+    return pd.read_excel(book, sheet_name="Units" if "Units" in book.sheet_names else book.sheet_names[0])
+
+
+def write_qa(units: pd.DataFrame, issues: list, release: str, status_changes_path: str, previous_path: str, qa_path: str, planned_path: str = ""):
+    """All step-1 checks in one table (GCPT export, status history, release sheets), plus the units
+    added to or removed from the GCPT since the last public release, with their status-history rows."""
+    from release_workbook import read_any, release_period, ID
+    from build_gcpt_dashboard import status_history_checks
+
+    out = Path(qa_path).parent
+    info = units.assign(**{ID: units[ID].astype(str)}).set_index(ID)
+    lookup = lambda uid, col: info[col].get(uid) if col in info.columns and uid in info.index else None
+    rows = []
+    for it in issues:
+        text, uid = str(it["issue"]), str(it.get("unit_id") or "")
+        check = next((name for prefix, name in [("Status Changes:", "Status Changes sheet"), ("Planned Retirements:", "Planned Retirements sheet"),
+                                                ("Release column", "Release layout"), ("Source column", "Release layout")] if text.startswith(prefix)), "GCPT export")
+        if ":" in text and check.endswith("sheet"):
+            text = text.split(":", 1)[1].strip()
+        rows.append({"Check": check, "Severity": "Review", "Issue": text, ID: uid,
+                     "Plant name": lookup(uid, "Plant name"), "Unit name": lookup(uid, "Unit name"), "Country/Area": lookup(uid, "Country/Area"),
+                     "Status": lookup(uid, "Status"), "Start year": lookup(uid, "Start year"), "Retired year": lookup(uid, "Retired year"),
+                     "Expected": "", "Found": "", "Source row": it.get("row") or ""})
+
+    history = read_any(status_changes_path)
+    history[ID] = history[ID].astype(str).str.strip()
+    period = release_period(release)
+    if period:
+        sq = status_history_checks(history, units, period)
+        for _, r in sq.iterrows():
+            rows.append({"Check": "Status history", "Severity": r["severity"], "Issue": r["issue"], ID: r[ID],
+                         "Plant name": r["Plant name"], "Unit name": r["Unit name"], "Country/Area": r["Country/Area"],
+                         "Status": r["latest_status"], "Start year": r["Start year"], "Retired year": r["Retired year"],
+                         "Expected": r["expected_period"], "Found": r["observed_period"], "Source row": ""})
+    else:
+        rows.append({"Check": "Status history", "Severity": "Review", "Issue": "The release period could not be read from the release name, so the status history was not checked", ID: ""})
+    qa = pd.DataFrame(rows, columns=["Check", "Severity", "Issue", ID, "Plant name", "Unit name", "Country/Area", "Status", "Start year", "Retired year", "Expected", "Found", "Source row"])
+    qa.to_csv(out / "gcpt_qa.csv", index=False)
+
+    # Added and removed units, as their rows in the status changes file (so their history can be read).
+    changes = pd.DataFrame()
+    if previous_path:
+        previous = read_units(previous_path)
+        if ID not in previous.columns:
+            raise ValueError(f"The last public release has no '{ID}' column.")
+        previous[ID] = previous[ID].astype(str).str.strip()
+        now_ids, before_ids = set(units[ID].astype(str)), set(previous[ID])
+        frames = []
+        for change, ids, source in [("Added", sorted(now_ids - before_ids), units.assign(**{ID: units[ID].astype(str)})),
+                                    ("Removed", sorted(before_ids - now_ids), previous)]:
+            if not ids:
+                continue
+            found = history[history[ID].isin(ids)]
+            missing = [i for i in ids if i not in set(found[ID])]
+            filler = source[source[ID].isin(missing)][[c for c in history.columns if c in source.columns]]
+            part = pd.concat([found.assign(Note=""), filler.assign(Note="Not in the status changes file; details from the " + ("new GCPT" if change == "Added" else "last public release"))], ignore_index=True)
+            frames.append(part.assign(Change=change))
+        if frames:
+            changes = pd.concat(frames, ignore_index=True)
+            changes = changes[["Change"] + [c for c in history.columns] + ["Note"]]
+            keys = [c for c in ["Country/Area", "Plant name", "Unit name"] if c in changes.columns]
+            changes = changes.sort_values(["Change"] + keys, key=lambda s: s.astype(str).str.casefold(), kind="stable")
+        else:
+            changes = pd.DataFrame(columns=["Change"] + list(history.columns) + ["Note"])
+        changes.to_csv(out / "gcpt_added_removed.csv", index=False)
+
+    counts = qa["Check"].value_counts().to_dict()
+    summary = {"rows": len(units), "release": release, "period": period, "qa_count": len(qa), "qa_by_check": counts,
+               "high": int(qa["Severity"].eq("High").sum()), "previous": bool(previous_path), "planned": bool(planned_path),
+               "added": int(changes["Change"].eq("Added").sum()) if len(changes) else 0,
+               "removed": int(changes["Change"].eq("Removed").sum()) if len(changes) else 0}
+    Path(qa_path).write_text(json.dumps(summary, ensure_ascii=False, default=str))
 
 if __name__ == "__main__":
     build(*sys.argv[1:])
