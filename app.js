@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261212.130';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261212.130';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261212.131';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261212.131';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -15,11 +15,12 @@ let requestId = 0;
 let viewGeographyState = {}, viewPlaceDragged = {};
 let latestRender = 0;
 let builtGcptFile = null;
+let builtEmber = null; // Ember coal generation and emissions from step 1, for the Capacity factor & emissions page
 const pending = new Map();
 
 const views = [
   ['overview','Overview'],['half_totals','Status trends'],['status_changes','Status changes'],['status_today','Status today'],['permits','Permits'],
-  ['operating_history','Operating capacity'],['additions_retirements','Additions & retirements'],['planned_retirements','Planned retirements'],['commitments','Closure commitments'],
+  ['operating_history','Operating capacity'],['utilisation','Capacity factor & emissions'],['additions_retirements','Additions & retirements'],['planned_retirements','Planned retirements'],['commitments','Closure commitments'],
   ['country_compare','Changes by country'],['status_rank','Country rankings'],
   ['activity','Activity by year'],['age','Plant age profile'],['status_all','Countries by status'],['changes_all','Countries by changes']
 ];
@@ -29,6 +30,7 @@ const descriptions = {
   status_changes:'Status changes over time, shown half-yearly or as H2-to-H2 annual changes.',
   status_today:'What became of the units that made one status change in each period: their status in the latest GCPT, for one region or several side by side.',
   operating_history:'Operating coal capacity each year since 2000: rebuilt from start and retirement years before 2015, then the status history.',
+  utilisation:'Capacity factor, generation and CO₂ from coal power each year since 2000: Ember’s yearly coal generation against GEM’s operating capacity, for countries, regions and groups.',
   additions_retirements:'Additions, retirements, and net change based on the latest GCPT year fields.',
   planned_retirements:'Planned retirements by year based on the latest GCPT planned retirement field.',
   commitments:'Today’s operating and mothballed capacity (and, optionally, construction) by its firmest commitment to close, and what stays online to 2050 if plans and pledges hold.',
@@ -93,7 +95,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261212.130',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261212.131',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -130,6 +132,7 @@ $('#gcpt-builder-form').addEventListener('submit',async event=>{
     showProgress('Retrieving current reference data…','Loading Ember generation and closure commitments securely.');
     const [references,data,statusChanges,planned,previous]=await Promise.all([hostedCall('getGcptReferenceData'),source.arrayBuffer(),optionalFile('#sc-history-file'),optionalFile('#pr-history-file'),optionalFile('#prev-release-file')]);
     ensureWorker();
+    builtEmber=emberBundle(references);
     worker.postMessage({type:'buildGcpt',source:{name:source.name,data},year,release:$('#gcpt-release').value.trim(),statusChanges,planned,previous,ember:references.ember,commitments:references.commitments},[data,...[statusChanges,planned,previous].filter(Boolean).map(f=>f.data)]);
   }catch(error){showWorkflow('gcpt-builder-form');showError(error.message);}
 });
@@ -140,7 +143,7 @@ form.addEventListener('submit',async event=>{
   if(!history||!gcpt||!/^H[12] \d{4}$/.test(period))return;
   showProgress('Reading source files…','Both files remain on this device.');ensureWorker();
   const [historyData,gcptData]=await Promise.all([history.arrayBuffer(),gcpt.arrayBuffer()]);
-  worker.postMessage({type:'build',history:{name:history.name,data:historyData},gcpt:{name:gcpt.name,data:gcptData},period},[historyData,gcptData]);
+  worker.postMessage({type:'build',history:{name:history.name,data:historyData},gcpt:{name:gcpt.name,data:gcptData},period,ember:builtEmber},[historyData,gcptData]);
 });
 
 function initializeDashboard(){
@@ -176,10 +179,10 @@ function buildWithinOptions(select){
   select.replaceChildren(group('Global',globals.map(g=>[g,g])),...(regionItems.length?[group('Regions',regionItems)]:[]),...(groups.length?[group('Groups',groups)]:[]),...(subs.length?[group('Provinces and states',subs)]:[]));
   select.value='Global';
 }
-const filterIds=['filter-geography','filter-metric','filter-plant-type','filter-period','filter-period2','filter-activity-year','filter-activity-scope','filter-within','filter-permit-scope','filter-permit-show','filter-permit-layout','filter-status','filter-frequency','filter-capacity-unit','filter-start-period','filter-end-period','filter-start-year','filter-end-year'];
+const filterIds=['filter-geography','filter-metric','filter-plant-type','filter-period','filter-period2','filter-activity-year','filter-activity-scope','filter-within','filter-permit-scope','filter-permit-show','filter-permit-layout','filter-status','filter-frequency','filter-capacity-unit','filter-start-period','filter-end-period','filter-start-year','filter-end-year','filter-util-show'];
 function selectedGeographies(){return orderPlaces([...document.querySelectorAll('#multi-geography-options .region-list input:checked')].map(input=>input.value));}
 function updateGeographySummary(){const selected=selectedGeographies();$('#multi-geography-summary').textContent=selected.length===1?selected[0]:`${selected.length} places selected`;}
-function captureViewFilters(view){if(!metadata||!view)return;viewFilterState[view]=Object.fromEntries(filterIds.map(id=>[id,$(`#${id}`).value]));if(['half_totals','status_changes','status_today','additions_retirements','operating_history','planned_retirements','age','permits','commitments'].includes(view)){viewGeographyState[view]=selectedGeographies();viewPlaceDragged[view]=placeOrderDragged();}}
+function captureViewFilters(view){if(!metadata||!view)return;viewFilterState[view]=Object.fromEntries(filterIds.map(id=>[id,$(`#${id}`).value]));if(['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(view)){viewGeographyState[view]=selectedGeographies();viewPlaceDragged[view]=placeOrderDragged();}}
 function defaultViewFilters(view){return {'filter-geography':'Global','filter-metric':'capacity_mw','filter-plant-type':'All','filter-period':metadata.periods.at(-2)||metadata.latest_period,'filter-period2':metadata.latest_period,'filter-activity-year':(metadata.activity_periods||metadata.annual_periods).at(-1),'filter-activity-scope':'countries','filter-within':'Global','filter-permit-scope':'countries','filter-permit-show':'total','filter-permit-layout':'ranked','filter-status':view==='status_today'?(metadata.change_categories.includes('Proposed (new or revived)')?'Proposed (new or revived)':'Newly proposed'):['status_changes','changes_all'].includes(view)?'Retired':view==='status_all'?'Active pipeline':'operating','filter-frequency':'annual','filter-capacity-unit':'gw','filter-start-period':['status_changes','status_today','changes_all'].includes(view)&&metadata.periods.includes('H1 2015')?'H1 2015':metadata.periods[0],'filter-end-period':metadata.latest_period,'filter-start-year':view==='permits'?((metadata.permit_years||[]).includes('2005')?'2005':(metadata.permit_years||[])[0]):metadata.addition_years[0],'filter-end-year':view==='permits'?(metadata.permit_years||[]).at(-1):metadata.addition_years.at(-1)};}
 function restoreViewFilters(view){const state=viewFilterState[view]||defaultViewFilters(view);filterIds.forEach(id=>{const select=$(`#${id}`),value=state[id];if(select&&(select.options?[...select.options].some(option=>option.value===value):value!=null))select.value=value;});}
 function restoreGeographies(view){const saved=viewGeographyState[view]||(view==='permits'?['China','India']:['Global']);setPlaceOrder(saved,viewPlaceDragged[view]);const selected=new Set(saved);document.querySelectorAll('#multi-geography-options input').forEach(input=>input.checked=selected.has(input.value));updateGeographySummary();}
@@ -195,7 +198,7 @@ function setView(view){
   $('#frequency-filter-wrap').hidden=!isTimeSeries;
   $('#start-filter-wrap').hidden=!isTimeSeries;
   $('#end-filter-wrap').hidden=!isTimeSeries;
-  const isYearView=['additions_retirements','operating_history','planned_retirements','permits'].includes(view);
+  const isYearView=['additions_retirements','operating_history','utilisation','planned_retirements','permits'].includes(view);
   $('#start-year-filter-wrap').hidden=!isYearView;
   $('#end-year-filter-wrap').hidden=!isYearView;
   if(isYearView){
@@ -203,13 +206,13 @@ function setView(view){
     if($('#filter-start-year').dataset.mode!==yearMode){optionList($('#filter-start-year'),years,years[0]);optionList($('#filter-end-year'),years,years.at(-1));$('#filter-start-year').dataset.mode=yearMode;}
   }
   $('#period2-filter-wrap').hidden=!['country_compare','status_rank'].includes(view);
-  const isMultiRegion=['half_totals','status_changes','status_today','additions_retirements','operating_history','planned_retirements','age','commitments'].includes(view);
+  const isMultiRegion=['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','commitments'].includes(view);
   $('#multi-geography-wrap').hidden=!isMultiRegion;
   $('#permit-scope-filter-wrap').hidden=view!=='permits';$('#permit-show-filter-wrap').hidden=view!=='permits';
-  $('#metric-filter-wrap').hidden=view==='commitments';$('#commit-show-filter-wrap').hidden=view!=='commitments';syncCommitFilters(view);
+  $('#metric-filter-wrap').hidden=['commitments','utilisation'].includes(view);$('#util-show-filter-wrap').hidden=view!=='utilisation';$('#commit-show-filter-wrap').hidden=view!=='commitments';syncCommitFilters(view);
   $('#geography-filter-wrap').hidden=isMultiRegion||['country_compare','status_rank','activity','status_all','changes_all','permits'].includes(view);
   $('#period-filter-label').textContent=['country_compare','status_rank'].includes(view)?'Period 1':'Period';
-  $('#period-filter-wrap').hidden=['overview','half_totals','status_changes','status_today','status_all','changes_all','additions_retirements','operating_history','planned_retirements','age','permits','commitments'].includes(view);
+  $('#period-filter-wrap').hidden=['overview','half_totals','status_changes','status_today','status_all','changes_all','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(view);
   $('#period-filter-wrap').hidden=$('#period-filter-wrap').hidden||view==='activity';
   $('#activity-year-filter-wrap').hidden=view!=='activity';
   $('#activity-scope-filter-wrap').hidden=view!=='activity';if($('#activity-cats-wrap'))$('#activity-cats-wrap').hidden=view!=='activity';
@@ -219,7 +222,7 @@ function setView(view){
   if(COUNTRY_VIEWS.includes(view)){$('#status-filter-wrap').hidden=true;$('#country-status-wrap').hidden=false;fillCountryPicker();}else if($('#country-status-wrap'))$('#country-status-wrap').hidden=true;
   if(isMultiRegion)restoreGeographies(view);
   $('#permit-layout-filter-wrap').hidden=view!=='permits'||$('#filter-permit-scope').value==='countries';
-  document.querySelector('.visual-grid').classList.toggle('time-series-layout',isTimeSeries||['additions_retirements','operating_history','planned_retirements','age','permits','commitments'].includes(view));
+  document.querySelector('.visual-grid').classList.toggle('time-series-layout',isTimeSeries||['additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(view));
   document.querySelector('.visual-grid').classList.toggle('country-compare-layout',view==='country_compare');
   document.querySelector('.visual-grid').classList.toggle('status-rank-layout',view==='status_rank');
   document.querySelector('.visual-grid').classList.toggle('activity-layout',view==='activity');
@@ -230,7 +233,7 @@ function setView(view){
 function updateTimeSeriesControls(){
   $('#unit-filter-wrap').hidden=!['half_totals','status_changes','status_today','additions_retirements','operating_history','planned_retirements','country_compare','status_rank','activity','age','status_all','changes_all','permits','commitments'].includes(activeView)||($('#filter-metric').value!=='capacity_mw'&&activeView!=='commitments');
 }
-['#filter-geography','#filter-metric','#filter-plant-type','#filter-period','#filter-period2','#filter-activity-year','#filter-activity-scope','#filter-within','#filter-permit-scope','#filter-permit-show','#filter-permit-layout','#filter-commit-show','#filter-commit-values','#filter-commit-us','#filter-commit-construction','#filter-commit-other','#filter-status','#filter-frequency','#filter-capacity-unit','#filter-start-period','#filter-end-period','#filter-start-year','#filter-end-year'].forEach(id=>$(id).addEventListener('change',()=>{updateTimeSeriesControls();renderView();}));
+['#filter-geography','#filter-metric','#filter-plant-type','#filter-period','#filter-period2','#filter-activity-year','#filter-activity-scope','#filter-within','#filter-permit-scope','#filter-permit-show','#filter-permit-layout','#filter-commit-show','#filter-commit-values','#filter-commit-us','#filter-commit-construction','#filter-commit-other','#filter-status','#filter-frequency','#filter-capacity-unit','#filter-start-period','#filter-end-period','#filter-start-year','#filter-end-year','#filter-util-show'].forEach(id=>$(id).addEventListener('change',()=>{updateTimeSeriesControls();renderView();}));
 $('#multi-geography-options').addEventListener('change',event=>{const selected=selectedGeographies();const max=MAX_REGIONS;if(selected.length>max){event.target.checked=false;alert(`Choose up to ${max} places.`);return;}if(!selected.length){event.target.checked=true;return;}updateGeographySummary();renderView();});
 
 // Activity by year: which status changes count, from a checklist. Opens on the usual eight; any
@@ -288,7 +291,7 @@ function fillActivityPicker(){
 function syncActivitySummary(){const s=$('#activity-cats-summary');if(!s)return;const n=(activityCats||ACTIVITY_DEFAULT).length;s.textContent=!activityCats?'Default (8 changes)':n?`${n} change${n===1?'':'s'}`:'None selected';}
 // Closure commitments: Values applies to Today's fleet; the US pledge checkbox appears only while the
 // tracker has US phaseout pledges (it goes away by itself if they leave the data).
-function syncCommitFilters(view=activeView){const on=view==='commitments';$('#commit-values-filter-wrap').hidden=!on||$('#filter-commit-show').value!=='today';$('#commit-us-filter-wrap').hidden=!on||!metadata?.us_phaseout;$('#commit-construction-filter-wrap').hidden=!on;{const g=on?selectedGeographies():[];$('#commit-other-filter-wrap').hidden=!(g.includes('Global')&&g.length>1);}$('#plant-type-filter-wrap').hidden=on;}
+function syncCommitFilters(view=activeView){const on=view==='commitments';$('#commit-values-filter-wrap').hidden=!on||$('#filter-commit-show').value!=='today';$('#commit-us-filter-wrap').hidden=!on||!metadata?.us_phaseout;$('#commit-construction-filter-wrap').hidden=!on;{const g=on?selectedGeographies():[];$('#commit-other-filter-wrap').hidden=!(g.includes('Global')&&g.length>1);}$('#plant-type-filter-wrap').hidden=on||view==='utilisation';}
 $('#filter-commit-show').addEventListener('change',()=>syncCommitFilters());
 // Permits: Ranking or Over time applies to provinces and states.
 $('#filter-permit-scope').addEventListener('change',()=>{if(activeView==='permits')$('#permit-layout-filter-wrap').hidden=$('#filter-permit-scope').value==='countries';});
@@ -303,7 +306,7 @@ async function renderView(){
   if(!metadata)return;if(activeView==='commitments')syncCommitFilters();
   if(COUNTRY_VIEWS.includes(activeView)&&!(countryPicks[activeView]||[]).length){++latestRender;lastViewData=null;$('#download-view').disabled=true;$('#summary-cards').replaceChildren();$('#table-panel').replaceChildren();$('#chart-panel').hidden=false;$('#chart-panel').innerHTML=`<div class="empty-state">Choose at least one ${activeView==='changes_all'?'change':'status'}.</div>`;return;}
   if(activeView==='activity'&&activityCats&&!activityCats.length){++latestRender;lastViewData=null;$('#download-view').disabled=true;$('#summary-cards').replaceChildren();$('#table-panel').replaceChildren();$('#chart-panel').hidden=false;$('#chart-panel').innerHTML='<div class="empty-state">Choose at least one change in Changes.</div>';return;}
-  const token=++latestRender;const params={view:activeView,geography:['additions_retirements','operating_history','planned_retirements','age'].includes(activeView)?selectedGeographies()[0]:$('#filter-geography').value,geographies:['half_totals','status_changes','status_today','additions_retirements','operating_history','planned_retirements','age','permits','commitments'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],permit_scope:$('#filter-permit-scope').value,permit_show:$('#filter-permit-show').value,permit_layout:$('#filter-permit-layout').value,activity_categories:activityCats||undefined,statuses:COUNTRY_VIEWS.includes(activeView)?countryPicks[activeView]:undefined,commit_show:$('#filter-commit-show').value,count_us_phaseout:$('#filter-commit-us').checked,include_construction:$('#filter-commit-construction').checked,commit_other:!$('#commit-other-filter-wrap').hidden&&$('#filter-commit-other').checked,measures:['Added','Retired','Net change'],metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,within:$('#filter-within').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
+  const token=++latestRender;const params={view:activeView,geography:['additions_retirements','operating_history','planned_retirements','age'].includes(activeView)?selectedGeographies()[0]:$('#filter-geography').value,geographies:['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],util_show:$('#filter-util-show').value,permit_scope:$('#filter-permit-scope').value,permit_show:$('#filter-permit-show').value,permit_layout:$('#filter-permit-layout').value,activity_categories:activityCats||undefined,statuses:COUNTRY_VIEWS.includes(activeView)?countryPicks[activeView]:undefined,commit_show:$('#filter-commit-show').value,count_us_phaseout:$('#filter-commit-us').checked,include_construction:$('#filter-commit-construction').checked,commit_other:!$('#commit-other-filter-wrap').hidden&&$('#filter-commit-other').checked,measures:['Added','Retired','Net change'],metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,within:$('#filter-within').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
   $('#chart-panel').innerHTML='<div class="empty-state">Calculating view…</div>';$('#table-panel').innerHTML='';
   const data=await compareQuery(params,query);if(token!==latestRender||!data)return;draw(data);
 }
@@ -481,6 +484,27 @@ function chartSpec(data){
     spec={...base,kind:'lines',timeSeries:true,displayModes:true,defaultMode:'area',allowArea:true,parisOption:true,parisDefault:true,seriesNoun:'Places',colors:series.length===1?{[series[0]]:'#7F142A'}:undefined,
       stackBlocked:structure.blocked,stack:structure.stack,title:`Operating coal ${noun}, ${span}`,subtitle:['{series}',plantText],tooltip:tip};
     note='Operating includes mothballed capacity.';
+  }else if(type==='utilisation'){
+    // Capacity factor & emissions: a line per place. Years without Ember data leave a gap; hollow
+    // points mark partial coverage (a group's countries without Ember data), the provisional latest
+    // year and values outside the usual range.
+    const uu=data.utilUnit||'',show=data.utilShow,h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const hollow=Object.fromEntries(series.map(s=>[s,rows.map((r,i)=>r.notes?.[s]?i:-1).filter(i=>i>=0)]));
+    const tip=(i,p)=>{const r=p.rows[i],names=(p.activeSeries||series);
+      return tooltipTable(r.label,names.filter(s=>r.values[s]!=null).map(s=>({name:s,value:r.values[s],color:p.colors?.[s]||'#7F142A'})),uu)
+        +names.filter(s=>r.values[s]==null).map(s=>`<div class="tip-note">${h(s)}: no Ember data</div>`).join('')
+        +names.filter(s=>r.notes?.[s]).map(s=>`<div class="tip-note">${h(s)}: ${h(r.notes[s])}</div>`).join('');};
+    const titles={capacity_factor:'Coal power capacity factor',emissions_mt:'CO₂ emissions from coal power',generation_twh:'Coal power generation',intensity_t_mwh:'Emissions intensity of coal power',capacity_avg_mw:'Average operating coal capacity'};
+    spec={...base,kind:'lines',timeSeries:true,gaps:true,hollow,unit:uu,seriesNoun:'Places',integer:false,colors:series.length===1?{[series[0]]:'#7F142A'}:undefined,
+      title:`${titles[show]||data.utilName}, ${span}`,subtitle:['{series}'],tooltip:tip};
+    const capText='GEM’s average operating and mothballed capacity (the mean of the start and end of each year)';
+    note=[show==='capacity_factor'?`Capacity factor is Ember’s coal power generation divided by what ${capText} would produce running all year.`
+      :show==='emissions_mt'||show==='intensity_t_mwh'?'CO₂ is Ember’s coal power generation times the fleet’s emissions intensity in GEM’s unit data (heat rate by technology, size and age; emission factor by coal type).'
+      :show==='capacity_avg_mw'?`Capacity is ${capText}.`:'Generation is Ember’s yearly coal power generation, including captive plants where Ember estimates them.',
+      'Capacity before 2015 is rebuilt from start and retirement years. Groups and regions count only countries with Ember data.',
+      (data.utilPartial||[]).length||data.utilProvisional?`Hollow points: partial coverage${data.utilProvisional?` or provisional data (${data.utilProvisional})`:''}.`:'',
+      (data.utilChecks||[]).length?`Capacity factors above 85% or below 10% need checking (${data.utilChecks.join(', ')}).`:'',
+      (data.utilSubnational||[]).length?`Provinces and states are not shown: Ember’s API has no subnational data.`:''].filter(Boolean).join(' ');
   }else if(type==='commitments'){
     // Closure commitments: today's fleet by its firmest commitment to close (bars, one per place),
     // or capacity left each year to 2050 if plans and pledges hold (stacked areas, a grid for several
@@ -676,6 +700,7 @@ function chartSpec(data){
    if(def)note=[note,def].filter(Boolean).map(t=>t.replace(/\.?$/,'.')).join(' ');}
   spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${note.trim()?`. ${note.trim()}`:''}`;
   if(type==='operating-history'){spec.editKey=view;return spec;}
+  if(type==='utilisation'){spec.editKey=`${view}:${data.utilShow}`;spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}; Ember, yearly electricity data${data.utilAccessed?` (accessed ${data.utilAccessed})`:''}${note.trim()?`. ${note.trim()}`:''}`;return spec;}
   if(type==='status-today'){spec.editKey=`${view}:${spec.panels?'grid':'single'}`;return spec;}
   if(type==='commitments'){spec.editKey=`${view}:${data.commitShow}:${spec.panels?'grid':'single'}${data.commitShow==='today'?':'+$('#filter-commit-values').value:''}`;return spec;}
   if(type==='permits'){spec.editKey=`${view}:${data.permitScope}:${data.permitLayout||'ranked'}:${data.permitShow}${spec.panels?':grid':''}`;return spec;}
@@ -733,10 +758,19 @@ enableFigureLinks(async panel=>{
     showFigureLink(panel,url,'Opens this page with the same filters, places, statuses, colours and text edits, for anyone with access to the internal dashboard.');}
   catch(error){showFigureLink(panel,'',`The link could not be made: ${error.message||error}`);}
 });
+// Ember's coal generation and power-sector coal emissions from step 1 (the internal site's protected
+// fetch), passed on to the dashboard build for the Capacity factor & emissions page.
+function emberBundle(references){
+  try{
+    const parse=t=>{if(!t)return null;const p=JSON.parse(t);return (Array.isArray(p)?p:(p.data||[])).filter(r=>String(r.series).toLowerCase()==='coal');};
+    const accessed=new Date().toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'});
+    return JSON.stringify({generation:parse(references?.ember),emissions:parse(references?.emissions),accessed});
+  }catch{return null;}
+}
 function drawTable(columns,rows){const panel=$('#table-panel');if(!rows.length){panel.innerHTML='<div class="empty-state">No rows match this selection.</div>';return;}const heading=activeView==='status_rank'?'Country rankings':'Data table';panel.innerHTML=`<h3>${heading}</h3><table><thead><tr>`+columns.map(c=>`<th>${c.label}</th>`).join('')+'</tr></thead><tbody>'+rows.map(row=>(row._summary?'<tr class="summary-row">':'<tr>')+columns.map(c=>{const value=row[c.key],display=activeView==='status_all'&&c.key==='category'?statusLabel(value):(value??'');return `<td>${c.numeric?(value==null||value===''?'':formatNumber(value)):display}</td>`;}).join('')+'</tr>').join('')+'</tbody></table>';}
 
 $('#try-again').onclick=()=>{errorPanel.hidden=true;setup.hidden=false;};
 $('#new-dashboard').onclick=()=>{dashboard.hidden=true;setup.hidden=false;};
-$('#clear-data').onclick=()=>{if(confirm('Clear the processed dashboard data from this browser session?')){worker?.terminate();worker=null;metadata=null;builtGcptFile=null;form.reset();$('#gcpt-file').required=true;$('#history-name').textContent='Choose file';$('#gcpt-name').textContent='Choose file';dashboard.hidden=true;setup.hidden=false;showWorkflow('workflow-choice');}};
+$('#clear-data').onclick=()=>{if(confirm('Clear the processed dashboard data from this browser session?')){worker?.terminate();worker=null;metadata=null;builtGcptFile=null;builtEmber=null;form.reset();$('#gcpt-file').required=true;$('#history-name').textContent='Choose file';$('#gcpt-name').textContent='Choose file';dashboard.hidden=true;setup.hidden=false;showWorkflow('workflow-choice');}};
 $('#download-view').onclick=()=>{if(!lastViewData?.rows?.length)return;const columns=lastViewData.columns;const quote=value=>`"${String(value??'').replaceAll('"','""')}"`;const csv=[columns.map(c=>quote(c.label)).join(','),...lastViewData.rows.map(row=>columns.map(c=>quote(row[c.key])).join(','))].join('\n');const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=`gcpt-${activeView.replaceAll('_','-')}.csv`;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),1000);};
 

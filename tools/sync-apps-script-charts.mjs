@@ -159,6 +159,53 @@ assets.workerSource = assets.workerSource
   .replace("    d.loc[d.category.eq('Retired'),'value']=d.loc[d.category.eq('Retired'),'value'].abs()\n",
     "    d['value']=d['value'].abs() # activity counts size, so retirements (stored negative) add up like the rest\n");
 if (!assets.workerSource.includes("q.get('activity_categories')")) throw new Error('Could not update the hosted Activity by year worker.');
+// Capacity factor & emissions page: the hosted worker runs the same view block as worker.mjs, gets
+// step 1's Ember data in its dashboard build, and keeps the page's table in published releases
+// (optional, so releases published before it still open).
+{
+  const startMarker = "elif view=='utilisation':";
+  const endMarker = '    # END UTILISATION VIEW\n';
+  const us = worker.indexOf(startMarker), ue = worker.indexOf(endMarker, us);
+  if (us < 0 || ue < 0) throw new Error('Could not find the utilisation view block.');
+  const utilCode = worker.slice(us, ue + endMarker.length);
+  let ws = assets.workerSource;
+  const hs = ws.indexOf(startMarker);
+  if (hs >= 0) ws = ws.slice(0, hs) + ws.slice(ws.indexOf(endMarker, hs) + endMarker.length);
+  const commitAt = ws.indexOf("elif view=='commitments':");
+  if (commitAt < 0) throw new Error('Could not find where the hosted worker adds views.');
+  ws = ws.slice(0, commitAt) + utilCode + ws.slice(commitAt);
+  const writeBuilder = "FS.writeFile('/work/python/build_gcpt_dashboard.py',builder);FS.writeFile('/work/data/status changes key.csv',statusKey);";
+  const writeEmber = "if(message.ember)FS.writeFile('/work/ember_coal.json',message.ember);";
+  if (!ws.includes(writeBuilder + writeEmber)) {
+    if (ws.split(writeBuilder).length !== 2) throw new Error('Could not find the hosted dashboard build inputs.');
+    ws = ws.replace(writeBuilder, writeBuilder + writeEmber);
+  }
+  const argv = "'--output-dir','/work/output','--skip-workbook']\n";
+  const argvEmber = "'--output-dir','/work/output','--skip-workbook']+(['--ember','/work/ember_coal.json'] if os.path.exists('/work/ember_coal.json') else [])\n";
+  if (!ws.includes(argvEmber)) {
+    if (ws.split(argv).length !== 2) throw new Error('Could not find the hosted dashboard build arguments.');
+    ws = ws.replace(argv, argvEmber);
+  }
+  const filesLine = "      [name, pyodide.FS.readFile('/work/output/' + (sourceName[name] || name), {encoding: 'utf8'})]));\n";
+  const optionalExport = "    for (const name of optionalReleaseFiles) { try { files[name] = pyodide.FS.readFile('/work/output/' + name, {encoding: 'utf8'}); } catch {} }\n";
+  if (!ws.includes(optionalExport)) {
+    if (ws.split(filesLine).length !== 2) throw new Error('Could not find the hosted release export.');
+    ws = ws.replace(filesLine, filesLine + optionalExport);
+  }
+  const restoreLine = "    for (const name of releaseFiles) pyodide.FS.writeFile('/work/output/' + name, release.files[name]);\n";
+  const optionalRestore = "    for (const name of optionalReleaseFiles) if (typeof release.files[name] === 'string') pyodide.FS.writeFile('/work/output/' + name, release.files[name]);\n";
+  if (!ws.includes(optionalRestore)) {
+    if (ws.split(restoreLine).length !== 2) throw new Error('Could not find the hosted release restore.');
+    ws = ws.replace(restoreLine, restoreLine + optionalRestore);
+  }
+  const optionalDecl = "\n// Published if present; releases made before these pages open without them.\nconst optionalReleaseFiles = ['capacity_factor_history.csv'];\n";
+  if (!ws.includes(optionalDecl)) {
+    const at = ws.indexOf('\nasync function exportRelease()');
+    if (at < 0) throw new Error('Could not find the hosted release export.');
+    ws = ws.slice(0, at) + optionalDecl + ws.slice(at);
+  }
+  assets.workerSource = ws;
+}
 html = html.replace(assetsPattern, `$1${JSON.stringify(assets)}$3`);
 
 const inlineDrawStart = html.indexOf('function draw(data){');
@@ -174,7 +221,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.12.130');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.12.131');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');

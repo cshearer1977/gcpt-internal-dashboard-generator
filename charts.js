@@ -259,7 +259,11 @@ function linePlot(spec, x0, y0, w) {
   const yOff = spec.axisPrefs?.y === 'hide', xOff = spec.axisPrefs?.x === 'hide';
   const topOf = (i, s) => (stackedArea ? cum[i][series.indexOf(s)] : Number(rows[i].values[s]) || 0);
   const axisW = yOff ? 0 : Math.max(...ticks.map((t) => textWidth(withUnit(formatValue(t, Math.min(decimals, decimalsFor(t))), suffix), 16))) + 12;
-  const last = (s) => Number(rows.at(-1)?.values[s]) || 0;
+  // Gaps (spec.gaps): a missing value breaks the line instead of dropping it to zero, and the end
+  // label sits at the series' last value.
+  const has = (i, s) => !spec.gaps || Number.isFinite(rows[i]?.values?.[s]);
+  const lastIdx = (s) => { if (!spec.gaps) return n - 1; for (let i = n - 1; i >= 0; i--) if (has(i, s)) return i; return n - 1; };
+  const last = (s) => Number(rows[lastIdx(s)]?.values[s]) || 0;
   // Where a series' end label points: its line end, or the middle of its band in a stacked area.
   const endY = (s) => { if (!stackedArea || !n) return last(s); const k = series.indexOf(s), c = cum[n - 1]; return ((k ? c[k - 1] : 0) + c[k]) / 2; };
   const direct = series.length > 1 && series.length <= 6;
@@ -295,15 +299,23 @@ function linePlot(spec, x0, y0, w) {
   }
   svg += parisMark(spec, labels, x, top, h);
   drawn.forEach((s) => {
-    const pts = rows.map((r, i) => `${x(i)},${r1(y(topOf(i, s)))}`).join(' ');
-    svg += `<polyline fill="none" stroke="${String(colors[s]).replace('hatch:', '')}" stroke-width="${series.length === 1 ? 3 : 2.5}" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/>`;
+    const stroke = String(colors[s]).replace('hatch:', ''), sw = series.length === 1 ? 3 : 2.5;
+    // One polyline per unbroken run; a lone point between gaps gets a dot.
+    const runs = [];
+    rows.forEach((r, i) => { if (!has(i, s)) { runs.push([]); return; } if (!runs.length) runs.push([]); runs.at(-1).push(i); });
+    runs.filter((run) => run.length).forEach((run) => {
+      if (run.length === 1 && n > 1) { svg += `<circle cx="${x(run[0])}" cy="${r1(y(topOf(run[0], s)))}" r="3" fill="${stroke}"/>`; return; }
+      svg += `<polyline fill="none" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round" points="${run.map((i) => `${x(i)},${r1(y(topOf(i, s)))}`).join(' ')}"/>`;
+    });
+    // Hollow points (spec.hollow[s] = row indexes): values to read with care, e.g. partial coverage.
+    (spec.hollow?.[s] || []).filter((i) => has(i, s) && i < n).forEach((i) => { svg += `<circle cx="${x(i)}" cy="${r1(y(topOf(i, s)))}" r="4.5" fill="#fff" stroke="${stroke}" stroke-width="2"/>`; });
   });
   if (spec.highlightLatest && n > 1) drawn.forEach((s) => { svg += `<circle cx="${x(n - 1)}" cy="${r1(y(topOf(n - 1, s)))}" r="7" fill="${series.length === 1 ? '#FE4F2D' : String(colors[s]).replace('hatch:', '')}" stroke="#fff" stroke-width="2"/>`; });
   if (ref && n > 1) svg += `<polyline fill="none" stroke="${String(ref.color).replace('hatch:', '')}" stroke-width="2" stroke-dasharray="6 4" points="${rows.map((r, i) => `${x(i)},${r1(y(refOf(r)))}`).join(' ')}"/>`;
   if (n === 1) drawn.forEach((s) => { svg += `<circle cx="${x(0)}" cy="${r1(y(last(s)))}" r="4" fill="${colors[s]}"/>`; });
   if (series.length === 1 && drawn.length && n) {
-    const s = drawn[0], yy = r1(y(last(s)));
-    svg += `<circle cx="${x(n - 1)}" cy="${yy}" r="4.5" fill="${colors[s]}" stroke="#fff" stroke-width="1.5"/><text class="t-label" data-v="1" x="${x(n - 1) + 10}" y="${yy + 5}">${esc(endText(s))}</text>`;
+    const s = drawn[0], yy = r1(y(last(s))), xe = x(lastIdx(s));
+    svg += `<circle cx="${xe}" cy="${yy}" r="4.5" fill="${colors[s]}" stroke="#fff" stroke-width="1.5"/><text class="t-label" data-v="1" x="${xe + 10}" y="${yy + 5}">${esc(endText(s))}</text>`;
   } else if (direct && n && (drawn.length || ref)) {
     // Direct labels at line ends, nudged apart so they never collide.
     const items = [...drawn.map((s) => ({ s, y: y(endY(s)) })), ...(ref ? [{ s: REF, y: y(refLast) }] : [])].sort((a, b) => a.y - b.y);
@@ -313,7 +325,7 @@ function linePlot(spec, x0, y0, w) {
     if (overflow > 0) items.forEach((it) => { it.y -= overflow; });
     for (let i = items.length - 2; i >= 0; i--) items[i].y = Math.min(items[i].y, items[i + 1].y - lgap);
     items.forEach(({ s, y: ly }) => {
-      const ex = x(n - 1), ey = r1(y(s === REF ? refLast : endY(s)));
+      const ex = x(s === REF ? n - 1 : lastIdx(s)), ey = r1(y(s === REF ? refLast : endY(s)));
       svg += `<circle cx="${ex}" cy="${ey}" r="4" fill="${ink(s)}"/><path d="M${ex + 6},${ey} L${ex + 12},${r1(ly)} L${ex + 18},${r1(ly)}" fill="none" stroke="${ink(s)}" stroke-width="1.5"/><text class="t-label" x="${ex + 22}" y="${r1(ly) + Math.round(ls * 0.31)}" fill="${INK}"${lstyle}>${esc(nameOf(s))}</text>`;
     });
   }
@@ -324,7 +336,8 @@ function linePlot(spec, x0, y0, w) {
     const one = series.length === 1;
     const vals = rows.map((r) => Number(r.values[s]) || 0);
     pickIndices(spec.valueWhich, vals).forEach((i) => {
-      if (one && i === n - 1) return;
+      if (one && i === lastIdx(s)) return;
+      if (!has(i, s)) return;
       const v = vals[i], py = r1(y(v)), anchor = i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle', tx = i === 0 ? x(i) + 6 : i === n - 1 ? x(i) - 6 : x(i);
       svg += `<circle cx="${x(i)}" cy="${py}" r="${one ? 4.5 : 3.5}" fill="${colors[s]}"${one ? ' stroke="#fff" stroke-width="1.5"' : ''}/><text class="${one ? 't-label' : 't-value'}" data-v="1" x="${tx}" y="${r1(py - (one ? 10 : 8))}" text-anchor="${anchor}">${esc(fmtLabel(v, yOff ? suffix : ''))}</text>`;
     });

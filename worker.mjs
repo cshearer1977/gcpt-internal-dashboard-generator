@@ -62,14 +62,14 @@ async function build(message){
     const FS=pyodide.FS;['/work','/work/python','/work/data','/work/output'].forEach(path=>{try{FS.mkdir(path)}catch{}});
     const historyName=safeName(message.history.name,'history'),gcptName=safeName(message.gcpt.name,'gcpt');
     FS.writeFile(`/work/${historyName}`,new Uint8Array(message.history.data));FS.writeFile(`/work/${gcptName}`,new Uint8Array(message.gcpt.data));
-    FS.writeFile('/work/python/build_gcpt_dashboard.py',builder);FS.writeFile('/work/data/status changes key.csv',statusKey);
+    FS.writeFile('/work/python/build_gcpt_dashboard.py',builder);FS.writeFile('/work/data/status changes key.csv',statusKey);if(message.ember)FS.writeFile('/work/ember_coal.json',message.ember);
     pyodide.globals.set('history_path',`/work/${historyName}`);pyodide.globals.set('gcpt_path',`/work/${gcptName}`);pyodide.globals.set('latest_period',message.period);
     postProgress('Building dashboard…','Validating IDs and statuses, creating regions, and calculating aggregates.');
     await pyodide.runPythonAsync(`
 import os, runpy, sys
 os.chdir('/work')
 sys.path.insert(0, '/work/python')
-sys.argv=['build_gcpt_dashboard.py','--history',history_path,'--gcpt',gcpt_path,'--latest-period',latest_period,'--status-key','/work/data/status changes key.csv','--output-dir','/work/output','--skip-workbook']
+sys.argv=['build_gcpt_dashboard.py','--history',history_path,'--gcpt',gcpt_path,'--latest-period',latest_period,'--status-key','/work/data/status changes key.csv','--output-dir','/work/output','--skip-workbook']+(['--ember','/work/ember_coal.json'] if os.path.exists('/work/ember_coal.json') else [])
 try:
     runpy.run_path('/work/python/build_gcpt_dashboard.py', run_name='__main__')
 except SystemExit as exc:
@@ -394,6 +394,80 @@ elif view=='permits':
                 cols=['rank','place']+statuses+['Total']
                 result['columns']=[{'key':'rank','label':'Rank','numeric':True},{'key':'place','label':singular.capitalize()}]+[{'key':c,'label':c,'numeric':True} for c in statuses+['Total']];result['rows']=records(p[cols])
         result['permitStationsSplit']=stations_split
+elif view=='utilisation':
+    # BEGIN UTILISATION VIEW
+    # Capacity factor and emissions by place and year: Ember's coal generation over GEM's average
+    # operating capacity (the mean of the year's start and end), and Ember generation times the
+    # fleet's emissions intensity in GEM's unit data. Groups count only countries with Ember data.
+    _uf=out/'capacity_factor_history.csv'
+    if '_util' not in globals():
+        _util=pd.read_csv(_uf) if _uf.exists() else None
+    show=q.get('util_show') or 'capacity_factor';geos=q.get('geographies') or ['Global']
+    if _util is None or not len(_util):
+        result['error']='Capacity factors and emissions need Ember data, which the GCPT build (step 1) on the internal site adds. Rebuild this release from step 1 to see this page.'
+    else:
+        measures={'capacity_factor':('Capacity factor','%',1),'emissions_mt':('Coal power CO₂','Mt CO₂',1),'generation_twh':('Coal power generation','TWh',1),
+                  'intensity_t_mwh':('Emissions intensity','t CO₂/MWh',1),'capacity_avg_mw':('Average operating capacity','GW',1000)}
+        name,series_unit,div=measures.get(show,measures['capacity_factor'])
+        col=show if show in measures else 'capacity_factor'
+        sub=[g for g in geos if ' — ' in g]
+        geos=[g for g in geos if ' — ' not in g]
+        years_all=sorted(_util['year'].astype(int).unique())
+        lo,hi=sorted([int(q.get('start_year') or years_all[0]),int(q.get('end_year') or years_all[-1])])
+        years=[y for y in years_all if lo<=y<=hi]
+        d=_util[_util.geography.isin(geos)&_util.year.astype(int).isin(years)].copy();d['year']=d.year.astype(int)
+        def val(g,y,c=col):
+            x=d[(d.geography==g)&(d.year==y)]
+            if not len(x) or pd.isna(x[c].iloc[0]):return None
+            v=float(x[c].iloc[0]);return v/div if c==col else v
+        def info(g,y):
+            x=d[(d.geography==g)&(d.year==y)]
+            return x.iloc[0] if len(x) else None
+        rows=[]
+        for y in years:
+            vals={g:val(g,y) for g in geos}
+            notes={}
+            for g in geos:
+                r=info(g,y)
+                if r is None or vals[g] is None:continue
+                bits=[]
+                miss=[m for m in str(r.missing).split(', ') if m and m!='nan'] if isinstance(r.missing,str) else []
+                if miss:miss=', '.join(miss[:5])+(f' and {len(miss)-5} more' if len(miss)>5 else '')
+                if pd.notna(r.coverage) and 0<float(r.coverage)<0.999:bits.append(f"Partial: countries with {float(r.coverage):.0%} of capacity" + (f" (missing {miss})" if miss else ''))
+                if bool(r.provisional):bits.append('Provisional')
+                if col in ('capacity_factor','capacity_avg_mw') and isinstance(r.check,str) and r.check:bits.append(f"{r.check} capacity factor: check")
+                if bits:notes[g]='; '.join(bits)
+            rows.append({'label':str(y),'values':vals,'unit':series_unit,'notes':notes})
+        last_year=years[-1] if years else None
+        def fmt_u(v):
+            if v is None:return '—'
+            return f'{v:,.2f}' if series_unit=='t CO₂/MWh' else (f'{v:,.0f}' if series_unit=='%' else f'{v:,.1f}')
+        result['cards']=[]
+        for g in geos[:4]:
+            if last_year is None:break
+            r=info(g,last_year);v=val(g,last_year)
+            tag=' (provisional)' if r is not None and bool(r.provisional) else ''
+            result['cards'].append(card(f"{g} · {name}, {last_year}{tag}",f"{fmt_u(v)}{'%' if series_unit=='%' else ' '+series_unit}" if v is not None else 'No Ember data'))
+            if col=='emissions_mt' and len(geos)<=2 and r is not None and pd.notna(r.ember_emissions_mt):
+                result['cards'].append(card(f"{g} · Ember’s estimate, {last_year}",f"{float(r.ember_emissions_mt):,.1f} Mt CO₂e"))
+        partial=sorted({g for r in rows for g,n in r['notes'].items() if n.startswith('Partial')})
+        checks=sorted({g for r in rows for g,n in r['notes'].items() if 'check' in n})
+        result['chartType']='utilisation';result['series']=geos;result['chart']=rows
+        result['utilShow']=col;result['utilName']=name;result['utilUnit']=series_unit;result['utilPartial']=partial;result['utilChecks']=checks
+        result['utilProvisional']=str(last_year) if last_year is not None and len(d[(d.year==last_year)&d.provisional.astype(bool)&d[col].notna()]) else ''
+        result['utilSubnational']=sub
+        result['utilAccessed']=str(_util['ember_accessed'].dropna().iloc[0]) if 'ember_accessed' in _util.columns and _util['ember_accessed'].notna().any() else ''
+        cols=[('geography','Place',False),('year','Year',False),('capacity_factor','Capacity factor (%)',True),('generation_twh','Coal power generation (TWh, Ember)',True),
+              ('emissions_mt','CO₂ (Mt, GEM estimate)',True),('ember_emissions_mt','CO₂e (Mt, Ember)',True),('intensity_t_mwh','Emissions intensity (t CO₂/MWh)',True),
+              ('capacity_avg_mw','Average operating capacity (MW)',True),('capacity_end_mw','Year-end operating capacity (MW)',True),('coverage','Capacity with Ember data (%)',True),
+              ('missing','Countries without Ember data',False),('assumed_share','Capacity on assumed start or retirement years (%)',True),('provisional','Provisional',False),('check','Check',False)]
+        t=d.sort_values(['geography','year']).copy()
+        t['coverage']=(t['coverage']*100).round(1);t['assumed_share']=(t['assumed_share']*100).round(1)
+        t['provisional']=t['provisional'].map(lambda v:'Yes' if bool(v) else '')
+        order={g:i for i,g in enumerate(geos)};t=t.assign(_o=t.geography.map(order)).sort_values(['_o','year'])
+        result['columns']=[{'key':k,'label':l,'numeric':n} for k,l,n in cols]
+        result['rows']=records(t[[k for k,_,_ in cols]])
+    # END UTILISATION VIEW
 elif view=='commitments':
     # Closure commitments: today's operating, mothballed and construction capacity by the firmest
     # commitment to close it (the plant's own planned retirement, else its country's coal phaseout

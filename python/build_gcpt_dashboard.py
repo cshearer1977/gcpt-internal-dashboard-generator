@@ -95,6 +95,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--status-key", default="data/status changes key.csv", help="Internal old/new-status mapping table.")
     parser.add_argument("--output-dir", default=None, help="Output folder; defaults to outputs/gcpt_dashboard_<period>.")
     parser.add_argument("--skip-workbook", action="store_true", help="Generate data outputs only, without the import-ready XLSX.")
+    parser.add_argument("--ember", default=None, help="Ember coal generation and emissions (JSON from the GCPT build) for the Utilisation page.")
     return parser.parse_args()
 
 
@@ -381,6 +382,166 @@ def status_history_checks(history: pd.DataFrame, latest: pd.DataFrame, latest_pe
         qa = qa.sort_values(["_severity", "Country/Area", "Plant name", "GEM unit/phase ID", "issue"], na_position="last").drop(columns="_severity")
     return qa
 
+
+
+# Capacity factor and emissions by place and year (Utilisation page). Ember's yearly coal
+# generation and power-sector coal emissions come from the GCPT build (step 1); capacity is the
+# Operating capacity page's series: rebuilt from start and retirement years before 2015, then
+# operating + mothballed at each H2 in the status history.
+CF_FIRST_YEAR = 2000
+CF_STATUS_FROM = 2015          # first year whose year-end capacity comes from the status history
+CF_MISSING_AGE = 30            # heat-rate age when a unit has no start year (as in the GCPT build)
+CF_DEFAULT_EMISSION_FACTOR = 96100
+CF_CHECK_HIGH, CF_CHECK_LOW = 85, 10
+CF_COLUMNS = [
+    "geography", "year", "capacity_avg_mw", "capacity_end_mw", "generation_twh", "capacity_factor",
+    "emissions_mt", "intensity_t_mwh", "ember_emissions_mt", "coverage", "missing", "assumed_share",
+    "provisional", "check", "ember_accessed",
+]
+
+
+def _ember_frame(payload, value_hint: str) -> pd.DataFrame:
+    """Ember API rows (or the yearly CSV's columns) as iso3 | year | value, coal only."""
+    rows = payload.get("data", payload) if isinstance(payload, dict) else payload
+    frame = pd.DataFrame(rows or [])
+    if frame.empty:
+        return pd.DataFrame(columns=["iso3", "year", "value"])
+    pick = lambda *names: next((c for c in names if c in frame.columns), None)
+    iso, year, series = pick("entity_code", "ISO 3 code"), pick("date", "Year"), pick("series", "Electricity source", "Variable")
+    value = next((c for c in frame.columns if c.lower().startswith(value_hint)), None)
+    if not all([iso, year, series, value]):
+        raise ValueError(f"Ember {value_hint} data is missing expected fields; found {list(frame.columns)[:12]}.")
+    frame = frame[frame[series].astype(str).str.casefold().eq("coal")]
+    out = pd.DataFrame({
+        "iso3": frame[iso].astype("string").str.upper().str.strip(),
+        "year": pd.to_numeric(frame[year].astype(str).str[:4], errors="coerce"),
+        "value": pd.to_numeric(frame[value], errors="coerce"),
+    }).dropna(subset=["iso3", "year"])
+    out["year"] = out["year"].astype(int)
+    return out.drop_duplicates(["iso3", "year"], keep="last")
+
+
+def _heat_rate_penalty(capacity, age):
+    return (np.where(capacity < 300, .1, 0) + np.where(capacity < 450, .1, 0)
+            + np.where(age > 29, .05, 0) + np.where(age > 19, .1, 0) + np.where(age > 9, 1.1, 1))
+
+
+def capacity_factor_history(latest: pd.DataFrame, units: pd.DataFrame, memberships: pd.DataFrame,
+                            all_periods: list[str], ember_path: str | None) -> tuple[pd.DataFrame, dict]:
+    info = {"available": False}
+    if not ember_path or not Path(ember_path).exists():
+        return pd.DataFrame(columns=CF_COLUMNS), info
+    payload = json.loads(Path(ember_path).read_text())
+    generation = _ember_frame(payload.get("generation"), "generation")
+    try:  # a cross-check only: the page works without it
+        emissions = _ember_frame(payload.get("emissions"), "emissions") if payload.get("emissions") else None
+    except ValueError:
+        emissions = None
+    if generation.empty:
+        return pd.DataFrame(columns=CF_COLUMNS), info
+    info.update(available=True, accessed=payload.get("accessed") or "", ember_latest_year=int(generation["year"].max()))
+
+    u = units[["GEM unit/phase ID", "Country/Area", "Capacity (MW)", "Status", "Start year", "Retired year", *all_periods]].copy()
+    extra = [c for c in ["Country ISO 3", "Heat rate (Btu per kWh)", "Emission factor (kg of CO2 per TJ)",
+                         "Plant age (years)", "Combustion technology"] if c in latest.columns]
+    u = u.merge(latest[["GEM unit/phase ID", *[c for c in extra if c not in u.columns]]], on="GEM unit/phase ID", how="left")
+    cap = pd.to_numeric(u["Capacity (MW)"], errors="coerce").fillna(0).to_numpy()
+    status = u["Status"].astype("string").str.strip().str.lower()
+    start = pd.to_numeric(u["Start year"], errors="coerce")
+    retired = pd.to_numeric(u["Retired year"], errors="coerce")
+    ran = status.isin(["operating", "mothballed", "retired"]).to_numpy()
+
+    # Years: from 2000 to the last year with both a year-end status (H2) and Ember generation.
+    h2_years = sorted(int(p[3:]) for p in all_periods if p.startswith("H2 "))
+    last_year = min(max([CF_STATUS_FROM - 1] + h2_years), info["ember_latest_year"])
+    years = list(range(CF_FIRST_YEAR - 1, last_year + 1))
+    running, assumed = {}, {}
+    start_f = start.fillna(CF_FIRST_YEAR - 1).to_numpy()
+    no_start = (ran & start.isna().to_numpy())
+    no_retire = (status.eq("retired") & retired.isna()).to_numpy()
+    for y in years:
+        if y >= CF_STATUS_FROM and f"H2 {y}" in all_periods:
+            s = u[f"H2 {y}"].astype("string").str.strip().str.lower()
+            running[y] = s.isin(["operating", "mothballed"]).to_numpy()
+            assumed[y] = np.zeros(len(u), dtype=bool)
+        else:
+            running[y] = ran & (start_f <= y) & (retired.isna().to_numpy() | (retired.to_numpy() > y))
+            assumed[y] = running[y] & (no_start | no_retire)
+
+    # Unit emissions intensity in each year: the GCPT build's heat rate (technology, size and age
+    # penalties) at the unit's age that year, times its coal's emission factor.
+    hr_now = pd.to_numeric(u.get("Heat rate (Btu per kWh)"), errors="coerce")
+    age_now = pd.to_numeric(u.get("Plant age (years)"), errors="coerce")
+    base = hr_now / _heat_rate_penalty(cap, age_now.fillna(CF_MISSING_AGE).to_numpy())
+    if "Combustion technology" in u.columns:
+        base = base.fillna(base.groupby(u["Combustion technology"].astype(str)).transform("median"))
+    base = base.fillna(base.median()).to_numpy()
+    ef = pd.to_numeric(u.get("Emission factor (kg of CO2 per TJ)"), errors="coerce").fillna(CF_DEFAULT_EMISSION_FACTOR).to_numpy()
+    start_n = start.to_numpy()
+
+    # Country ISO 3: the GCPT's own column, else Ember's name for the country.
+    iso = u["Country ISO 3"].astype("string").str.upper().str.strip() if "Country ISO 3" in u.columns else pd.Series(pd.NA, index=u.index, dtype="string")
+    country = u["Country/Area"].astype(str).str.strip()
+    country_iso = iso.groupby(country).agg(lambda s: s.dropna().mode().iloc[0] if s.notna().any() else pd.NA)
+
+    gen = generation.set_index(["iso3", "year"])["value"]
+    em = emissions.set_index(["iso3", "year"])["value"] if emissions is not None and not emissions.empty else None
+    rows = []
+    codes = country.to_numpy()
+    for y in years[1:]:
+        r0, r1 = running[y - 1], running[y]
+        w = cap * (r0.astype(float) + r1.astype(float)) / 2
+        age = np.where(np.isnan(start_n), CF_MISSING_AGE, y - start_n)
+        intensity = base * _heat_rate_penalty(cap, age) * ef * 1.055056e-9
+        frame = pd.DataFrame({"country": codes, "w": w, "wi": w * np.nan_to_num(intensity),
+                              "end": cap * r1, "assumed": cap * (assumed[y - 1].astype(float) + assumed[y].astype(float)) / 2})
+        c = frame.groupby("country").sum()
+        c["year"] = y
+        rows.append(c)
+    by_country = pd.concat(rows).reset_index().rename(columns={"w": "capacity_avg_mw", "end": "capacity_end_mw"})
+    by_country["iso3"] = by_country["country"].map(country_iso)
+    keys = list(zip(by_country["iso3"], by_country["year"]))
+    by_country["generation_twh"] = [gen.get(k, np.nan) if isinstance(k[0], str) else np.nan for k in keys]
+    by_country["ember_emissions_mt"] = [em.get(k, np.nan) if em is not None and isinstance(k[0], str) else np.nan for k in keys]
+    by_country["intensity"] = np.where(by_country["capacity_avg_mw"] > 0, by_country["wi"] / by_country["capacity_avg_mw"].where(by_country["capacity_avg_mw"] > 0), np.nan)
+    by_country["emissions_mt"] = by_country["generation_twh"] * by_country["intensity"]
+    has_cap = by_country["capacity_avg_mw"] > 0
+    by_country["covered"] = has_cap & by_country["generation_twh"].notna()
+    info["unmatched_countries"] = sorted(by_country.loc[has_cap & by_country["iso3"].isna(), "country"].unique().tolist())
+
+    # Each place: its countries with tracked capacity that year; only those with Ember generation
+    # count, and coverage is their share of the place's average capacity.
+    place_countries = (memberships[~memberships["geography"].astype(str).str.contains(" — ", regex=False)]
+                       .merge(units[["GEM unit/phase ID", "Country/Area"]], on="GEM unit/phase ID")
+                       [["geography", "Country/Area"]].drop_duplicates())
+    place_countries["Country/Area"] = place_countries["Country/Area"].astype(str).str.strip()
+    data = place_countries.merge(by_country, left_on="Country/Area", right_on="country")
+    data = data[data["capacity_avg_mw"] > 0]
+    cov = data[data["covered"]]
+    g = data.groupby(["geography", "year"]).agg(capacity_avg_mw=("capacity_avg_mw", "sum"), capacity_end_mw=("capacity_end_mw", "sum"),
+                                               assumed=("assumed", "sum"))
+    gc = cov.groupby(["geography", "year"]).agg(cov_cap=("capacity_avg_mw", "sum"), generation_twh=("generation_twh", "sum"),
+                                                emissions_mt=("emissions_mt", "sum"),
+                                                ember_emissions_mt=("ember_emissions_mt", lambda s: s.sum() if s.notna().all() else np.nan))
+    missing = (data[~data["covered"]].sort_values("capacity_avg_mw", ascending=False)
+               .groupby(["geography", "year"])["Country/Area"].agg(lambda s: ", ".join(s)))
+    out = g.join(gc).join(missing.rename("missing")).reset_index()
+    # Capacity at the end of a year counts units even when none ran on average (e.g. a first unit
+    # commissioned that year), so keep every place-year with capacity at either end.
+    out["coverage"] = (out["cov_cap"].fillna(0) / out["capacity_avg_mw"]).round(4)
+    out["capacity_factor"] = out["generation_twh"] * 1e6 / (out["cov_cap"] * 8760) * 100
+    out.loc[out["cov_cap"].fillna(0) <= 0, ["capacity_factor", "generation_twh", "emissions_mt", "ember_emissions_mt"]] = np.nan
+    out["intensity_t_mwh"] = out["emissions_mt"] / out["generation_twh"]
+    out["assumed_share"] = (out["assumed"] / out["capacity_avg_mw"]).round(4)
+    out["provisional"] = out["year"].eq(info["ember_latest_year"])
+    out["check"] = np.where(out["capacity_factor"] > CF_CHECK_HIGH, "High", np.where(out["capacity_factor"] < CF_CHECK_LOW, "Low", ""))
+    out["missing"] = out["missing"].fillna("")
+    for col, digits in [("capacity_avg_mw", 1), ("capacity_end_mw", 1), ("generation_twh", 3), ("capacity_factor", 2),
+                        ("emissions_mt", 3), ("intensity_t_mwh", 4), ("ember_emissions_mt", 3)]:
+        out[col] = out[col].round(digits)
+    out["ember_accessed"] = info["accessed"]
+    info["years"] = [years[1], last_year]
+    return out[CF_COLUMNS].sort_values(["geography", "year"]).reset_index(drop=True), info
 
 
 def main() -> None:
@@ -772,6 +933,8 @@ def main() -> None:
     status_rank_data.to_csv(output_dir / "status_rank_data.csv", index=False)
     activity_by_year_data.to_csv(output_dir / "activity_by_year_data.csv", index=False)
     unmapped.to_csv(output_dir / "unmapped_transitions.csv", index=False)
+    utilisation, utilisation_info = capacity_factor_history(latest, units, memberships, all_periods, args.ember)
+    utilisation.to_csv(output_dir / "capacity_factor_history.csv", index=False)
 
     summary = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -791,6 +954,7 @@ def main() -> None:
         "grid_unit_count": int(units["Plant type"].eq("Grid").sum()),
         "captive_unit_count": int(units["Plant type"].eq("Captive").sum()),
         "publish_ready": publish_ready,
+        "utilisation": utilisation_info,
         "qa": qa,
         "new_id_sample": new_ids[:25],
         "missing_id_sample": missing_ids[:25],

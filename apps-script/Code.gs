@@ -66,6 +66,25 @@ function getGcptReferenceData() {
   if (response.getResponseCode() !== 200) {
     throw new Error('Ember data could not be retrieved (HTTP ' + response.getResponseCode() + ').');
   }
+  // Generation keeps every fuel: the build matches GCPT countries to ISO codes through Ember's full
+  // country list, and some countries (e.g. El Salvador) have no coal series. Emissions are only
+  // needed for coal, a cross-check on the Capacity factor & emissions page; the build carries on
+  // without them if Ember cannot supply them.
+  const coalOnly = text => {
+    const payload = JSON.parse(text);
+    const rows = Array.isArray(payload) ? payload : (payload.data || []);
+    return JSON.stringify({data: rows.filter(row => String(row.series).toLowerCase() === 'coal')});
+  };
+  let emissions = '';
+  try {
+    const emissionsResponse = UrlFetchApp.fetch(
+      'https://api.ember-energy.org/v1/power-sector-emissions/yearly?' + query,
+      {muteHttpExceptions: true}
+    );
+    if (emissionsResponse.getResponseCode() === 200) emissions = coalOnly(emissionsResponse.getContentText());
+  } catch (error) {
+    emissions = '';
+  }
 
   const sheetId = properties.getProperty('GCPT_COMMITMENTS_SHEET_ID') ||
     '1CbQtzso2UWqSzij_aOYrZUTLW_fRls8f8VRvq7cl9qI';
@@ -80,7 +99,7 @@ function getGcptReferenceData() {
   const csv = [wanted].concat(values.slice(1).map(row => indexes.map(index => row[index])))
     .map(row => row.map(value => '"' + String(value).replace(/"/g, '""') + '"').join(','))
     .join('\n');
-  return {ember: response.getContentText(), commitments: csv};
+  return {ember: response.getContentText(), emissions, commitments: csv};
 }
 
 function publishDashboard(period, data) {
