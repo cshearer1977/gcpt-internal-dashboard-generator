@@ -1023,9 +1023,9 @@ function applyRowOptions(spec) {
   }
   let note = '';
   if (spec.limit && rows.length > spec.limit) {
-    note = `Showing the top ${spec.limit} of ${rows.length} ${spec.limitNoun || 'rows'} by ${filtered ? 'activity in the categories shown' : 'total activity'}${hide ? `, excluding ${names}` : ''}; the table lists all.`;
+    note = `Showing the top ${spec.limit} of ${rows.length} ${spec.limitNoun || 'rows'} by ${filtered ? 'activity in the categories shown' : 'total activity'}${hide ? `, excluding ${names}` : ''}.`;
     rows = rows.slice(0, spec.limit);
-  } else if (hide) note = `${names} are excluded from the chart; the table lists all.`;
+  } else if (hide) note = `${names} are excluded from the chart.`;
   // Retirements drawn as negative: the rows shown are still the most active overall, but they are
   // ordered by the right-hand side (development) first, then by retirements, so places with only
   // retirements sit at the bottom rather than among the developers.

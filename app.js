@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged} from './charts.js?v=20261212.125';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261212.125';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged} from './charts.js?v=20261212.126';
+import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261212.126';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -93,7 +93,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261212.125',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261212.126',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -469,7 +469,7 @@ function chartSpec(data){
       // Additions & retirements with several regions: one panel per region (added and retired bars,
       // net change line), with a one-line key in the first panel instead of a legend.
       if(measureOf){const geosM=[...new Set(series.map(s=>measureOf[s].geo))];spec={...spec,measureOf,forceGrid:true,noLegend:true,subtitle:[geosM.length<=4?geosM.join(', '):`${geosM.length} regions`,plantText]};}
-      note=view==='planned_retirements'?'Based on the planned retirement year field in the latest GCPT.':measureOf?'Years are taken from the latest GCPT start and retirement year fields.':`Years are taken from the latest GCPT ${measure==='Added'?'start':measure==='Retired'?'retirement':'start and retirement'} year fields.`;
+      note='';
     }
   }else if(type==='operating-history'){
     // Operating capacity since 2000: opens as an area (one place filled, several stacked); the Paris
@@ -505,7 +505,7 @@ function chartSpec(data){
         segmentLabels:(v)=>share?`${Math.round(v)}%`:formatValue(v),noTotals:share,
         title:`Coal ${noun} by commitment to close`,subtitle:[`${fleet}, ${releaseLabel(metadata.latest_period)}`,share?'Share of each place’s fleet':cu],tooltip:tip};
     }
-    note=['Each unit counts once: its own planned retirement by 2050, else its country’s coal phaseout pledge, else a net-zero target. Net-zero targets are not treated as closure dates; no plant lifetime is assumed.',
+    note=['Each unit counts once: its own planned retirement by 2050, else its country’s coal phaseout pledge, else a net-zero target. No plant lifetime is assumed.',
       data.commitShow==='time'?'The dashed line leaves out country phaseouts.':'',
       metadata.us_phaseout&&data.commitUsCounted===false?'US coal phaseout pledges are not counted.':'',
       P.some(p=>p.title==='Other')?'Other is Global minus the places shown.':''].filter(Boolean).join(' ');
@@ -541,7 +541,7 @@ function chartSpec(data){
         subtitle:[status?`Top ${(data.panels||[]).length} ${plural}`:'{series}',plantText,'By permit year'],tooltip:(i,p)=>tip(p.rows[i].label,p.rows[i],p)};
       if(status)spec={...spec,rows:data.panels?.[0]?.rows||rows,panels:data.panels,forceGrid:true,noLegend:true};
       else spec.subtitle[0]=`Top ${series.length-(series.includes(other)?1:0)} ${plural} and the rest`;
-      note='Years are permit dates (Permit Parsed) in the latest GCPT.';
+      note='';
     }else if(!byPlace){
       if(status){
         const names=(data.panels||[]).map(p=>p.title);
@@ -554,15 +554,14 @@ function chartSpec(data){
         spec={...base,kind:'lines',timeSeries:true,displayModes:true,defaultMode:'stacked',stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:'Regions',
           title:`${what}, ${pspan}`,subtitle:['{series}',plantText,'By permit year'],tooltip:(i,p)=>tip(rows[i].label,rows[i],p)};
       }
-      note='Years are permit dates (Permit Parsed) in the latest GCPT, which are recorded for China and India.';
+      note='';
     }else{
       spec={...base,kind:'stacked-h',rows,colorScheme:'statuses',toggle:true,toggleKey:`${view}:${data.permitScope}`,limit:40,limitNoun:plural,
         title:`${what} in ${data.permitCountry}, by ${singular}, ${pspan}`,subtitle:[plantText,status?'By status today':'',unit],tooltip:(i,p)=>tip(p.rows[i].label,p.rows[i],p)};
-      note='Years are permit dates (Permit Parsed) in the latest GCPT.';
+      note='';
     }
     if(status)note+=' Colours show each unit’s status in the latest GCPT.';
     if(data.permitStationsSplit)note+=' A power station with units in more than one status is counted in each, so stacks can exceed the totals in the table and tooltips.';
-    if(String(pspan).endsWith(String(metadata.latest_period).slice(-4)))note+=` ${String(metadata.latest_period).slice(-4)} includes permits recorded up to this release.`;
   }else if(type==='country-lines'){
     // Countries by status / by changes: a line per status (or change), counting countries. Lines take
     // the dashboard's fixed category colours (distinct hues), not the status scheme's shades.
@@ -584,13 +583,13 @@ function chartSpec(data){
     spec={...base,kind:'mixed',timeSeries:true,parisOption:true,legend,colors:{Added:'#016B83',Retired:'#FE4F2D','Net change':'#002430'},title:`Coal ${noun} added and retired, ${span}`,subtitle:[geo,plantText],
       // Measures hidden from the legend are left out of the tooltip too.
       tooltip:(i,p)=>tooltipTable(rows[i].label,[{name:'Added',value:rows[i].added,color:'#016B83'},{name:'Retired',value:rows[i].retired,color:'#FE4F2D'},{name:'Net change',value:rows[i].net,color:'#002430'}].filter(x=>!p?.hiddenMeasures?.has(x.name)),unit)};
-    note='Retirements are shown as negative values. Years are taken from the latest GCPT start and retirement year fields.';
+    note='Retirements are shown as negative values.';
   }else if(type==='bar'){
     const barRows=rows.map(r=>({...r,value:Math.abs(Number(r.value)||0)}));
     spec={...base,kind:'bar',rows:barRows,retirementSeries:'bar',barColor:'#FE4F2D',title:`Planned coal retirements, ${span}`,subtitle:[geo,plantText],
       tooltip:(i,p)=>tooltipTable(rows[i].label,[{name:'Planned retirement',value:p.rows?.[i]?.value??barRows[i].value,color:'#FE4F2D'}],unit)};
     if(base.markers.length)spec.legend=base.markers.map(m=>({name:m.label==='Net zero'?'Net-zero target':'Coal phaseout commitment',marker:m.label,color:m.kind==='netzero'?'#4A57A8':'#7F142A',shape:'line'}));
-    note='Based on the planned retirement year field in the latest GCPT.';
+    note='';
   }else if(type==='stacked'){
     const isAge=view==='age';
     // Colours: the GEM red ramp, by efficiency for technologies and by pipeline stage for activity
@@ -673,7 +672,7 @@ function chartSpec(data){
   {const shown=JSON.stringify([spec.series,spec.title,spec.subtitle,(spec.panels||[]).map(p=>p.title),data.rankMulti?.names]).toLowerCase(),pre=shown.includes('pre-construction'),act=shown.includes('active pipeline');
    const def=pre&&act?'Pre-construction includes announced, pre-permit and permitted projects. Active pipeline includes pre-construction and construction.':pre?'Pre-construction includes announced, pre-permit and permitted projects.':act?'Active pipeline includes announced, pre-permit, permitted and construction projects.':'';
    if(def)note=[note,def].filter(Boolean).map(t=>t.replace(/\.?$/,'.')).join(' ');}
-  spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${note?`. ${note}`:''}`;
+  spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${note.trim()?`. ${note.trim()}`:''}`;
   if(type==='operating-history'){spec.editKey=view;return spec;}
   if(type==='status-today'){spec.editKey=`${view}:${spec.panels?'grid':'single'}`;return spec;}
   if(type==='commitments'){spec.editKey=`${view}:${data.commitShow}:${spec.panels?'grid':'single'}${data.commitShow==='today'?':'+$('#filter-commit-values').value:''}`;return spec;}
