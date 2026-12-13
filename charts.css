@@ -207,3 +207,10 @@ button.region-group-title[aria-expanded="true"]::before { content: "▾ "; }
 /* Activity by year: "Default changes" under the Changes checklist. */
 .activity-actions { display: flex; gap: 16px; margin: 6px 12px 10px; }
 .activity-default, .activity-clear { margin: 0; border: 0; background: none; padding: 0; color: #016b83; text-decoration: underline; font: 600 .85rem "Barlow Semi Condensed", sans-serif; cursor: pointer; }
+
+/* Figure links: the share popover sits under the chart menus. */
+.value-format.figure-link { top: 52px; right: 12px; width: 380px; }
+.figure-link input { width: 100%; font: 400 .85rem "Plus Jakarta Sans", sans-serif; }
+.figure-link small { color: #5d6c71; line-height: 1.35; }
+.figure-link-status { color: #016b83; font-weight: 600; min-height: 1em; }
+.figure-link-note { margin: 6px 0 0 !important; color: #016b83 !important; font-weight: 600; }

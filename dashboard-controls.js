@@ -444,3 +444,7 @@ async function statusesQuery(params, query, statuses, geo) {
     compare: { mode: 'statuses', geography: geo, statuses, names },
   };
 }
+
+// Figure links carry a view's Compare mode and chosen statuses.
+export function getCompareState(view) { return compareState[view] ? JSON.parse(JSON.stringify(compareState[view])) : null; }
+export function setCompareState(view, state) { if (state) compareState[view] = JSON.parse(JSON.stringify(state)); }

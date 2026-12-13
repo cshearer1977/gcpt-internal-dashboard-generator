@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged} from './charts.js?v=20261212.126';
-import {syncCompareControls,compareQuery} from './dashboard-controls.js?v=20261212.126';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261212.127';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261212.127';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -93,7 +93,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261212.126',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261212.127',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -160,6 +160,7 @@ function initializeDashboard(){
   statusOptionList($('#filter-status'),metadata.statuses,'operating');
   const nav=$('#dashboard-nav');nav.replaceChildren(...views.map(([id,label])=>{const b=document.createElement('button');b.className='nav-button';b.textContent=label;b.dataset.view=id;b.onclick=()=>setView(id);return b;}));
   setView('overview');
+  applyPendingFigure();
 }
 
 // "Within" for Country rankings and Activity by year: Global, regions (subregions indented), groups.
@@ -688,6 +689,49 @@ function drawBars(data){
   if(ranking?!(data.rows||[]).length&&!data.rankMulti:!(data.chart||[]).length){panel.innerHTML='<div class="empty-state">No chart data for this selection.</div>';return;}
   renderChart(panel,chartSpec(data));
 }
+// Figure links: a link that reopens this page with its filters, places, statuses and every chart
+// setting (text edits, colours, hidden categories, options). The internal site replaces the hooks
+// with its own URL and ?fig= parameter; elsewhere the link uses #fig= on this page.
+const figureLinkHooks={
+  link:async code=>`${location.origin}${location.pathname}#fig=${code}`,
+  pending:async()=>{const h=location.hash;if(!h.startsWith('#fig='))return null;history.replaceState(null,'',location.pathname+location.search);return h.slice(5);},
+  stamp:()=>'',
+};
+const figureRelease=()=>`${metadata?.latest_period||''}|${figureLinkHooks.stamp()}`;
+function captureFigure(){
+  const view=activeView;
+  return {v:1,view,release:figureRelease(),
+    selects:Object.fromEntries([...document.querySelectorAll('.filter-bar select[id]')].map(s=>[s.id,s.value])),
+    checks:Object.fromEntries([...document.querySelectorAll('.filter-bar input[type=checkbox][id]')].map(i=>[i.id,i.checked])),
+    places:selectedGeographies(),placesDragged:placeOrderDragged(),compare:getCompareState(view),
+    activity:activityCats,countryPicks:countryPicks[view]??null,charts:exportFigureState(view)};
+}
+async function applyFigure(state){
+  if(!state||state.v!==1||!views.some(([id])=>id===state.view))return false;
+  const view=state.view,selects=state.selects||{};
+  viewFilterState[view]=Object.fromEntries(filterIds.map(id=>[id,selects[id]]).filter(([,v])=>v!=null));
+  Object.entries(selects).forEach(([id,v])=>{const el=document.getElementById(id);if(el&&!filterIds.includes(id)&&[...el.options].some(o=>o.value===v))el.value=v;});
+  Object.entries(state.checks||{}).forEach(([id,v])=>{const el=document.getElementById(id);if(el)el.checked=!!v;});
+  if(state.places?.length){viewGeographyState[view]=state.places;viewPlaceDragged[view]=!!state.placesDragged;}
+  setCompareState(view,state.compare);
+  activityCats=state.activity??null;if(state.countryPicks)countryPicks[view]=state.countryPicks;
+  importFigureState(state.charts,view);
+  $('#chart-panel')._chart=null; // so the shared title and legend edits are not cleared as the page changes
+  setView(view);
+  const note=document.createElement('p');note.className='figure-link-note';
+  note.textContent=state.release&&state.release!==figureRelease()?`Opened from a shared link made with an earlier release (${String(state.release).split('|')[0]}); the data may have changed since.`:'Opened from a shared link.';
+  $('#view-intro').append(note);
+  return true;
+}
+async function applyPendingFigure(){
+  try{const code=await figureLinkHooks.pending();if(code)await applyFigure(await decodeFigure(code));}
+  catch{const note=document.createElement('p');note.className='figure-link-note';note.textContent='This shared link could not be opened; showing the dashboard as usual.';$('#view-intro').append(note);}
+}
+enableFigureLinks(async panel=>{
+  try{const url=await figureLinkHooks.link(await encodeFigure(captureFigure()));
+    showFigureLink(panel,url,'Opens this page with the same filters, places, statuses, colours and text edits, for anyone with access to the internal dashboard.');}
+  catch(error){showFigureLink(panel,'',`The link could not be made: ${error.message||error}`);}
+});
 function drawTable(columns,rows){const panel=$('#table-panel');if(!rows.length){panel.innerHTML='<div class="empty-state">No rows match this selection.</div>';return;}const heading=activeView==='status_rank'?'Country rankings':'Data table';panel.innerHTML=`<h3>${heading}</h3><table><thead><tr>`+columns.map(c=>`<th>${c.label}</th>`).join('')+'</tr></thead><tbody>'+rows.map(row=>(row._summary?'<tr class="summary-row">':'<tr>')+columns.map(c=>{const value=row[c.key],display=activeView==='status_all'&&c.key==='category'?statusLabel(value):(value??'');return `<td>${c.numeric?(value==null||value===''?'':formatNumber(value)):display}</td>`;}).join('')+'</tr>').join('')+'</tbody></table>';}
 
 $('#try-again').onclick=()=>{errorPanel.hidden=true;setup.hidden=false;};

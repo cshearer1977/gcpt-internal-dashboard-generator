@@ -1534,7 +1534,8 @@ export function renderChart(panel, spec) {
   const fc = figureControls(spec, prepared, fig.svg);
   const menu = (cls, label, body, open) => `<details class="chart-menu ${cls}"${open ? ' open' : ''}><summary>${label}</summary><div class="chart-menu-panel">${body}</div></details>`;
   const options = fc.menu ? menu('chart-options-menu', 'Options', `<div class="chart-options">${fc.menu}</div>`, panel._optionsOpen) : '';
-  const download = menu('chart-download', 'Download', '<button type="button" class="chart-export" data-format="png">PNG image</button><button type="button" class="chart-export" data-format="svg">SVG (vector)</button>', false);
+  const download = menu('chart-download', figureLinkHandler ? 'Download & share' : 'Download', '<button type="button" class="chart-export" data-format="png">PNG image</button><button type="button" class="chart-export" data-format="svg">SVG (vector)</button>'
+    + (figureLinkHandler ? '<button type="button" class="chart-export chart-share" data-share>Copy link to this figure</button>' : ''), false);
   panel.innerHTML = `<div class="chart-toolbar">${displayControls(spec)}${rowOptionControls(spec)}${rankControls(spec)}<div class="chart-toolbar-end">${fc.restore}${edited ? '<button type="button" class="chart-reset">Reset text</button>' : ''}${options}${download}</div></div><p class="chart-hint">${esc(hint)}</p><div class="chart-figure">${fig.svg}</div><div class="gem-tooltip" hidden></div>`;
   // Tell the page which colours this drawing used (summary-card swatches follow them, including the
   // deeper shades line charts use for pale categories). Stack remainders and region panels also
@@ -1677,7 +1678,8 @@ export function renderChart(panel, spec) {
     });
     hit.addEventListener('pointerleave', () => { layer.innerHTML = ''; tooltip.hidden = true; });
   });
-  panel.querySelectorAll('.chart-export').forEach((button) => button.addEventListener('click', async () => {
+  panel.querySelector('.chart-share')?.addEventListener('click', (event) => { event.currentTarget.closest('details')?.removeAttribute('open'); figureLinkHandler?.(panel, spec); });
+  panel.querySelectorAll('.chart-export[data-format]').forEach((button) => button.addEventListener('click', async () => {
     button.disabled = true;
     try { await exportChart(resolveSpec(spec), width, button.dataset.format); } finally { button.disabled = false; button.closest('details')?.removeAttribute('open'); }
   }));
@@ -2146,4 +2148,66 @@ function watchTables() {
 if (typeof document !== 'undefined') {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchTables);
   else watchTables();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Figure links: everything a page's charts remember (edited text, legend names, hidden categories,
+// colours, options, axes, rankings settings, place order), packed into a link a colleague can open.
+// The app adds its own part (page, filters, places, statuses) and supplies the link handler.
+const FIGURE_STORES = { hiddenSeries, textOverrides, displayModes, gridLayouts, hiddenPlaces, rankTopN, rankPeriod, rankShow, rankNamed, rankLayout, figureOptions, xLabelOverrides, axisPrefs, measureHidden, valueFormats, legendLabels, legendHidden, colourChoices };
+const ofPage = (key, page) => String(key) === page || String(key).startsWith(`${page}:`);
+let figureLinkHandler = null;
+export function enableFigureLinks(handler) { figureLinkHandler = handler; }
+export function exportFigureState(page) {
+  const out = {};
+  Object.entries(FIGURE_STORES).forEach(([name, store]) => {
+    const entries = [...store].filter(([key]) => ofPage(key, page)).map(([key, value]) => [key, value instanceof Set ? { $set: [...value] } : value]);
+    if (entries.length) out[name] = entries;
+  });
+  out.placeOrder = { list: [...placeOrder.list], dragged: placeOrder.dragged };
+  return out;
+}
+export function importFigureState(state, page) {
+  Object.entries(FIGURE_STORES).forEach(([name, store]) => {
+    [...store.keys()].filter((key) => ofPage(key, page)).forEach((key) => store.delete(key));
+    (state?.[name] || []).forEach(([key, value]) => store.set(key, value && Array.isArray(value.$set) ? new Set(value.$set) : value));
+  });
+  if (state?.placeOrder) setPlaceOrder(state.placeOrder.list || [], state.placeOrder.dragged);
+}
+const toB64 = (bytes) => { let bin = ''; new Uint8Array(bytes).forEach((b) => { bin += String.fromCharCode(b); }); return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+const fromB64 = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+// Compressed where the browser can ("z…"), plain JSON otherwise ("j…").
+export async function encodeFigure(state) {
+  const json = JSON.stringify(state);
+  try {
+    const buf = await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();
+    return `z${toB64(buf)}`;
+  } catch { return `j${toB64(new TextEncoder().encode(json))}`; }
+}
+export async function decodeFigure(code) {
+  const bytes = fromB64(String(code).slice(1));
+  const text = code[0] === 'z' ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text() : new TextDecoder().decode(bytes);
+  return JSON.parse(text);
+}
+// The link, ready to copy: copied straight away where the browser allows, otherwise selected.
+export function showFigureLink(panel, url, note = '') {
+  panel.querySelectorAll('.value-format').forEach((el) => el.remove());
+  const box = document.createElement('div');
+  box.className = 'value-format figure-link';
+  box.innerHTML = `<strong>Link to this figure</strong><input type="text" readonly value="${esc(url)}"><span class="figure-link-status"></span>${note ? `<small>${esc(note)}</small>` : ''}<div class="value-format-actions"><button type="button" data-act="copy">Copy link</button><button type="button" data-act="close">Close</button></div>`;
+  panel.append(box);
+  const input = box.querySelector('input'), status = box.querySelector('.figure-link-status');
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(url); status.textContent = 'Copied to the clipboard.'; return; } catch { /* sandboxed frames may refuse */ }
+    input.focus(); input.select();
+    try { status.textContent = document.execCommand('copy') ? 'Copied to the clipboard.' : 'Press Ctrl+C or ⌘C to copy.'; } catch { status.textContent = 'Press Ctrl+C or ⌘C to copy.'; }
+  };
+  box.querySelector('[data-act="copy"]').addEventListener('click', copy);
+  const close = () => { box.remove(); document.removeEventListener('pointerdown', outside, true); };
+  const outside = (event) => { if (!box.contains(event.target)) close(); };
+  box.querySelector('[data-act="close"]').addEventListener('click', close);
+  box.addEventListener('keydown', (event) => { if (event.key === 'Escape') close(); });
+  setTimeout(() => document.addEventListener('pointerdown', outside, true));
+  input.addEventListener('focus', () => input.select());
+  copy();
 }

@@ -4,6 +4,11 @@ function doGet() {
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
+// Figure links point at this web app's own address.
+function getAppUrl() {
+  return ScriptApp.getService().getUrl();
+}
+
 // Only the deployer accesses Drive. Viewers can read the current release through
 // this domain-only app, and publishers must have a verified, allowlisted email.
 const RELEASE_LIMIT = 8 * 1024 * 1024; // Compressed bytes.
