@@ -312,6 +312,15 @@ function linePlot(spec, x0, y0, w) {
   });
   if (spec.highlightLatest && n > 1) drawn.forEach((s) => { svg += `<circle cx="${x(n - 1)}" cy="${r1(y(topOf(n - 1, s)))}" r="7" fill="${series.length === 1 ? '#FE4F2D' : String(colors[s]).replace('hatch:', '')}" stroke="#fff" stroke-width="2"/>`; });
   if (ref && n > 1) svg += `<polyline fill="none" stroke="${String(ref.color).replace('hatch:', '')}" stroke-width="2" stroke-dasharray="6 4" points="${rows.map((r, i) => `${x(i)},${r1(y(refOf(r)))}`).join(' ')}"/>`;
+  // Year markers (a coal phaseout pledge, a net-zero target), as on column charts: dashed lines
+  // with their labels at the top, drawn over the lines so they stay readable.
+  (spec.markers || []).forEach((m) => {
+    const i = labels.indexOf(String(m.year));
+    if (i < 0) return;
+    const c = m.color || MARKER_COLORS[m.kind] || INK, mx = x(i), label = `${m.label} ${m.year}`, flip = mx + 6 + textWidth(label, 16, 600) > left + pw;
+    const ly = top + 16 + (m.kind === 'netzero' ? 20 : 0);
+    svg += `<line x1="${mx}" x2="${mx}" y1="${top}" y2="${top + h}" stroke="${c}" stroke-width="1.5" stroke-dasharray="5 4"/><text class="t-label" x="${flip ? mx - 6 : mx + 6}" y="${ly}" text-anchor="${flip ? 'end' : 'start'}" fill="${c}" style="fill:${c}">${esc(label)}</text>`;
+  });
   if (n === 1) drawn.forEach((s) => { svg += `<circle cx="${x(0)}" cy="${r1(y(last(s)))}" r="4" fill="${colors[s]}"/>`; });
   if (series.length === 1 && drawn.length && n) {
     const s = drawn[0], yy = r1(y(last(s))), xe = x(lastIdx(s));

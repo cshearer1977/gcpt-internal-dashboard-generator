@@ -165,14 +165,15 @@ if (!assets.workerSource.includes("q.get('activity_categories')")) throw new Err
 {
   // Capacity factor & emissions and Country profile run the same view blocks as worker.mjs.
   let ws = assets.workerSource;
-  for (const [startMarker, endMarker] of [["elif view=='utilisation':", '    # END UTILISATION VIEW\n'], ["elif view=='profile':", '    # END PROFILE VIEW\n']]) {
+  for (const [startMarker, endMarker, before] of [["elif view=='utilisation':", '    # END UTILISATION VIEW\n', "elif view=='commitments':"], ["elif view=='profile':", '    # END PROFILE VIEW\n', "elif view=='commitments':"],
+    ["elif view=='planned_retirements' and q.get('retire_show') in ('remaining','remaining_share'):", '    # END REMAINING VIEW\n', "elif view in ['additions_retirements','planned_retirements']:"]]) {
     const us = worker.indexOf(startMarker), ue = worker.indexOf(endMarker, us);
     if (us < 0 || ue < 0) throw new Error(`Could not find the view block ${startMarker}`);
     const code = worker.slice(us, ue + endMarker.length);
     const hs = ws.indexOf(startMarker);
     if (hs >= 0) ws = ws.slice(0, hs) + ws.slice(ws.indexOf(endMarker, hs) + endMarker.length);
-    const commitAt = ws.indexOf("elif view=='commitments':");
-    if (commitAt < 0) throw new Error('Could not find where the hosted worker adds views.');
+    const commitAt = ws.indexOf(before);
+    if (commitAt < 0) throw new Error(`Could not find where the hosted worker adds ${startMarker}`);
     ws = ws.slice(0, commitAt) + code + ws.slice(commitAt);
   }
   const writeBuilder = "FS.writeFile('/work/python/build_gcpt_dashboard.py',builder);FS.writeFile('/work/data/status changes key.csv',statusKey);";
@@ -223,7 +224,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.12.134');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.12.135');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');

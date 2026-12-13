@@ -460,7 +460,26 @@ elif view=='profile':
     retire_rows=[{'label':str(y),'value':float(pr.get(y,0))/div} for y in range(start_y,min(last_y,2050)+1)]
     markers=[m for m in [{'label':'Coal phaseout','year':str(phaseout),'kind':'phaseout'} if phaseout and start_y<=phaseout<=2050 else None,
                          {'label':'Net zero','year':str(netzero),'kind':'netzero'} if netzero and start_y<=netzero<=2050 else None] if m]
-    unplanned=mw['operating']+mw['mothballed']-float(pr.sum())
+    # Today's operating and mothballed fleet if planned retirements happen: each unit leaves in its
+    # planned retirement year (one already past due leaves in the first year shown). A planned year
+    # that is the country's phaseout year counts as a pledge, not a plan, as on Closure commitments.
+    # Units without a planned retirement stay: no plant lifetime is assumed.
+    def remaining_after_plans(uu,years,first):
+        live=uu[uu['Status'].astype(str).str.strip().str.lower().isin(['operating','mothballed'])]
+        cap=pd.to_numeric(live['Capacity (MW)'],errors='coerce').fillna(0)
+        plan=pd.to_numeric(live['Planned retirement'],errors='coerce') if 'Planned retirement' in live.columns else pd.Series(float('nan'),index=live.index)
+        pledge=pd.to_numeric(live['Coal phaseout commitment'],errors='coerce') if 'Coal phaseout commitment' in live.columns else pd.Series(float('nan'),index=live.index)
+        plan=plan.where(~(plan.notna()&pledge.notna()&plan.eq(pledge)))
+        plan=plan.where(plan.isna()|(plan>=first),first)
+        total=float(cap.sum())
+        return total,{y:total-float(cap[plan.le(y)].sum()) for y in years},float(cap[plan.notna()&(plan<=first)&(pd.to_numeric(live['Planned retirement'],errors='coerce')<first)].sum()) if 'Planned retirement' in live.columns else 0.0
+    remain_years=list(range(start_y,2051))
+    fleet,left,overdue=remaining_after_plans(cu,remain_years,start_y)
+    remain_rows=[{'label':lp,'value':fleet/div,'ref':fleet/div}]+[{'label':str(y),'value':left[y]/div,'ref':fleet/div} for y in remain_years]
+    unplanned=left.get(2050,0.0)
+    if fleet:
+        at=next((i+1 for i,x in enumerate(cards) if x['label'].startswith('Retired')),len(cards))
+        cards.insert(at,card(f"After planned retirements · left in 2035, {left.get(2035,0)/fleet:.0%} of today’s fleet; {amount(left.get(2050,0))} in 2050",amount(left.get(2035,0))))
     # Age profile of operating and mothballed units, by combustion technology.
     bounds=list(range(0,81,5));age_labels=[f'{lo}–{lo+5}' if lo==0 else f'{lo+1}–{lo+5}' for lo in bounds]+['86+']
     au=cu[cu['Status'].astype(str).str.lower().isin(['operating','mothballed'])].copy()
@@ -475,7 +494,7 @@ elif view=='profile':
     result['cards']=cards
     result['chartType']='profile';result['chart']=status_rows or [{'label':'—','value':0}]
     result['profile']={'country':c,'unit':u,'release':lp,'status':status_rows,'changes':change_rows,'changeSpan':span_text,
-        'retire':retire_rows,'markers':markers,'unplanned':max(unplanned,0)/div,'age':age_rows,'techs':techs,'avgAge':avg_age,
+        'retire':retire_rows,'remain':remain_rows if fleet else [],'fleet':fleet/div,'overdue':overdue/div,'markers':markers,'unplanned':max(unplanned,0)/div,'age':age_rows,'techs':techs,'avgAge':avg_age,
         'phaseout':phaseout,'netzero':netzero,'utilNote':util_note}
     result['columns']=[];result['rows']=[]
     # END PROFILE VIEW
@@ -609,6 +628,52 @@ elif view=='commitments':
             rows=[{'place':p['title'],**{names[t]:p['tiers'][names[t]] for t in names},'Total':p['total'],**{names[t]+' share':(f"{p['tiers'][names[t]]/p['total']:.1%}" if p['total'] else '') for t in names}} for p in panels]
             result['columns']=[{'key':'place','label':'Place'}]+[{'key':names[t],'label':f"{names[t]} ({series_unit})",'numeric':True} for t in names]+[{'key':'Total','label':f'Total ({series_unit})','numeric':True}]+[{'key':names[t]+' share','label':f'{names[t]} (share)'} for t in names]
         result['rows']=records(pd.DataFrame(rows)) if rows else []
+elif view=='planned_retirements' and q.get('retire_show') in ('remaining','remaining_share'):
+    # BEGIN REMAINING VIEW
+    # Planned retirements page, "Capacity remaining": today's operating and mothballed capacity still
+    # online each year if planned retirements happen, in GW/MW or as a share of today's fleet.
+    # Today's operating and mothballed fleet if planned retirements happen: each unit leaves in its
+    # planned retirement year (one already past due leaves in the first year shown). A planned year
+    # that is the country's phaseout year counts as a pledge, not a plan, as on Closure commitments.
+    # Units without a planned retirement stay: no plant lifetime is assumed.
+    def remaining_after_plans(uu,years,first):
+        live=uu[uu['Status'].astype(str).str.strip().str.lower().isin(['operating','mothballed'])]
+        cap=pd.to_numeric(live['Capacity (MW)'],errors='coerce').fillna(0)
+        plan=pd.to_numeric(live['Planned retirement'],errors='coerce') if 'Planned retirement' in live.columns else pd.Series(float('nan'),index=live.index)
+        pledge=pd.to_numeric(live['Coal phaseout commitment'],errors='coerce') if 'Coal phaseout commitment' in live.columns else pd.Series(float('nan'),index=live.index)
+        plan=plan.where(~(plan.notna()&pledge.notna()&plan.eq(pledge)))
+        plan=plan.where(plan.isna()|(plan>=first),first)
+        total=float(cap.sum())
+        return total,{y:total-float(cap[plan.le(y)].sum()) for y in years},float(cap[plan.notna()&(plan<=first)&(pd.to_numeric(live['Planned retirement'],errors='coerce')<first)].sum()) if 'Planned retirement' in live.columns else 0.0
+    lp=summary['latest_period'];first=release_year+(1 if lp.startswith('H2') else 0)
+    share=q.get('retire_show')=='remaining_share';geos=q.get('geographies') or [geo]
+    lo,hi=sorted([int(q.get('start_year') or first),int(q.get('end_year') or 2050)])
+    # Left at the page's default (the last planned year, often decades out), the chart stops at 2050.
+    if 'planned_end' in globals() and hi==int(planned_end) and hi>2050:hi=2050
+    years=list(range(max(lo,first),max(hi,first)+1))
+    scale=1000 if q.get('capacity_unit','mw')=='gw' else 1;series_unit='%' if share else ('GW' if scale==1000 else 'MW')
+    def members(g):
+        if region_column not in units.columns:return units.iloc[0:0]
+        return units[units[region_column].fillna('').astype(str).str.split(' | ',regex=False).apply(lambda labels:g in labels)]
+    fleets={};lefts={}
+    for g in geos:
+        fleets[g],lefts[g],_=remaining_after_plans(members(g),list(range(first,max(hi,first)+1)),first)
+    conv=lambda g,v:(v/fleets[g]*100 if fleets[g] else None) if share else v/scale
+    rows=[{'label':lp,'values':{g:conv(g,fleets[g]) for g in geos},'unit':series_unit}]+[{'label':str(y),'values':{g:conv(g,lefts[g][y]) for g in geos},'unit':series_unit} for y in years]
+    markers=[]
+    if len(geos)==1:
+        c=commitments[commitments.geography.eq(geos[0])]
+        for name,label,kind in [('Coal phaseout commitment','Coal phaseout','phaseout'),('Net-zero commitment','Net zero','netzero')]:
+            vals=sorted(c.loc[c.commitment.eq(name),'year'].dropna().astype(int).unique().tolist())
+            if len(vals)==1 and years and years[0]<=vals[0]<=years[-1]:markers.append({'year':str(vals[0]),'label':label,'kind':kind})
+    end=years[-1] if years else first
+    def fmt_u(v):return '—' if v is None else (f'{v:,.0f}%' if share else (f'{v:,.1f} {series_unit}' if scale==1000 else f'{v:,.0f} {series_unit}'))
+    result['cards']=[card(f"{g} · left in {end}, of today’s {fleets[g]/1000:,.1f} GW fleet",fmt_u(conv(g,lefts[g].get(end,0)))) for g in geos[:6]]
+    result['chartType']='remaining';result['series']=geos;result['chart']=rows;result['markers']=markers;result['remainShare']=share
+    result['remainFleet']={g:conv(g,fleets[g]) for g in geos}
+    result['columns']=[{'key':'year','label':'Year'}]+[{'key':g,'label':g+(' (% of today)' if share else f' ({series_unit})'),'numeric':True} for g in geos]
+    result['rows']=[{'year':r['label'],**{g:(None if r['values'][g] is None else round(r['values'][g],3)) for g in geos}} for r in rows]
+    # END REMAINING VIEW
 elif view in ['additions_retirements','planned_retirements']:
     years=([str(y) for y in range(2000,release_year+1)] if view=='additions_retirements' else [str(y) for y in range(release_year+(1 if summary['latest_period'].startswith('H2') else 0),2101)])
     start=q.get('start_year',years[0]);end=q.get('end_year',years[-1]);low,high=sorted([int(start),int(end)]);visible_years=[str(y) for y in range(low,high+1)]
