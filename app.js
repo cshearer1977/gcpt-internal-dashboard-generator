@@ -1,5 +1,5 @@
-import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261212.127';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261212.127';
+import {renderChart,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261212.128';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261212.128';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -93,7 +93,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261212.127',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261212.128',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -563,6 +563,7 @@ function chartSpec(data){
     }
     if(status)note+=' Colours show each unit’s status in the latest GCPT.';
     if(data.permitStationsSplit)note+=' A power station with units in more than one status is counted in each, so stacks can exceed the totals in the table and tooltips.';
+    if(String(pspan).endsWith(String(metadata.latest_period).slice(-4)))note+=` ${String(metadata.latest_period).slice(-4)} is through this release.`;
   }else if(type==='country-lines'){
     // Countries by status / by changes: a line per status (or change), counting countries. Lines take
     // the dashboard's fixed category colours (distinct hues), not the status scheme's shades.
