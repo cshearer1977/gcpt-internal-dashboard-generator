@@ -762,7 +762,8 @@ function gridPlot(spec, x0, y0, w) {
   let domain = null;
   if (spec.gridScale !== 'independent') {
     const vals = spec.panels
-      ? spec.panels.flatMap((p) => p.rows.flatMap((r) => { let pos = 0, neg = 0; shownSeries.forEach((s) => { const v = value(r, s); if (v >= 0) pos += v; else neg += v; }); return [pos, neg, spec.refOff ? 0 : refValue({ ...spec, activeSeries: shownSeries }, r)]; }))
+      ? spec.panelGrouped ? spec.panels.flatMap((p) => p.rows.flatMap((r) => shownSeries.map((s) => value(r, s))))
+      : spec.panels.flatMap((p) => p.rows.flatMap((r) => { let pos = 0, neg = 0; shownSeries.forEach((s) => { const v = value(r, s); if (v >= 0) pos += v; else neg += v; }); return [pos, neg, spec.refOff ? 0 : refValue({ ...spec, activeSeries: shownSeries }, r)]; }))
       : spec.rows.flatMap((r) => shownSeries.map((s) => value(r, s)));
     domain = [Math.min(0, ...vals), Math.max(0, ...vals)];
     // Panels share one scale, so they can't each grow for their labels: leave room for them up front.
@@ -816,10 +817,10 @@ function gridPlot(spec, x0, y0, w) {
     svg += `<text class="t-label" x="${r1(cx)}" y="${y + 16}" style="font-family:'${HEAD}',sans-serif;font-size:16px;font-weight:700">${esc(title)}</text>`;
     if (groupTitle != null) {
       // A region's panel: its series stacked (net change as a line), or as lines named by measure.
-      const line = (!spec.panels || spec.panelArea) && spec.gridChart === 'line';
+      const line = (!spec.panels || spec.panelArea || spec.panelGrouped) && spec.gridChart === 'line';
       const seriesLabels = spec.measureOf ? { ...Object.fromEntries(members.map((m) => [m, spec.measureOf[m].measure])), ...(spec.seriesLabels || {}) } : spec.seriesLabels;
       const sub = {
-        ...spec, kind: line ? 'lines' : 'stacked-v', series: members, activeSeries: members, markers: [], seriesLabels, rows: rowsOf || spec.rows,
+        ...spec, kind: line ? 'lines' : spec.panelGrouped ? 'grouped' : 'stacked-v', series: members, activeSeries: members, markers: [], seriesLabels, rows: rowsOf || spec.rows,
         area: line && spec.area ? (members.length > 1 ? (spec.area === 'stacked' ? 'stacked' : 'overlap') : true) : false,
         overlaySeries: line || !spec.measureOf ? [] : members.filter((m) => spec.measureOf[m].measure === 'Net change'),
         // Show values applies to each region's panel (stack totals or segments, per Label and Stacks).
@@ -1065,6 +1066,8 @@ function withOverrides(spec) {
 const displayModes = new Map(); // editKey -> 'line' | 'separate' | 'stacked' | 'combined'
 const gridLayouts = new Map(); // editKey -> { grid: boolean, scale: 'same' | 'independent' }
 function gridState(spec) { return gridLayouts.get(spec.editKey) || { grid: false, scale: 'same' }; }
+// Swapped status grids: bars side by side for a few periods, lines for longer series (or as chosen).
+function swapChart(spec, layout) { return layout.swapChart || ((spec.swapped?.panels?.[0]?.rows?.length || 0) > 8 ? 'line' : 'bar'); }
 function displayMode(spec) {
   let chosen = displayModes.get(spec.editKey) || spec.defaultMode || 'line';
   if (chosen === 'area' && !spec.allowArea) chosen = 'line'; // Area is offered on a few pages only
@@ -1077,9 +1080,12 @@ function applyDisplayMode(spec) {
   const mode = displayMode(spec), several = spec.series.length > 1, layout = gridState(spec);
   // A fixed grid (Additions & retirements with several regions): one bar panel per region.
   if (spec.forceGrid) {
+    // Status grids can swap: a panel per status (or change) with the regions side by side in each.
+    const swap = !!(spec.swapped && layout.swap);
+    if (swap) spec = { ...spec, ...spec.swapped };
     // Panels on their own scales say so, as readers otherwise assume shared axes.
     const own = spec.panels && layout.scale === 'independent' && typeof spec.subtitle === 'string';
-    return { ...spec, kind: 'grid', displayMode: 'grid', gridChart: 'bar', gridScale: layout.scale, ...(own ? { subtitle: `${spec.subtitle} · Each region on its own scale` } : {}) };
+    return { ...spec, kind: 'grid', displayMode: 'grid', gridChart: swap ? swapChart(spec, layout) : 'bar', gridScale: layout.scale, ...(own ? { subtitle: `${spec.subtitle} · Each ${swap ? 'panel' : 'region'} on its own scale` } : {}) };
   }
   // Grid: one panel per series; separate/stacked/combined do not apply.
   if (layout.grid && several) return { ...spec, kind: 'grid', displayMode: 'grid', gridChart: mode === 'line' || mode === 'area' ? 'line' : 'bar', area: mode === 'area', gridScale: layout.scale };
@@ -1409,7 +1415,7 @@ function figureControls(spec, prepared, figSvg = '') {
     ? select('which', 'Label', [['auto', 'Automatic'], ['all', 'All'], ['latest', 'Latest'], ['ends', 'First & last'], ['minmax', 'Min & max'], ['none', 'None']], o.which || 'auto')
       + (stacked ? select('stackLabels', 'Stacks', [['totals', 'Totals'], ['segments', 'Each segment'], ['shares', 'Each segment (%)']], o.stackLabels || 'totals') : '')
     : '';
-  const remSel = spec.remainderPanels ? select('remainder', esc(spec.remainderLabel), [['total', 'Total'], ['excl', esc(spec.remainderExclLabel || 'Excluding')], ...(spec.remainderBoth ? [['both', 'Both']] : [])], remainderChoice(spec, o)) : '';
+  const remSel = spec.remainderPanels && !prepared.swappedOn ? select('remainder', esc(spec.remainderLabel), [['total', 'Total'], ['excl', esc(spec.remainderExclLabel || 'Excluding')], ...(spec.remainderBoth ? [['both', 'Both']] : [])], remainderChoice(spec, o)) : '';
   const ageSel = spec.ageBands ? select('ageGroup', 'Group older plants', [['', 'No'], ['41', '41+'], ['51', '51+']], o.ageGroup || '') : '';
   // Unit charts that flag units past an age (country profile): the age can be changed.
   const flagSel = spec.flagAgeChoices ? select('flagAge', 'Highlight units aged', spec.flagAgeChoices.map((a) => [String(a), `${a}+ years`]), String(o.flagAge || spec.flagAge)) : '';
@@ -1458,8 +1464,12 @@ function displayControls(spec) {
   const opt = (attr, value, label, active) => `<button type="button" ${attr}="${value}" class="${active ? 'active' : ''}">${label}</button>`;
   let html = '<div class="chart-display">';
   if (spec.forceGrid) {
-    const layout = gridState(spec);
-    return `${html}<span class="chart-display-label">Scale</span><div class="chart-seg">${opt('data-scale', 'same', 'Same', layout.scale !== 'independent')}${opt('data-scale', 'independent', 'Independent', layout.scale === 'independent')}</div></div>${spec.stackBlocked ? `<p class="chart-display-note">${esc(spec.stackBlocked)}</p>` : ''}`;
+    const layout = gridState(spec), swap = !!(spec.swapped && layout.swap);
+    if (spec.swapped) {
+      html += `<span class="chart-display-label">Panels</span><div class="chart-seg">${opt('data-swap', '', 'By region', !swap)}${opt('data-swap', '1', esc(spec.swapLabel || 'By category'), swap)}</div>`;
+      if (swap) { const c = swapChart(spec, layout); html += `<span class="chart-display-label">Chart</span><div class="chart-seg">${opt('data-swap-chart', 'line', 'Line', c === 'line')}${opt('data-swap-chart', 'bar', 'Bar', c === 'bar')}</div>`; }
+    }
+    return `${html}<span class="chart-display-label">Scale</span><div class="chart-seg">${opt('data-scale', 'same', 'Same', layout.scale !== 'independent')}${opt('data-scale', 'independent', 'Independent', layout.scale === 'independent')}</div></div>${spec.stackBlocked && !swap ? `<p class="chart-display-note">${esc(spec.stackBlocked)}</p>` : ''}`;
   }
   if (several) html += `<span class="chart-display-label">Layout</span><div class="chart-seg">${opt('data-layout', 'single', 'Single', !grid)}${opt('data-layout', 'grid', 'Grid', grid)}</div>`;
   html += `<span class="chart-display-label">Chart</span><div class="chart-seg">${btn('line', 'Line', mode === 'line')}${spec.allowArea ? btn('area', 'Area', mode === 'area') : ''}${btn('bar', 'Bar', isBar)}</div>`;
@@ -1763,6 +1773,13 @@ export function renderChart(panel, spec) {
     hiddenPlaces.set(spec.editKey, event.target.checked);
     renderChart(panel, spec);
   });
+  panel.querySelectorAll('.chart-display button[data-swap], .chart-display button[data-swap-chart]').forEach((button) => button.addEventListener('click', () => {
+    const layout = { ...gridState(spec) };
+    if ('swap' in button.dataset) layout.swap = !!button.dataset.swap;
+    if (button.dataset.swapChart) layout.swapChart = button.dataset.swapChart;
+    gridLayouts.set(spec.editKey, layout);
+    renderChart(panel, spec);
+  }));
   panel.querySelectorAll('.chart-display button[data-layout], .chart-display button[data-scale]').forEach((button) => button.addEventListener('click', () => {
     const layout = { ...gridState(spec) };
     if (button.dataset.layout) layout.grid = button.dataset.layout === 'grid';

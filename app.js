@@ -1,5 +1,5 @@
-import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261214.150';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261214.150';
+import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261214.151';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261214.151';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -96,7 +96,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261214.150',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261214.151',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -484,6 +484,12 @@ function chartSpec(data){
       spec={...spec,panels,series:gridSeries,seriesBase,stackBlocked:stackMsg,retirementSeries:gridSeries.filter(n=>n==='Retired'),colors:seriesBase?Object.fromEntries(gridSeries.map(n=>[n,groupColors[seriesBase[n]]])):spec.colors,remainderPanels,remainderBoth,remainderLabel:parents.length===1?`Show ${parents[0]} as`:'Show larger regions as',remainderExclLabel:parents.length===1?nameOf[parents[0]]:'Excluding their parts',forceGrid:true,noLegend:true,toggle:true,toggleKey:`${view}:grid`,
         subtitle:[geosG.length<=4?geosG.join(', '):`${geosG.length} regions`,data.compare.plantTypes?'Grid and captive plants':plantText,span,annual&&!isChange?'Annual (H2) values':'']};
       if(data.compare.plantTypes)spec.toggleKey=`${view}:plantgrid`;
+      // Panels can swap (chart's Panels control): one panel per status or change, with the regions
+      // side by side (or as lines) in each, in their region colours. Nothing is stacked, so nested
+      // regions (Global and China) can sit together.
+      else{const raw=data.panels||[];spec.swapLabel=`By ${isChange?'change':'status'}`;
+        spec.swapped={panels:series.map(s=>({title:s,rows:rows.map((r,i)=>({label:r.label,unit:r.unit,values:Object.fromEntries(geosG.map((g,k)=>[g,Number(raw[k]?.rows[i]?.values[s])||0]))}))})),
+          series:geosG,colors:seriesColors(geosG),colorScheme:null,seriesBase:null,toggleKey:`${view}:gridswap`,retirementSeries:null,remainderPanels:null,remainderBoth:null,stackBlocked:'',panelGrouped:true,swappedOn:true};}
     }
     if(yearView){
       // Additions & retirements and Planned retirements with several regions: one measure, regions as series.
