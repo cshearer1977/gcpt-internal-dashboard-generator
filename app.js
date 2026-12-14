@@ -1,5 +1,5 @@
-import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261214.145';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261214.145';
+import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261214.146';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261214.146';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -96,7 +96,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261214.145',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261214.146',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -839,7 +839,7 @@ function drawProfile(panel,data){
   panel.innerHTML=`<div class="profile-head"><button type="button" class="download-button profile-pdf">Download profile (PDF)</button></div>`
     +`<div class="profile-grid">${Object.keys(PROFILE_EMPTY).map(k=>`<div class="panel chart-panel profile-chart" data-k="${k}"></div>`).join('')}</div>`
     +(P.utilNote?`<p class="profile-note">${h(P.utilNote)}</p>`:'');
-  Object.keys(PROFILE_EMPTY).forEach(k=>{const el=panel.querySelector(`.profile-chart[data-k="${k}"]`);if(specs[k])renderChart(el,specs[k]);else el.innerHTML=`<div class="empty-state">${h(PROFILE_EMPTY[k])}</div>`;});
+  Object.keys(PROFILE_EMPTY).forEach(k=>{const el=panel.querySelector(`.profile-chart[data-k="${k}"]`);if(specs[k])renderChart(el,{...specs[k],minScale:.8});else el.innerHTML=`<div class="empty-state">${h(PROFILE_EMPTY[k])}</div>`;});
   const button=panel.querySelector('.profile-pdf');
   button.onclick=async()=>{button.disabled=true;const label=button.textContent;button.textContent='Preparing PDF…';
     try{

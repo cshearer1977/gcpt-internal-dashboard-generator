@@ -1536,10 +1536,12 @@ function prepare(spec) {
   return s;
 }
 
-function chartWidth(panel) {
+function panelSpace(panel) {
   const style = getComputedStyle(panel);
-  const avail = panel.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-  return Math.round(Math.max(600, Math.min(1200, avail || 1000)));
+  return panel.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+}
+function chartWidth(panel) {
+  return Math.round(Math.max(600, Math.min(1200, panelSpace(panel) || 1000)));
 }
 
 export function renderChart(panel, spec) {
@@ -1550,7 +1552,10 @@ export function renderChart(panel, spec) {
   // GEM style guide: figures are at most 800px wide (header and footer included).
   // Grids (several panels) and tables keep their wider layouts so panels sit side by side.
   const wide = ['rank-table', 'grid', 'rank-grid'].includes(prepared.kind);
-  const width = Math.min(chartWidth(panel), wide ? (prepared.maxWidth || Infinity) : Math.min(800, prepared.maxWidth || 800));
+  let width = Math.min(chartWidth(panel), wide ? (prepared.maxWidth || Infinity) : Math.min(800, prepared.maxWidth || 800));
+  // Small panels (country profile): the figure is laid out as on a full page and shrunk to fit, so
+  // text, lines and margins scale together - but never below spec.minScale (text stays readable).
+  if (spec.minScale && !wide) { const space = panelSpace(panel) || width; width = Math.round(Math.min(800, Math.max(space, space / spec.minScale))); }
   const fig = buildFigure(prepared, width);
   // One line of help: what can be clicked in this particular figure.
   const clickable = ['the title, subtitle or source', prepared.legend?.length && 'the legend', AXIS_KINDS.has(prepared.kind) && 'an axis or its labels', /data-v="1"/.test(fig.svg) && 'a value label'].filter(Boolean);
