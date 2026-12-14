@@ -124,7 +124,7 @@ assets.workerSource = assets.workerSource.replaceAll(",\n'status_history_qa':sum
 // releases did not retain them, so the viewer schema must advance with this addition.
 const releaseColumnAnchor = "                  'Combustion technology', 'Capacity (MW)', 'Permit Parsed',\n                  'Country/Area',";
 const releaseColumns = "                  'Combustion technology', 'Capacity (MW)', 'Permit Parsed',\n                  'Planned retirement', 'Coal phaseout commitment', 'Net-zero commitment',\n                  'Country/Area',";
-if (!assets.workerSource.includes("'Coal phaseout commitment', 'Net-zero commitment',\n                  'Country/Area'")) {
+if (!assets.workerSource.includes("'Coal phaseout commitment', 'Net-zero commitment',")) {
   if (!assets.workerSource.includes(releaseColumnAnchor)) throw new Error('Could not find the published unit-column list.');
   assets.workerSource = assets.workerSource.replace(releaseColumnAnchor, releaseColumns);
 }
@@ -214,6 +214,14 @@ if (!assets.workerSource.includes("q.get('activity_categories')")) throw new Err
     if (at < 0) throw new Error('Could not find the hosted release export.');
     ws = ws.slice(0, at) + optionalDecl + ws.slice(at);
   }
+  // The country-profile unit chart needs these public GCPT fields in the compact published release.
+  // Existing releases do not have them; worker.mjs falls back to the aggregate age chart for those.
+  const ageFields = "                  'Planned retirement', 'Coal phaseout commitment', 'Net-zero commitment',\n                  'Country/Area', 'Region', 'Subregion',\n";
+  const ageFieldsWithUnits = "                  'Planned retirement', 'Coal phaseout commitment', 'Net-zero commitment',\n                  'Plant name', 'Unit name', 'Start year',\n                  'Country/Area', 'Region', 'Subregion',\n";
+  if (!ws.includes(ageFieldsWithUnits)) {
+    if (ws.split(ageFields).length !== 2) throw new Error('Could not find the hosted age release fields.');
+    ws = ws.replace(ageFields, ageFieldsWithUnits);
+  }
   assets.workerSource = ws;
 }
 html = html.replace(assetsPattern, `$1${JSON.stringify(assets)}$3`);
@@ -231,7 +239,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.14.151');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.14.152');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');
