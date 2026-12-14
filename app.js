@@ -1,5 +1,5 @@
-import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261214.147';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261214.147';
+import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261214.148';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261214.148';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -96,7 +96,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261214.147',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261214.148',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -667,11 +667,10 @@ function chartSpec(data){
         return tooltipTable(`${r.label}${isAge?' years':''}`,items,unit)+(items.some(x=>Number(x.value)<0)?'':`<div class="tip-total">Total <b>${formatValue(total)} ${unit}</b></div>`);}};
     // Split by retirement plan: no planned retirement in GEM red (the story), planned in muted teal-greys.
     const byPlan=isAge&&data.ageSplit==='plan',splitText=byPlan?'By plant age and retirement plan':'By plant age and combustion technology';
-    if(byPlan){spec.colorScheme=undefined;spec.colors={'Retires by phaseout year':'#6E8C91','Planned retirement':'#6E8C91','Retires after phaseout year':'#E08A7E','Planned retirement, no phaseout pledge':'#B7C8CB','No planned retirement':'#7F142A'};spec.toggleKey=`${view}:plan`;}
+    if(byPlan){spec.colorScheme=undefined;spec.colors={'Planned retirement':'#6E8C91','No planned retirement':'#7F142A'};spec.toggleKey=`${view}:plan`;}
     if(isAge){spec.title=`Age profile of ${statusText.toLowerCase()} coal ${noun}`;spec.subtitle=[geos[0]||geo,plantText,splitText];spec.yTitle=unit;spec.xTitle='Years';spec.ageBands=true;
       // Several regions: one age profile panel per region, technologies coloured the same in every panel.
-      if(data.panels){const names=data.panels.map(p=>p.title);spec={...spec,panels:data.panels,displayModes:true,forceGrid:true,noLegend:true,subtitle:[names.length<=4?names.join(', '):`${names.length} regions`,plantText,splitText]};}
-      if(byPlan)note=[note,'Phaseout years are each country’s coal phaseout pledge.'].filter(Boolean).join(' ');}
+      if(data.panels){const names=data.panels.map(p=>p.title);spec={...spec,panels:data.panels,displayModes:true,forceGrid:true,noLegend:true,subtitle:[names.length<=4?names.join(', '):`${names.length} regions`,plantText,splitText]};}}
     else{
       // Activity by country, by region, or by province/state within China, India or the US.
       const scopeValue=$('#filter-activity-scope').value,sub={china_provinces:['China','province','provinces'],india_states:['India','state','states'],us_states:['United States','state','states']}[scopeValue];

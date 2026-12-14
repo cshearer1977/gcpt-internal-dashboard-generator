@@ -812,19 +812,14 @@ elif view=='age':
         u['age']=pd.to_numeric(u['Plant age (years)'],errors='coerce');u=u[u.age.notna()&u.age.ge(0)].copy()
         u['technology']=u['Combustion technology'].fillna('unknown').astype(str).str.strip().replace('','unknown')
         if split=='plan':
-            # Retirement plan: by the unit's country's coal phaseout year, after it, or none planned.
-            planned=pd.to_numeric(u['Planned retirement'],errors='coerce');pledge=pd.to_numeric(u['Coal phaseout commitment'],errors='coerce')
-            u['technology']=np.where(planned.isna(),'No planned retirement',np.where(pledge.isna(),'Planned retirement, no phaseout pledge',np.where(planned<=pledge,'Retires by phaseout year','Retires after phaseout year')))
+            # Retirement plan: whether the unit has a planned retirement year or not.
+            planned=pd.to_numeric(u['Planned retirement'],errors='coerce')
+            u['technology']=np.where(planned.isna(),'No planned retirement','Planned retirement')
         u['age_band']=pd.cut(u.age,bins=[-0.001]+[x+5 for x in bounds]+[float('inf')],labels=labels,right=True)
         return u
     selected_units={g:age_units(g) for g in geos}
     if split=='plan':
-        present={x for u in selected_units.values() for x in u.technology.dropna().unique()}
-        technologies=[x for x in ['Retires by phaseout year','Retires after phaseout year','Planned retirement, no phaseout pledge','No planned retirement'] if x in present] or ['No planned retirement']
-        # With no phaseout pledge anywhere in the selection, planned is simply "Planned retirement".
-        if 'Retires by phaseout year' not in present and 'Retires after phaseout year' not in present:
-            technologies=['Planned retirement' if x=='Planned retirement, no phaseout pledge' else x for x in technologies]
-            for u in selected_units.values():u['technology']=u['technology'].replace('Planned retirement, no phaseout pledge','Planned retirement')
+        technologies=['Planned retirement','No planned retirement']
         result['ageSplit']='plan'
     else:
         technologies=['subcritical','supercritical','ultra-supercritical','unknown','IGCC']
