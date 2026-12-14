@@ -490,10 +490,13 @@ elif view=='profile':
     nz=[i for i,l in enumerate(age_labels) if len(at.columns) and float(at.loc[l].sum())>0]
     age_rows=[{'label':l,'values':{t:float(at.loc[l,t]) for t in techs},'unit':u} for l in (age_labels[min(nz):max(nz)+1] if nz else [])]
     avg_age=float((au.age*au['Capacity (MW)']).sum()/au['Capacity (MW)'].sum()) if len(au) and au['Capacity (MW)'].sum() else None
+    # Unit by unit for the age chart: [age, MW, technology, plant, unit, planned retirement, status].
+    pr=pd.to_numeric(au['Planned retirement'],errors='coerce')
+    swarm=[[int(a),round(float(m),1),t,str(pl),str(un) if pd.notna(un) else '',int(r) if pd.notna(r) else None,str(st).lower()] for a,m,t,pl,un,r,st in zip(au.age,au['Capacity (MW)'].fillna(0),au.technology,au['Plant name'],au['Unit name'],pr,au['Status']) if m>0]
     result['cards']=cards
     result['chartType']='profile';result['chart']=status_rows or [{'label':'—','value':0}]
     result['profile']={'country':c,'unit':u,'release':lp,'status':status_rows,'changes':change_rows,'changeSpan':span_text,
-        'retire':retire_rows,'remain':remain_rows if fleet else [],'fleet':fleet/div,'overdue':overdue/div,'markers':markers,'unplanned':max(unplanned,0)/div,'age':age_rows,'techs':techs,'avgAge':avg_age,
+        'retire':retire_rows,'remain':remain_rows if fleet else [],'fleet':fleet/div,'overdue':overdue/div,'markers':markers,'unplanned':max(unplanned,0)/div,'age':age_rows,'techs':techs,'avgAge':avg_age,'swarm':swarm,
         'phaseout':phaseout,'netzero':netzero,'utilNote':util_note}
     result['columns']=[];result['rows']=[]
     # END PROFILE VIEW
@@ -792,7 +795,8 @@ elif view=='activity':
     result['chartType']='stacked';result['series']=categories;result['chart']=[{'label':row['country'],'values':{c:row[c] for c in categories},'unit':series_unit} for _,row in p.iterrows()]
     cols=['rank','country']+categories+['Total activity'];result['columns']=[{'key':c,'label':singular.capitalize() if c=='country' else c,'numeric':c!='country'} for c in cols];result['rows']=records(p[cols])
 elif view=='age':
-    status=q['status'];capacity_unit=q.get('capacity_unit','mw');geos=q.get('geographies') or [geo]
+    status=q['status'];capacity_unit=q.get('capacity_unit','mw');geos=q.get('geographies') or [geo];split=q.get('age_split','technology')
+    import numpy as np
     bounds=list(range(0,81,5));labels=[f'{lo}–{lo+5}' if lo==0 else f'{lo+1}–{lo+5}' for lo in bounds]+['86+']
     def age_units(g):
         u=units.copy()
@@ -807,12 +811,25 @@ elif view=='age':
         else:u=u[normalized_status.eq(str(status).lower())]
         u['age']=pd.to_numeric(u['Plant age (years)'],errors='coerce');u=u[u.age.notna()&u.age.ge(0)].copy()
         u['technology']=u['Combustion technology'].fillna('unknown').astype(str).str.strip().replace('','unknown')
+        if split=='plan':
+            # Retirement plan: by the unit's country's coal phaseout year, after it, or none planned.
+            planned=pd.to_numeric(u['Planned retirement'],errors='coerce');pledge=pd.to_numeric(u['Coal phaseout commitment'],errors='coerce')
+            u['technology']=np.where(planned.isna(),'No planned retirement',np.where(pledge.isna(),'Planned retirement, no phaseout pledge',np.where(planned<=pledge,'Retires by phaseout year','Retires after phaseout year')))
         u['age_band']=pd.cut(u.age,bins=[-0.001]+[x+5 for x in bounds]+[float('inf')],labels=labels,right=True)
         return u
     selected_units={g:age_units(g) for g in geos}
-    technologies=['subcritical','supercritical','ultra-supercritical','unknown','IGCC']
-    # Every region shares one technology list, so all panels use the same colours.
-    extras=sorted({x for u in selected_units.values() for x in u.technology.dropna().unique()}-set(technologies));technologies+=extras
+    if split=='plan':
+        present={x for u in selected_units.values() for x in u.technology.dropna().unique()}
+        technologies=[x for x in ['Retires by phaseout year','Retires after phaseout year','Planned retirement, no phaseout pledge','No planned retirement'] if x in present] or ['No planned retirement']
+        # With no phaseout pledge anywhere in the selection, planned is simply "Planned retirement".
+        if 'Retires by phaseout year' not in present and 'Retires after phaseout year' not in present:
+            technologies=['Planned retirement' if x=='Planned retirement, no phaseout pledge' else x for x in technologies]
+            for u in selected_units.values():u['technology']=u['technology'].replace('Planned retirement, no phaseout pledge','Planned retirement')
+        result['ageSplit']='plan'
+    else:
+        technologies=['subcritical','supercritical','ultra-supercritical','unknown','IGCC']
+        # Every region shares one technology list, so all panels use the same colours.
+        extras=sorted({x for u in selected_units.values() for x in u.technology.dropna().unique()}-set(technologies));technologies+=extras
     series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
     if metric=='capacity_mw' and capacity_unit=='gw':series_unit='GW'
     def age_table(u):
@@ -831,14 +848,14 @@ elif view=='age':
         result['chartType']='stacked';result['series']=technologies;result['chart']=chart_rows(tables[geos[0]])
         result['panels']=[{'title':g,'rows':chart_rows(tables[g])} for g in geos]
         long=pd.concat([tables[g].assign(Region=g) for g in geos],ignore_index=True)
-        cols=['Region','Age range (years)']+technologies+['Total'];result['columns']=[{'key':c,'label':c.title() if c not in ['IGCC','Age range (years)','Region'] else c,'numeric':c not in ['Age range (years)','Region']} for c in cols];result['rows']=records(long[cols])
+        cols=['Region','Age range (years)']+technologies+['Total'];result['columns']=[{'key':c,'label':c.title() if c not in ['IGCC','Age range (years)','Region'] and split!='plan' else c,'numeric':c not in ['Age range (years)','Region']} for c in cols];result['rows']=records(long[cols])
     else:
         u=selected_units[geos[0]];table=age_table(u)
         average=float(u.age.mean()) if len(u) else 0;median=float(u.age.median()) if len(u) else 0
         decade=u.age.apply(lambda age:'50+' if age>=50 else f'{int(age//10)*10}–{int(age//10)*10+9}');mode=(decade.value_counts().index[0] if len(decade) else '—')
         total=float(table['Total'].sum());result['cards']=[card('Average age',f'{average:.1f} years'),card('Median age',f'{median:.1f} years'),card('Most common age range',mode),card(f'Total ({series_unit})',fmt(total))]
         result['chartType']='stacked';result['series']=technologies;result['chart']=chart_rows(table)
-        cols=['Age range (years)']+technologies+['Total'];result['columns']=[{'key':c,'label':c.title() if c not in ['IGCC','Age range (years)'] else c,'numeric':c!='Age range (years)'} for c in cols];result['rows']=records(table[cols])
+        cols=['Age range (years)']+technologies+['Total'];result['columns']=[{'key':c,'label':c.title() if c not in ['IGCC','Age range (years)'] and split!='plan' else c,'numeric':c!='Age range (years)'} for c in cols];result['rows']=records(table[cols])
 elif view in ['status_all','changes_all']:
     # Countries by status / by changes: one line per chosen status (or change), counting countries with
     # any of it in each period; the table is tidy (one row per country and period, a column per status).

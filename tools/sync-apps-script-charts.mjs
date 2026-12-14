@@ -102,6 +102,13 @@ assets.workerSource = assets.workerSource.slice(0, replaceCoverageStart) + cover
   if (hs < 0 || he < 0) throw new Error('Could not find the hosted countries-by-status block.');
   assets.workerSource = ws.slice(0, hs) + countryCode + ws.slice(he);
 }
+// Plant age profile: the hosted worker runs the same block as worker.mjs (technology or retirement plan).
+{
+  const as = worker.indexOf("elif view=='age':"), ae = worker.indexOf("elif view in ['status_all','changes_all']:", as);
+  const ws = assets.workerSource, hs = ws.indexOf("elif view=='age':"), he = ws.indexOf("elif view in ['status_all','changes_all']:", hs);
+  if ([as, ae, hs, he].some((i) => i < 0)) throw new Error('Could not find the plant age block.');
+  assets.workerSource = ws.slice(0, hs) + worker.slice(as, ae) + ws.slice(he);
+}
 const hostedMetadataStart = assets.workerSource.indexOf("'change_categories':");
 const hostedMetadataEnd = assets.workerSource.indexOf("'addition_years':", hostedMetadataStart);
 const hostedStatusChangesStart = assets.workerSource.indexOf("elif view=='status_changes':");
@@ -224,7 +231,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.14.146');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.14.147');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');

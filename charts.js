@@ -855,7 +855,77 @@ function gridPlot(spec, x0, y0, w) {
   return { height: y - y0 + rowH, svg, hover };
 }
 
-const PLOTS = { grid: gridPlot, 'rank-table': rankTablePlot, 'rank-grid': rankGridPlot, lines: linePlot, bar: columnPlot, mixed: columnPlot, 'stacked-v': columnPlot, grouped: columnPlot, hbar: hbarPlot, 'stacked-h': hbarPlot };
+// Unit by unit (beeswarm): each unit is a circle at its age, sized by capacity (area), coloured by
+// series (e.g. subcritical vs other). Circles are packed outwards from a centre line, largest first;
+// a crowded fleet shrinks every circle until the swarm fits spec.maxSwarmHeight.
+function swarmPlot(spec, x0, y0, w) {
+  const pts = spec.points || [];
+  if (!pts.length) return { height: 40, svg: `<text class="t-axis" x="${x0}" y="${y0 + 24}">No units to show.</text>`, hover: { regions: [], band: () => ({ x: 0, y: 0, w: 0, h: 0 }) } };
+  const colors = spec.colors || {}, sizeRef = 1000, maxH = spec.maxSwarmHeight || 380;
+  const maxAge = Math.max(...pts.map((p) => p.x)), step = maxAge > 60 || w < 520 ? 10 : 5;
+  const xMax = Math.max(step * 3, Math.ceil((maxAge + 1) / step) * step);
+  const left = x0 + 10, pw = w - 20, xAt = (a) => left + (Math.max(0, a) / xMax) * pw;
+  // Ages are whole years. A large fleet (China, India) would stack into tall single-year columns, so
+  // its units are spread evenly across their year instead (still within it).
+  const ageX = pts.map((p) => p.x);
+  if (pts.length > 300) {
+    const byAge = new Map();
+    pts.forEach((p, i) => { if (!byAge.has(p.x)) byAge.set(p.x, []); byAge.get(p.x).push(i); });
+    byAge.forEach((idx, a) => idx.forEach((i, j) => { ageX[i] = a + ((j + 0.5) / idx.length - 0.5) * 0.9; }));
+  }
+  let rMax = Math.max(6, Math.min(16, w / 48)), placed = [], extent = 0;
+  for (let iter = 0; iter < 10; iter++) {
+    const k = rMax / Math.sqrt(sizeRef), bw = 2 * Math.max(rMax, k * Math.sqrt(Math.max(...pts.map((p) => p.mw)))) + 2, bins = new Map();
+    const items = pts.map((p, i) => ({ i, x: xAt(ageX[i]), r: Math.max(1.1, k * Math.sqrt(p.mw)) })).sort((a, b) => b.r - a.r || a.x - b.x);
+    for (const it of items) {
+      const b = Math.floor(it.x / bw), near = [];
+      for (let d = -1; d <= 1; d++) for (const q of bins.get(b + d) || []) {
+        const dx = Math.abs(q.x - it.x), rr = q.r + it.r + 0.6;
+        if (dx < rr) near.push([q.y, Math.sqrt(rr * rr - dx * dx)]);
+      }
+      const cands = [0];
+      near.forEach(([qy, h]) => cands.push(qy + h, qy - h));
+      cands.sort((a, b) => Math.abs(a) - Math.abs(b) || b - a);
+      it.y = cands.find((y) => near.every(([qy, h]) => Math.abs(qy - y) >= h - 1e-6)) ?? 0;
+      if (!bins.has(b)) bins.set(b, []);
+      bins.get(b).push(it);
+    }
+    placed = items;
+    extent = Math.max(...items.map((it) => Math.abs(it.y) + it.r));
+    if (2 * extent <= maxH || rMax <= 1.6) break;
+    rMax = Math.max(1.6, rMax * Math.max(0.55, Math.sqrt(maxH / (2 * extent)) * 0.98));
+  }
+  const k = rMax / Math.sqrt(sizeRef);
+  // Size key: a few capacities drawn at the scale used.
+  let svg = `<text class="t-axis" x="${x0}" y="${y0 + 18}" style="font-weight:600">Capacity (MW)</text>`;
+  let kx = x0 + textWidth('Capacity (MW)', 16, 600) + 16;
+  const keyR = Math.max(...[100, 300, 600, 1000].map((v) => k * Math.sqrt(v)));
+  [100, 300, 600, 1000].forEach((v) => {
+    const r = Math.max(1.1, k * Math.sqrt(v));
+    svg += `<circle cx="${r1(kx + r)}" cy="${r1(y0 + 13)}" r="${r1(r)}" fill="#8a8a8a" fill-opacity=".8"/>`;
+    svg += `<text class="t-axis" x="${r1(kx + 2 * r + 5)}" y="${y0 + 18}">${v.toLocaleString('en-US')}</text>`;
+    kx += 2 * r + 5 + textWidth(v.toLocaleString('en-US'), 16) + 16;
+  });
+  const top = y0 + Math.max(26, 13 + keyR) + 14, cy = top + extent + 4, bottom = cy + extent + 4;
+  for (let t = 0; t <= xMax; t += step) {
+    const x = xAt(t);
+    svg += `<line x1="${r1(x)}" x2="${r1(x)}" y1="${r1(top)}" y2="${r1(bottom)}" stroke="#d9dfe0" stroke-width="1"/>`;
+    svg += `<text class="t-axis" x="${r1(x)}" y="${r1(bottom + 20)}" text-anchor="middle">${t}</text>`;
+  }
+  svg += `<text class="t-axis" x="${r1(left + pw / 2)}" y="${r1(bottom + 48)}" text-anchor="middle" style="font-weight:600">${esc(spec.xTitle || 'Age (years)')}</text>`;
+  placed.forEach((it) => {
+    const c = colors[pts[it.i].series] || PALETTE[0];
+    svg += `<circle cx="${r1(it.x)}" cy="${r1(cy + it.y)}" r="${r1(it.r)}" fill="${c}" fill-opacity=".85" stroke="${darken(c, 0.25)}" stroke-width="${it.r > 3 ? 0.8 : 0.4}"/>`;
+  });
+  const hover = {
+    regions: placed.map((it) => ({ x: it.x - Math.max(it.r, 2.5), y: cy + it.y - Math.max(it.r, 2.5), w: 2 * Math.max(it.r, 2.5), h: 2 * Math.max(it.r, 2.5) })),
+    rowIndex: (i) => placed[i].i,
+    ring: (i) => ({ x: r1(placed[i].x), y: r1(cy + placed[i].y), r: r1(placed[i].r + 2) }),
+  };
+  return { height: bottom + 56 - y0, svg, hover };
+}
+
+const PLOTS = { swarm: swarmPlot, grid: gridPlot, 'rank-table': rankTablePlot, 'rank-grid': rankGridPlot, lines: linePlot, bar: columnPlot, mixed: columnPlot, 'stacked-v': columnPlot, grouped: columnPlot, hbar: hbarPlot, 'stacked-h': hbarPlot };
 
 // ---------- figure frame ----------
 
@@ -1685,6 +1755,9 @@ export function renderChart(panel, spec) {
         const gd = fig.hover.guide(i);
         g += `<line x1="${gd.x}" x2="${gd.x}" y1="${gd.y1}" y2="${gd.y2}" stroke="${INK}" stroke-width="1" stroke-dasharray="3 3"/>`;
         g += fig.hover.dots(i).map((d) => `<circle cx="${d.x}" cy="${r1(d.y)}" r="5" fill="${d.color}" stroke="#fff" stroke-width="2"/>`).join('');
+      } else if (fig.hover.ring) {
+        const c = fig.hover.ring(i);
+        g += `<circle cx="${c.x}" cy="${c.y}" r="${c.r}" fill="none" stroke="${INK}" stroke-width="2"/>`;
       } else if (fig.hover.band) {
         const b = fig.hover.band(i);
         g += `<rect x="${r1(b.x)}" y="${r1(b.y)}" width="${r1(b.w)}" height="${r1(b.h)}" fill="#002430" fill-opacity=".07"/>`;
