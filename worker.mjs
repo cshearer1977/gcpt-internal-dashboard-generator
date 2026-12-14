@@ -490,9 +490,9 @@ elif view=='profile':
     nz=[i for i,l in enumerate(age_labels) if len(at.columns) and float(at.loc[l].sum())>0]
     age_rows=[{'label':l,'values':{t:float(at.loc[l,t]) for t in techs},'unit':u} for l in (age_labels[min(nz):max(nz)+1] if nz else [])]
     avg_age=float((au.age*au['Capacity (MW)']).sum()/au['Capacity (MW)'].sum()) if len(au) and au['Capacity (MW)'].sum() else None
-    # Unit by unit for the age chart: [age, MW, technology, plant, unit, planned retirement, status].
-    pr=pd.to_numeric(au['Planned retirement'],errors='coerce')
-    swarm=[[int(a),round(float(m),1),t,str(pl),str(un) if pd.notna(un) else '',int(r) if pd.notna(r) else None,str(st).lower()] for a,m,t,pl,un,r,st in zip(au.age,au['Capacity (MW)'].fillna(0),au.technology,au['Plant name'],au['Unit name'],pr,au['Status']) if m>0]
+    # Unit by unit for the age chart: [age, MW, technology, plant, unit, planned retirement, status, start year].
+    pr=pd.to_numeric(au['Planned retirement'],errors='coerce');sy=pd.to_numeric(au['Start year'],errors='coerce')
+    swarm=[[int(a),round(float(m),1),t,str(pl),str(un) if pd.notna(un) else '',int(r) if pd.notna(r) else None,str(st).lower(),int(y) if pd.notna(y) else None] for a,m,t,pl,un,r,st,y in zip(au.age,au['Capacity (MW)'].fillna(0),au.technology,au['Plant name'],au['Unit name'],pr,au['Status'],sy) if m>0]
     result['cards']=cards
     result['chartType']='profile';result['chart']=status_rows or [{'label':'—','value':0}]
     result['profile']={'country':c,'unit':u,'release':lp,'status':status_rows,'changes':change_rows,'changeSpan':span_text,

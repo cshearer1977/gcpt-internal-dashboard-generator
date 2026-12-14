@@ -855,28 +855,30 @@ function gridPlot(spec, x0, y0, w) {
   return { height: y - y0 + rowH, svg, hover };
 }
 
-// Unit by unit (beeswarm): each unit is a circle at its age, sized by capacity (area), coloured by
-// series (e.g. subcritical vs other). Circles are packed outwards from a centre line, largest first;
-// a crowded fleet shrinks every circle until the swarm fits spec.maxSwarmHeight.
+// Unit by unit (beeswarm): each unit is a circle at its start year, sized by capacity (area), in one
+// row per group (e.g. combustion technology) and coloured by series. Circles are packed outwards
+// from each row's centre line, largest first; a crowded fleet shrinks every circle until the
+// fullest row fits spec.maxRowHalf. spec.shadeBefore greys the years before a cut-off (with a label).
 function swarmPlot(spec, x0, y0, w) {
   const pts = spec.points || [];
   if (!pts.length) return { height: 40, svg: `<text class="t-axis" x="${x0}" y="${y0 + 24}">No units to show.</text>`, hover: { regions: [], band: () => ({ x: 0, y: 0, w: 0, h: 0 }) } };
-  const colors = spec.colors || {}, sizeRef = 1000, maxH = spec.maxSwarmHeight || 380;
-  const maxAge = Math.max(...pts.map((p) => p.x)), step = maxAge > 60 || w < 520 ? 10 : 5;
-  const xMax = Math.max(step * 3, Math.ceil((maxAge + 1) / step) * step);
-  const left = x0 + 10, pw = w - 20, xAt = (a) => left + (Math.max(0, a) / xMax) * pw;
-  // Ages are whole years. A large fleet (China, India) would stack into tall single-year columns, so
-  // its units are spread evenly across their year instead (still within it).
-  const ageX = pts.map((p) => p.x);
-  if (pts.length > 300) {
-    const byAge = new Map();
-    pts.forEach((p, i) => { if (!byAge.has(p.x)) byAge.set(p.x, []); byAge.get(p.x).push(i); });
-    byAge.forEach((idx, a) => idx.forEach((i, j) => { ageX[i] = a + ((j + 0.5) / idx.length - 0.5) * 0.9; }));
-  }
-  let rMax = Math.max(6, Math.min(16, w / 48)), placed = [], extent = 0;
-  for (let iter = 0; iter < 10; iter++) {
-    const k = rMax / Math.sqrt(sizeRef), bw = 2 * Math.max(rMax, k * Math.sqrt(Math.max(...pts.map((p) => p.mw)))) + 2, bins = new Map();
-    const items = pts.map((p, i) => ({ i, x: xAt(ageX[i]), r: Math.max(1.1, k * Math.sqrt(p.mw)) })).sort((a, b) => b.r - a.r || a.x - b.x);
+  const colors = spec.colors || {}, sizeRef = 1000, maxHalf = spec.maxRowHalf || 70;
+  const groups = (spec.swarmRows || ['']).filter((g) => pts.some((p) => (p.row ?? '') === g));
+  const labelW = groups.some(Boolean) ? Math.max(...groups.map((g) => textWidth(g, 16))) + 16 : 0;
+  const lo = Math.max(spec.xMin ?? -Infinity, Math.floor(Math.min(...pts.map((p) => p.x)) / 10) * 10), hi = (spec.xMax ?? Math.max(...pts.map((p) => p.x))) + 1;
+  const left = x0 + labelW + 8, pw = w - labelW - 16, xAt = (v) => left + ((Math.min(Math.max(v, lo), hi) - lo) / (hi - lo)) * pw;
+  // Years are whole numbers: a crowded row spreads its units across their year (still within it).
+  const xv = pts.map((p) => p.x);
+  groups.forEach((g) => {
+    const idx = pts.map((p, i) => ((p.row ?? '') === g ? i : -1)).filter((i) => i >= 0);
+    if (idx.length <= 150) return;
+    const byYear = new Map();
+    idx.forEach((i) => { const y = pts[i].x; if (!byYear.has(y)) byYear.set(y, []); byYear.get(y).push(i); });
+    byYear.forEach((list, y) => list.forEach((i, j) => { xv[i] = y + ((j + 0.5) / list.length - 0.5) * 0.9; }));
+  });
+  const pack = (k) => groups.map((g) => {
+    const items = pts.map((p, i) => ({ i, x: xAt(xv[i]), r: Math.max(1.1, k * Math.sqrt(p.mw)) })).filter((it) => (pts[it.i].row ?? '') === g).sort((a, b) => b.r - a.r || a.x - b.x);
+    const bw = 2 * Math.max(...items.map((it) => it.r)) + 2, bins = new Map();
     for (const it of items) {
       const b = Math.floor(it.x / bw), near = [];
       for (let d = -1; d <= 1; d++) for (const q of bins.get(b + d) || []) {
@@ -890,37 +892,60 @@ function swarmPlot(spec, x0, y0, w) {
       if (!bins.has(b)) bins.set(b, []);
       bins.get(b).push(it);
     }
-    placed = items;
-    extent = Math.max(...items.map((it) => Math.abs(it.y) + it.r));
-    if (2 * extent <= maxH || rMax <= 1.6) break;
-    rMax = Math.max(1.6, rMax * Math.max(0.55, Math.sqrt(maxH / (2 * extent)) * 0.98));
+    return items;
+  });
+  let rMax = Math.max(6, Math.min(14, w / 55)), rows = [];
+  for (let iter = 0; iter < 12; iter++) {
+    rows = pack(rMax / Math.sqrt(sizeRef));
+    const ext = Math.max(...rows.map((items) => Math.max(...items.map((it) => Math.abs(it.y) + it.r))));
+    if (ext <= maxHalf || rMax <= 1.6) break;
+    rMax = Math.max(1.6, rMax * Math.max(0.6, Math.sqrt(maxHalf / ext) * 0.98));
   }
   const k = rMax / Math.sqrt(sizeRef);
   // Size key: a few capacities drawn at the scale used.
   let svg = `<text class="t-axis" x="${x0}" y="${y0 + 18}" style="font-weight:600">Capacity (MW)</text>`;
   let kx = x0 + textWidth('Capacity (MW)', 16, 600) + 16;
-  const keyR = Math.max(...[100, 300, 600, 1000].map((v) => k * Math.sqrt(v)));
-  [100, 300, 600, 1000].forEach((v) => {
+  const keys = [100, 500, 1000], keyR = Math.max(...keys.map((v) => k * Math.sqrt(v)));
+  keys.forEach((v) => {
     const r = Math.max(1.1, k * Math.sqrt(v));
-    svg += `<circle cx="${r1(kx + r)}" cy="${r1(y0 + 13)}" r="${r1(r)}" fill="#8a8a8a" fill-opacity=".8"/>`;
+    svg += `<circle cx="${r1(kx + r)}" cy="${r1(y0 + 13)}" r="${r1(r)}" fill="none" stroke="#7a888d" stroke-width="1"/>`;
     svg += `<text class="t-axis" x="${r1(kx + 2 * r + 5)}" y="${y0 + 18}">${v.toLocaleString('en-US')}</text>`;
     kx += 2 * r + 5 + textWidth(v.toLocaleString('en-US'), 16) + 16;
   });
-  const top = y0 + Math.max(26, 13 + keyR) + 14, cy = top + extent + 4, bottom = cy + extent + 4;
-  for (let t = 0; t <= xMax; t += step) {
-    const x = xAt(t);
-    svg += `<line x1="${r1(x)}" x2="${r1(x)}" y1="${r1(top)}" y2="${r1(bottom)}" stroke="#d9dfe0" stroke-width="1"/>`;
-    svg += `<text class="t-axis" x="${r1(x)}" y="${r1(bottom + 20)}" text-anchor="middle">${t}</text>`;
+  const top = y0 + Math.max(26, 13 + keyR) + 16, mids = [];
+  let y = top;
+  rows.forEach((items) => { const e = Math.max(12, ...items.map((it) => Math.abs(it.y) + it.r)); mids.push(y + e + 6); y += 2 * e + 18; });
+  const bottom = y;
+  if (spec.shadeBefore && spec.shadeBefore.x > lo) {
+    const sx = xAt(spec.shadeBefore.x);
+    svg += `<rect x="${r1(left)}" y="${r1(top)}" width="${r1(sx - left)}" height="${r1(bottom - top)}" fill="#E9EDEE"/>`;
+    svg += `<line x1="${r1(sx)}" x2="${r1(sx)}" y1="${r1(top)}" y2="${r1(bottom)}" stroke="${INK}" stroke-width="1.2" stroke-dasharray="6 4"/>`;
+    if (spec.shadeBefore.label && textWidth(spec.shadeBefore.label, 14, 600) + 12 < sx - left) svg += `<text class="t-axis" x="${r1(left + 6)}" y="${r1(top + 16)}" style="font-size:14px;font-weight:600">${esc(spec.shadeBefore.label)}</text>`;
   }
-  svg += `<text class="t-axis" x="${r1(left + pw / 2)}" y="${r1(bottom + 48)}" text-anchor="middle" style="font-weight:600">${esc(spec.xTitle || 'Age (years)')}</text>`;
+  const step = pw / (hi - lo) * 10 < 34 ? 20 : 10;
+  for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) svg += `<text class="t-axis" x="${r1(xAt(t))}" y="${r1(bottom + 20)}" text-anchor="middle">${t}</text>`;
+  svg += `<line x1="${r1(left)}" x2="${r1(left + pw)}" y1="${r1(bottom)}" y2="${r1(bottom)}" stroke="#c2cacc"/>`;
+  svg += `<text class="t-axis" x="${r1(left + pw / 2)}" y="${r1(bottom + 46)}" text-anchor="middle" style="font-weight:600">${esc(spec.xTitle || 'Start year')}</text>`;
+  const placed = [];
+  rows.forEach((items, gi) => {
+    const cy = mids[gi];
+    svg += `<line x1="${r1(left)}" x2="${r1(left + pw)}" y1="${r1(cy)}" y2="${r1(cy)}" stroke="#d9dfe0"/>`;
+    if (groups[gi]) svg += `<text class="t-axis" x="${r1(x0 + labelW)}" y="${r1(cy + 5)}" text-anchor="end">${esc(groups[gi])}</text>`;
+    items.forEach((it) => placed.push({ ...it, cy: cy + it.y }));
+  });
+  // Series listed first in spec.series are drawn last (on top).
+  const order = Object.fromEntries((spec.series || []).map((n, i) => [n, -i]));
+  placed.sort((a, b) => (order[pts[a.i].series] ?? 0) - (order[pts[b.i].series] ?? 0));
   placed.forEach((it) => {
     const c = colors[pts[it.i].series] || PALETTE[0];
-    svg += `<circle cx="${r1(it.x)}" cy="${r1(cy + it.y)}" r="${r1(it.r)}" fill="${c}" fill-opacity=".85" stroke="${darken(c, 0.25)}" stroke-width="${it.r > 3 ? 0.8 : 0.4}"/>`;
+    svg += `<circle cx="${r1(it.x)}" cy="${r1(it.cy)}" r="${r1(it.r)}" fill="${c}" fill-opacity=".9" stroke="#fff" stroke-width="${it.r > 3 ? 0.6 : 0.3}"/>`;
   });
+  const pad = (it) => Math.max(it.r, 2.5);
+  const hits = placed.slice().sort((a, b) => b.r - a.r); // small circles last, so on top
   const hover = {
-    regions: placed.map((it) => ({ x: it.x - Math.max(it.r, 2.5), y: cy + it.y - Math.max(it.r, 2.5), w: 2 * Math.max(it.r, 2.5), h: 2 * Math.max(it.r, 2.5) })),
-    rowIndex: (i) => placed[i].i,
-    ring: (i) => ({ x: r1(placed[i].x), y: r1(cy + placed[i].y), r: r1(placed[i].r + 2) }),
+    regions: hits.map((it) => ({ x: it.x - pad(it), y: it.cy - pad(it), w: 2 * pad(it), h: 2 * pad(it) })),
+    rowIndex: (i) => hits[i].i,
+    ring: (i) => ({ x: r1(hits[i].x), y: r1(hits[i].cy), r: r1(hits[i].r + 2) }),
   };
   return { height: bottom + 56 - y0, svg, hover };
 }
