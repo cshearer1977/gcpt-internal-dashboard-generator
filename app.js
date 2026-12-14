@@ -1,5 +1,5 @@
-import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261213.144';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261213.144';
+import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261214.145';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261214.145';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -96,7 +96,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261213.144',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261214.145',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -539,8 +539,8 @@ function chartSpec(data){
     spec={...base,kind:'lines',timeSeries:true,rows:rowsR,seriesNoun:'Places',markers:data.markers||[],
       title:`Coal capacity left after planned retirements, ${span}`,subtitle:['{series}','Operating and mothballed capacity',share?'Share of today’s fleet':''],
       tooltip:(i,p)=>tooltipTable(rowsR[i].label,(p.activeSeries||series).filter(s=>rowsR[i].values[s]!=null).map(s=>({name:s,value:rowsR[i].values[s],color:p.colors?.[s]||'#7F142A'})),tipUnit)};
-    if(one)spec={...spec,colors:{[series[0]]:'#7F142A'},area:true,refLine:{label:share?'Today’s fleet (100%)':'Today’s fleet',color:'#6e8c91'},
-      legend:[{name:series[0],color:'#7F142A'},{name:'Today’s fleet',color:'#6e8c91',shape:'dash'},...(data.markers||[]).map(m=>({name:m.kind==='netzero'?'Net-zero target':'Coal phaseout pledge',color:m.kind==='netzero'?'#4A57A8':'#7F142A',shape:'line'}))]};
+    if(one)spec={...spec,colors:{[series[0]]:'#7F142A'},area:true,
+      legend:[{name:series[0],color:'#7F142A'},...(data.markers||[]).map(m=>({name:m.kind==='netzero'?'Net-zero target':'Coal phaseout pledge',color:m.kind==='netzero'?'#4A57A8':'#7F142A',shape:'line'}))]};
     const od=data.remainOverdue||{},odTotal=series.reduce((t,s)=>t+(Number(od[s])||0),0),[s0,s1]=data.remainSpread||[];
     note=['Today’s operating and mothballed fleet, less each unit’s planned retirement; units without one stay (no plant lifetime is assumed).',
       odTotal>0?(one?`${formatValue(odTotal)} GW already past its planned retirement year is spread evenly over the next five years, from ${s0}–${s1}.`
@@ -822,8 +822,8 @@ function profileSpecs(data){
     const notes=['Today’s operating and mothballed fleet, less each unit’s planned retirement. Units without a planned retirement stay; no plant lifetime is assumed.',
       P.overdue>0?`${formatValue(P.overdue)} ${u} already past its planned retirement year is spread evenly over the next five years, from ${rows[1]?.label}–${rows[5]?.label??rows.at(-1)?.label}.`:''].filter(Boolean).join(' ');
     specs.retire={...base('remaining'),kind:'lines',timeSeries:true,rows,series:['Still operating'],colors:{'Still operating':'#7F142A'},area:true,markers:P.markers,
-      refLine:{label:'Today’s fleet',color:'#6e8c91'},title:`Coal capacity left in ${c} after planned retirements, ${rows[0].label}–${last.label}`,subtitle:['Operating and mothballed capacity',u].join(' · '),
-      legend:[{name:'Still operating',color:'#7F142A'},{name:'Today’s fleet',color:'#6e8c91',shape:'dash'},...P.markers.map(m=>({name:m.kind==='netzero'?'Net-zero target':'Coal phaseout pledge',color:m.kind==='netzero'?'#4A57A8':'#7F142A',shape:'line'}))],
+      title:`Coal capacity left in ${c} after planned retirements, ${rows[0].label}–${last.label}`,subtitle:['Operating and mothballed capacity',u].join(' · '),
+      legend:[{name:'Still operating',color:'#7F142A'},...P.markers.map(m=>({name:m.kind==='netzero'?'Net-zero target':'Coal phaseout pledge',color:m.kind==='netzero'?'#4A57A8':'#7F142A',shape:'line'}))],
       tooltip:i=>tooltipTable(rows[i].label,[{name:'Still operating',value:rows[i].values['Still operating'],color:'#7F142A'},{name:'Retired by plan',value:rows[i].ref-rows[i].values['Still operating'],color:'#FE4F2D'}],u),source:src(notes)};}
   if(P.age.length){const rows=P.age;
     specs.age={...base('age'),kind:'stacked-v',rows,series:P.techs,toggle:true,toggleKey:`profile:${c}:age`,colorScheme:'tech',ageBands:true,xTitle:'Years',yTitle:u,
