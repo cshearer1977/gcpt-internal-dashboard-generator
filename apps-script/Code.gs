@@ -124,8 +124,12 @@ function publishDashboard(period, data) {
     const release = JSON.parse(Utilities.ungzip(blob).getDataAsString('UTF-8'));
     const expected = ['activity_by_year_data.csv', 'commitments.csv', 'dashboard_aggregates.csv',
       'run_summary.json', 'status_rank_data.csv', 'units_dashboard.csv'];
-    if (release.version !== 1 || Object.keys(release.files).length !== expected.length ||
-        !expected.every(name => typeof release.files[name] === 'string')) throw new Error();
+    // Pages added later publish their tables when present; older releases simply lack them.
+    const optional = ['capacity_factor_history.csv'];
+    const names = Object.keys(release.files || {});
+    if (release.version !== 1 || !expected.every(name => typeof release.files[name] === 'string') ||
+        names.some(name => !expected.includes(name) && !optional.includes(name)) ||
+        optional.some(name => name in release.files && typeof release.files[name] !== 'string')) throw new Error();
     summary = JSON.parse(release.files['run_summary.json']);
   } catch (_) {
     throw new Error('This file is not a supported dashboard release.');
