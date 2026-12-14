@@ -912,8 +912,10 @@ function swarmPlot(spec, x0, y0, w) {
     svg += `<text class="t-axis" x="${r1(kx + 2 * r + 5)}" y="${y0 + 18}">${v.toLocaleString('en-US')}</text>`;
     kx += 2 * r + 5 + textWidth(v.toLocaleString('en-US'), 16) + 16;
   });
+  // The shaded band's label gets its own strip above the first row, clear of the circles.
+  const strip = spec.shadeBefore?.label ? 26 : 0;
   const top = y0 + Math.max(26, 13 + keyR) + 16, mids = [];
-  let y = top;
+  let y = top + strip;
   rows.forEach((items) => { const e = Math.max(12, ...items.map((it) => Math.abs(it.y) + it.r)); mids.push(y + e + 6); y += 2 * e + 18; });
   const bottom = y;
   if (spec.shadeBefore && spec.shadeBefore.x > lo) {
@@ -1358,6 +1360,7 @@ function applyFigureOptions(spec) {
   const rem = remainderChoice(spec, o);
   if (rem === 'excl') spec = { ...spec, panels: spec.remainderPanels };
   else if (rem === 'both') spec = { ...spec, panels: spec.remainderBoth };
+  if (spec.withFlagAge && o.flagAge && Number(o.flagAge) !== spec.flagAge) spec = { ...spec, ...spec.withFlagAge(Number(o.flagAge)) };
   if (spec.ageBands && o.ageGroup) {
     const from = Number(o.ageGroup);
     spec = { ...spec, rows: collapseAges(spec.rows, from), ...(spec.panels ? { panels: spec.panels.map((p) => ({ ...p, rows: collapseAges(p.rows, from) })) } : {}) };
@@ -1408,6 +1411,8 @@ function figureControls(spec, prepared, figSvg = '') {
     : '';
   const remSel = spec.remainderPanels ? select('remainder', esc(spec.remainderLabel), [['total', 'Total'], ['excl', esc(spec.remainderExclLabel || 'Excluding')], ...(spec.remainderBoth ? [['both', 'Both']] : [])], remainderChoice(spec, o)) : '';
   const ageSel = spec.ageBands ? select('ageGroup', 'Group older plants', [['', 'No'], ['41', '41+'], ['51', '51+']], o.ageGroup || '') : '';
+  // Unit charts that flag units past an age (country profile): the age can be changed.
+  const flagSel = spec.flagAgeChoices ? select('flagAge', 'Highlight units aged', spec.flagAgeChoices.map((a) => [String(a), `${a}+ years`]), String(o.flagAge || spec.flagAge)) : '';
   const html = items.map(([key, label, on]) => `<label class="chart-check"><input type="checkbox" data-option="${key}"${on ? ' checked' : ''}> ${label}</label>${key === 'values' ? selects : ''}`).join('');
   // Colours: a preset for the figure, then any single series (opens the colour popover).
   let colourHtml = '';
@@ -1418,7 +1423,7 @@ function figureControls(spec, prepared, figSvg = '') {
       + `<div class="chart-colour-list">${names.map((n) => `<button type="button" data-colour-series="${esc(n)}" title="Change colour"><i style="background:${String(prepared.colors?.[n] ?? '#ccc').replace('hatch:', '')}"></i>${esc(prepared.seriesLabels?.[n] ?? n)}</button>`).join('')}</div>`
       + (cc.preset || Object.keys(cc.overrides || {}).length ? '<button type="button" class="chart-colour-reset">Reset colours</button>' : '') + '</div>';
   }
-  return { menu: remSel + ageSel + html + colourHtml, restore };
+  return { menu: remSel + ageSel + flagSel + html + colourHtml, restore };
 }
 
 // Automatic text and layout for a view, before any text the user typed.

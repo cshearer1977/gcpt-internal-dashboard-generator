@@ -1,5 +1,5 @@
-import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261214.149';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261214.149';
+import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261214.150';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261214.150';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -96,7 +96,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261214.149',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261214.150',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -830,20 +830,20 @@ function profileSpecs(data){
       legend:[{name:'Still operating',color:'#7F142A'},...P.markers.map(m=>({name:m.kind==='netzero'?'Net-zero target':'Coal phaseout pledge',color:m.kind==='netzero'?'#4A57A8':'#7F142A',shape:'line'}))],
       tooltip:i=>tooltipTable(rows[i].label,[{name:'Still operating',value:rows[i].values['Still operating'],color:'#7F142A'},{name:'Retired by plan',value:rows[i].ref-rows[i].values['Still operating'],color:'#FE4F2D'}],u),source:src(notes)};}
   // Age: unit by unit, by start year (circle area = capacity), a row per combustion technology.
-  // Red flags units 35+ years old with no planned retirement (35 years is the average age at which
-  // coal plants have retired globally); planned retirements in teal; the rest in light grey.
-  // Older releases without unit rows keep the bars.
-  if(P.swarm?.length){const now=Number(String(P.release).slice(-4))||new Date().getFullYear(),AGE=35;
-    const F='35+ years, no planned retirement',PL='Planned retirement',Y='Under 35 years, no planned retirement';
+  // Red flags units past an age (35 years by default, the average age at which coal plants have
+  // retired globally; Options can change it) with no planned retirement; planned retirements in
+  // teal; the rest in light grey. Older releases without unit rows keep the bars.
+  if(P.swarm?.length){const now=Number(String(P.release).slice(-4))||new Date().getFullYear();
     const rowOf=t=>({subcritical:'Subcritical',supercritical:'Supercritical','ultra-supercritical':'Ultra-supercritical'}[t]||'Other / unknown');
-    const pts=P.swarm.map(([age,mw,tech,plant,unit,plan,status,start])=>({x:start??(now-age),age,mw,row:rowOf(tech),series:plan!=null?PL:age>=AGE?F:Y,tech,plant,unit,plan,status}));
-    const flag=pts.filter(p=>p.series===F),gw=v=>formatValue(v/1000),flagMw=flag.reduce((t,p)=>t+p.mw,0),nPlan=pts.filter(p=>p.series===PL).length;
-    const cols={[F]:'#7F142A',[PL]:'#6E8C91',[Y]:'#C9CFD1'};
-    specs.age={...base('age'),kind:'swarm',points:pts,swarmRows:['Subcritical','Supercritical','Ultra-supercritical','Other / unknown'],series:[F,PL,Y],legendFromSeries:true,colors:cols,
-      xTitle:'Start year',xMin:1950,xMax:now,shadeBefore:{x:now-AGE+0.5,label:`${AGE}+ years old`},maxRowHalf:70,
+    const units=P.swarm.map(([age,mw,tech,plant,unit,plan,status,start])=>({x:start??(now-age),age,mw,row:rowOf(tech),tech,plant,unit,plan,status}));
+    const flagged=age=>{const F=`${age}+ years, no planned retirement`,PL='Planned retirement',Y=`Under ${age} years, no planned retirement`;
+      const points=units.map(p=>({...p,series:p.plan!=null?PL:p.age>=age?F:Y})),flag=points.filter(p=>p.series===F),flagMw=flag.reduce((t,p)=>t+p.mw,0),nPlan=points.filter(p=>p.series===PL).length;
+      return {points,series:[F,PL,Y],colors:{[F]:'#7F142A',[PL]:'#6E8C91',[Y]:'#C9CFD1'},shadeBefore:{x:now-age+0.5,label:`${age}+ years old`},
+        source:src([`${flag.length.toLocaleString('en-US')} of ${points.length.toLocaleString('en-US')} units (${formatValue(flagMw/1000)} GW) are ${age} or more years old with no planned retirement; ${nPlan.toLocaleString('en-US')} have a planned retirement.`,'35 years is the average age at which coal plants have retired globally.',points.some(p=>p.x<1950)?'Units that started before 1950 are shown at 1950.':''].filter(Boolean).join(' '))};};
+    specs.age={...base('age'),kind:'swarm',...flagged(35),flagAge:35,flagAgeChoices:[20,25,30,35,40,45,50],withFlagAge:flagged,
+      swarmRows:['Subcritical','Supercritical','Ultra-supercritical','Other / unknown'],legendFromSeries:true,xTitle:'Start year',xMin:1950,xMax:now,maxRowHalf:70,
       title:`Coal units in ${c} by age and technology`,subtitle:'Operating and mothballed units by start year and combustion technology; circle area reflects unit capacity',
-      tooltip:i=>{const p=pts[i];return `<strong>${h(p.plant)}${p.unit?` · ${h(p.unit)}`:''}</strong>`+[['Capacity',`${formatValue(p.mw)} MW`],['Start year',`${p.x} (${p.age} years)`],['Technology',capitalizeWord(p.tech)],['Planned retirement',p.plan??'None'],...(p.status==='mothballed'?[['Status','Mothballed']]:[])].map(([k,v])=>`<div class="tip-row"><i style="background:${k==='Planned retirement'?cols[p.series]:'transparent'};${k==='Planned retirement'?'':'outline:0'}"></i><span>${k}</span><b>${h(v)}</b></div>`).join('');},
-      source:src([`${flag.length.toLocaleString('en-US')} of ${pts.length.toLocaleString('en-US')} units (${gw(flagMw)} GW) are ${AGE} or more years old with no planned retirement; ${nPlan.toLocaleString('en-US')} have a planned retirement.`,`${AGE} years is the average age at which coal plants have retired globally.`,pts.some(p=>p.x<1950)?'Units that started before 1950 are shown at 1950.':''].filter(Boolean).join(' '))};}
+      tooltip:(i,ps)=>{const p=(ps?.points||units)[i],sw=ps?.colors?.[p.series]||'transparent';return `<strong>${h(p.plant)}${p.unit?` · ${h(p.unit)}`:''}</strong>`+[['Capacity',`${formatValue(p.mw)} MW`],['Start year',`${p.x} (${p.age} years)`],['Technology',capitalizeWord(p.tech)],['Planned retirement',p.plan??'None'],...(p.status==='mothballed'?[['Status','Mothballed']]:[])].map(([k,v])=>`<div class="tip-row"><i style="background:${k==='Planned retirement'?sw:'transparent'};${k==='Planned retirement'?'':'outline:0'}"></i><span>${k}</span><b>${h(v)}</b></div>`).join('');}};}
   else if(P.age.length){const rows=P.age;
     specs.age={...base('age'),kind:'stacked-v',rows,series:P.techs,toggle:true,toggleKey:`profile:${c}:age`,colorScheme:'tech',ageBands:true,xTitle:'Years',yTitle:u,
       title:`Age of operating coal plants in ${c}`,subtitle:['Operating and mothballed capacity by plant age and combustion technology',u].join(' · '),
