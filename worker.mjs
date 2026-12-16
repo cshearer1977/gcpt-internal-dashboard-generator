@@ -829,6 +829,14 @@ elif view=='age':
         technologies=['subcritical','supercritical','ultra-supercritical','unknown','IGCC']
         # Every region shares one technology list, so all panels use the same colours.
         extras=sorted({x for u in selected_units.values() for x in u.technology.dropna().unique()}-set(technologies));technologies+=extras
+    # Units by start year (the default): one place, unit by unit, as in the country profile. Releases
+    # published without the unit fields, or several places, fall back to the capacity bars.
+    if split=='units' and len(geos)==1:
+        u0=selected_units[geos[0]]
+        if all(c in u0.columns for c in ['Plant name','Unit name','Start year','Planned retirement']):
+            pr=pd.to_numeric(u0['Planned retirement'],errors='coerce');sy=pd.to_numeric(u0['Start year'],errors='coerce')
+            result['ageUnits']=[[int(a),round(float(m),1),t,str(pl),str(un) if pd.notna(un) else '',int(r) if pd.notna(r) else None,str(st).lower(),int(y) if pd.notna(y) else None] for a,m,t,pl,un,r,st,y in zip(u0.age,u0['Capacity (MW)'].fillna(0),u0.technology,u0['Plant name'],u0['Unit name'],pr,u0['Status'],sy) if m>0]
+            result['ageUnitsPlace']=geos[0]
     series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
     if metric=='capacity_mw' and capacity_unit=='gw':series_unit='GW'
     def age_table(u):
