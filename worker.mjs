@@ -189,12 +189,39 @@ def selected(analysis):
     return agg[(agg.analysis==analysis)&(agg.geography==geo)&(agg.metric==metric)&(agg.plant_type==pt)]
 result={'cards':[],'chart':[],'columns':[],'rows':[]}
 if view=='overview':
-    latest=selected('status'); latest=latest[latest.period==summary['latest_period']]
-    focus=latest[latest.category.isin(['operating','construction','Active pipeline','retired'])]
-    result['cards']=[card('Units in latest GCPT',f"{summary['latest_rows']:,}"),card('Regions',f"{summary['geography_count']:,}"),card('QA', 'Passed' if summary['publish_ready'] else 'Review'),card('New unit IDs',f"{summary['new_ids']:,}")]
-    result['chart']=[{'label':str(r.category).title(),'value':r.value} for r in focus.itertuples()]
-    qa=pd.DataFrame(summary['qa'])
-    result['columns']=[{'key':'test','label':'QA check'},{'key':'actual','label':'Actual'},{'key':'expected','label':'Expected'},{'key':'status','label':'Status'}];result['rows']=records(qa)
+    # What's in this release: global capacity by status now and at the previous release, the period's
+    # status changes for the world, China and India, and the countries that moved most. The build
+    # checks (summary['qa']) go along for the publisher's screen only.
+    import os
+    # H2 (January) releases compare with the year before (H2 to H2, as GEM reports annually); H1
+    # (July) releases with the half-year before.
+    lp=summary['latest_period'];year_before=f"H2 {int(lp[3:])-1}" if lp.startswith('H2 ') else ''
+    annual=bool(year_before) and year_before in summary['historical_periods']
+    prev=year_before if annual else (summary['historical_periods'] or [lp])[-1]
+    st=agg[(agg.analysis=='status')&(agg.metric=='capacity_mw')&(agg.plant_type=='All')]
+    st_now=st[st.period==lp].set_index(['geography','category'])['value'];st_prev=st[st.period==prev].set_index(['geography','category'])['value']
+    val=lambda ser,g,c:float(ser.get((g,c),0.0))
+    gw=lambda v:f"{v/1000:,.1f} GW" if abs(v)<10000 else f"{v/1000:,.0f} GW"
+    sign=lambda v:('+' if v>0 else '−' if v<0 else '±')+gw(abs(v))
+    heads=[('operating','Operating'),('construction','Construction'),('Pre-construction','Pre-construction'),('retired','Retired (since 2000)')]
+    result['cards']=[card(f"{l} · {sign(val(st_now,'Global',c)-val(st_prev,'Global',c))} since {prev}",gw(val(st_now,'Global',c))) for c,l in heads]
+    ch=agg[(agg.analysis==('annual_change' if annual else 'change'))&(agg.metric=='capacity_mw')&(agg.plant_type=='All')&(agg.period==(lp[3:] if annual else lp))].set_index(['geography','category'])['value']
+    cats=[('Proposed (new or revived)','Proposed'),('Started construction','Construction'),('Started operating','Operating'),('Retired','Retired'),('Shelved','Shelved'),('Cancelled','Cancelled')]
+    places=[g for g in ['Global','China','India'] if (g,'operating') in st_now.index or g=='Global']
+    result['overviewChanges']=[{'label':l,'values':{g:round(abs(float(ch.get((g,c),0.0)))/1000,2) for g in places},'unit':'GW'} for c,l in cats]
+    result['overviewPlaces']=places
+    countries=sorted(set(units['Country/Area'].dropna().astype(str)))
+    movers=[]
+    for c,l in [('operating','Operating'),('construction','Construction'),('Pre-construction','Pre-construction')]:
+        d=[(g,val(st_prev,g,c),val(st_now,g,c)) for g in countries]
+        d=[(g,a_,b_,b_-a_) for g,a_,b_ in d if abs(b_-a_)>=50]  # at least 50 MW
+        up=sorted([x for x in d if x[3]>0],key=lambda x:-x[3])[:5];down=sorted([x for x in d if x[3]<0],key=lambda x:x[3])[:5]
+        movers+=[{'status':l,'country':g,'previous':round(a_/1000,2),'latest':round(b_/1000,2),'change':round(x/1000,2)} for g,a_,b_,x in up+down]
+    result['columns']=[{'key':'status','label':'Status'},{'key':'country','label':'Country/area'},{'key':'previous','label':f'{prev} (GW)','numeric':True},{'key':'latest','label':f'{lp} (GW)','numeric':True},{'key':'change','label':'Change (GW)','numeric':True}]
+    result['rows']=movers
+    result['overviewMeta']={'latest':lp,'previous':prev,'annual':annual,'built':summary.get('generated_at_utc'),'gcpt':os.path.basename(str(summary.get('gcpt_source') or '')) if summary.get('gcpt_source') else '','units':int(summary.get('latest_rows') or len(units)),'countries':len(countries)}
+    result['qa']=summary.get('qa') or [];result['publishReady']=bool(summary.get('publish_ready'))
+    result['chartType']='overview'
 elif view=='half_totals':
     status=q['status'];frequency=q.get('frequency','half_year');capacity_unit=q.get('capacity_unit','mw');geos=q.get('geographies') or [geo];ordered=summary['historical_periods']+[summary['latest_period']]
     start=q.get('start_period',ordered[0]);end=q.get('end_period',ordered[-1])

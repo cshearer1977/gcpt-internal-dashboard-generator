@@ -1,5 +1,5 @@
-import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261216.157';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261216.157';
+import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261216.161';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261216.161';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -19,13 +19,13 @@ let builtEmber = null; // Ember coal generation and emissions from step 1, for t
 const pending = new Map();
 
 const views = [
-  ['overview','Overview'],['profile','Country profile'],['units','Units'],['half_totals','Status trends'],['status_changes','Status changes'],['status_today','Status today'],['permits','Permits'],
+  ['overview','This release'],['profile','Country profile'],['units','Units'],['half_totals','Status trends'],['status_changes','Status changes'],['status_today','Status today'],['permits','Permits'],
   ['operating_history','Operating capacity'],['utilisation','Capacity factor & emissions'],['additions_retirements','Additions & retirements'],['planned_retirements','Planned retirements'],['commitments','Closure commitments'],
   ['country_compare','Changes by country'],['status_rank','Country rankings'],
   ['activity','Activity by year'],['age','Plant age profile'],['status_all','Countries by status'],['changes_all','Countries by changes'],['summary','Summary tables']
 ];
 const descriptions = {
-  overview:'QA results and a snapshot of the newly generated dashboard.',
+  overview:'What’s in this release: global capacity by status and how it changed since the last release, this period’s status changes, the countries that moved most, and where to look next.',
   summary:'Step 3: GEM’s published summary tables, built from the same GCPT as this dashboard and checked against it. Preview each table, download them all as Excel, then write them to their Google Sheets.',
   units:'Every unit in the release, with its status each half-year and the change it made in a chosen period. Filter, sort, open a unit’s history, or download the rows as a CSV.',
   profile:'One country at a glance: key numbers, capacity by status, the latest year’s status changes, planned retirements and pledges, and the age of the fleet. Download it all as a PDF brief.',
@@ -98,7 +98,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261216.157',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261216.161',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -222,8 +222,8 @@ function setView(view){
   const isMultiRegion=['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','commitments'].includes(view);
   $('#multi-geography-wrap').hidden=!isMultiRegion;
   $('#permit-scope-filter-wrap').hidden=view!=='permits';$('#permit-show-filter-wrap').hidden=view!=='permits';
-  $('#metric-filter-wrap').hidden=['commitments','utilisation','profile','units','summary'].includes(view);$('#country-filter-wrap').hidden=view!=='profile';if(view==='profile')fillProfileCountries();$('#util-show-filter-wrap').hidden=view!=='utilisation';$('#commit-show-filter-wrap').hidden=view!=='commitments';syncCommitFilters(view);
-  $('#geography-filter-wrap').hidden=isMultiRegion||['country_compare','status_rank','activity','status_all','changes_all','permits','profile','summary'].includes(view);
+  $('#metric-filter-wrap').hidden=['commitments','utilisation','profile','units','summary','overview'].includes(view);$('#country-filter-wrap').hidden=view!=='profile';if(view==='profile')fillProfileCountries();$('#util-show-filter-wrap').hidden=view!=='utilisation';$('#commit-show-filter-wrap').hidden=view!=='commitments';syncCommitFilters(view);
+  $('#geography-filter-wrap').hidden=isMultiRegion||['country_compare','status_rank','activity','status_all','changes_all','permits','profile','summary','overview'].includes(view);
   $('#period-filter-label').textContent=['country_compare','status_rank'].includes(view)?'Period 1':'Period';
   $('#period-filter-wrap').hidden=['overview','profile','half_totals','status_changes','status_today','status_all','changes_all','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(view);
   $('#period-filter-wrap').hidden=$('#period-filter-wrap').hidden||view==='activity'||view==='units'||view==='summary';
@@ -310,7 +310,7 @@ function fillActivityPicker(){
 function syncActivitySummary(){const s=$('#activity-cats-summary');if(!s)return;const n=(activityCats||ACTIVITY_DEFAULT).length;s.textContent=!activityCats?'Default (8 changes)':n?`${n} change${n===1?'':'s'}`:'None selected';}
 // Closure commitments: Values applies to Today's fleet; the US pledge checkbox appears only while the
 // tracker has US phaseout pledges (it goes away by itself if they leave the data).
-function syncCommitFilters(view=activeView){const on=view==='commitments';$('#commit-values-filter-wrap').hidden=!on||$('#filter-commit-show').value!=='today';$('#commit-us-filter-wrap').hidden=!on||!metadata?.us_phaseout;$('#commit-construction-filter-wrap').hidden=!on;{const g=on?selectedGeographies():[];$('#commit-other-filter-wrap').hidden=!(g.includes('Global')&&g.length>1);}$('#plant-type-filter-wrap').hidden=on||['utilisation','profile','summary'].includes(view);}
+function syncCommitFilters(view=activeView){const on=view==='commitments';$('#commit-values-filter-wrap').hidden=!on||$('#filter-commit-show').value!=='today';$('#commit-us-filter-wrap').hidden=!on||!metadata?.us_phaseout;$('#commit-construction-filter-wrap').hidden=!on;{const g=on?selectedGeographies():[];$('#commit-other-filter-wrap').hidden=!(g.includes('Global')&&g.length>1);}$('#plant-type-filter-wrap').hidden=on||['utilisation','profile','summary','overview'].includes(view);}
 $('#filter-commit-show').addEventListener('change',()=>syncCommitFilters());
 // Permits: Ranking or Over time applies to provinces and states.
 $('#filter-permit-scope').addEventListener('change',()=>{if(activeView==='permits')$('#permit-layout-filter-wrap').hidden=$('#filter-permit-scope').value==='countries';});
@@ -332,8 +332,10 @@ async function renderView(){
 
 function draw(data){
   lastViewData=data;
+  document.getElementById('overview-head')?.remove();document.getElementById('overview-extra')?.remove();
   if(data.chartType==='units'){drawUnits(data);return;}
   if(data.chartType==='summary'){drawSummary(data);return;}
+  if(data.chartType==='overview'){lastViewData=data;drawOverview(data);return;}
   // The internal site disables Download CSV while a view is calculating; re-enable it once there are rows.
   $('#download-view').disabled=!data?.rows?.length;
   if(data.error){$('#summary-cards').replaceChildren();$('#chart-panel').innerHTML=`<div class="empty-state">${data.error}</div>`;$('#table-panel').innerHTML='';return;}
@@ -1031,6 +1033,38 @@ function drawSummary(data){
   panel.querySelector('.sum-write-all')?.addEventListener('click',()=>write(T.map((_,i)=>i)));
   panel.querySelector('.sum-write-one')?.addEventListener('click',e=>write([+e.currentTarget.dataset.i]));
   if(summaryUI.log.backup)panel.querySelector('.units-summary').insertAdjacentHTML('afterend',`<p class="sum-note">Backups of the previous tables: <a href="${h(summaryUI.log.backup)}" target="_blank" rel="noopener">backup spreadsheet</a>.</p>`);
+}
+// Overview, "What's in this release": the release and its source, global capacity by status with the
+// change since the previous release (cards), this period's status changes for the world, China and
+// India (chart), the countries that moved most (table) and where to go next. The build checks show
+// only while building and publishing (not on a shared dashboard link).
+const OVERVIEW_GUIDE=[['profile','One country at a glance, with a PDF brief'],['units','Find specific plants and units, and their status history'],['half_totals','A status over time, for any place'],['status_changes','What changed each half-year or year'],['additions_retirements','Capacity added and retired each year'],['planned_retirements','Planned retirements and the capacity left after them'],['commitments','Closure commitments for today’s fleet'],['age','How old the fleet is, unit by unit'],['utilisation','Capacity factors and CO₂ since 2000'],['summary','GEM’s published summary statistics']];
+function drawOverview(data){
+  const h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  $('#download-view').disabled=!data?.rows?.length;
+  drawCards(data);
+  const M=data.overviewMeta||{},places=data.overviewPlaces||['Global'],built=M.built?new Date(M.built):null;
+  const when=built&&!isNaN(built)?built.toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}):'';
+  const label=releaseLabel(M.latest||metadata.latest_period);
+  const spec={kind:'grouped',rows:data.overviewChanges||[],series:places,colors:seriesColors(places),unit:'GW',legendFromSeries:true,
+    title:`What changed in ${M.annual?String(M.latest).slice(3):M.latest} (since ${M.previous})`,subtitle:`Coal power capacity newly proposed or revived, starting construction, starting operation, retired, shelved or cancelled · GW`,
+    source:`Source: Global Energy Monitor, Global Coal Plant Tracker, ${label}. Global includes China and India.`,
+    editKey:`overview:changes:${M.annual?'year':'half'}`,filename:`gcpt-overview-changes-${String(M.latest).replace(' ','-').toLowerCase()}`,
+    tooltip:(i,p)=>tooltipTable({Proposed:'Newly proposed or revived',Construction:'Started construction',Operating:'Started operating'}[p.rows[i].label]||p.rows[i].label,(p.activeSeries||places).map(g=>({name:g,value:p.rows[i].values[g],color:p.colors[g]})),'GW')};
+  renderChart($('#chart-panel'),spec);
+  $('#table-panel').hidden=false;
+  drawTable(data.columns||[],data.rows||[]);
+  const tp=$('#table-panel'),title=tp.querySelector('h3');if(title)title.textContent=`Biggest movers since ${M.previous}`;
+  // The release band sits above the cards; where to go next and the build checks below the panels.
+  $('#summary-cards').insertAdjacentHTML('beforebegin',`<div id="overview-head" class="units-source"><b>GCPT ${h(label)} release</b> (data to ${h(M.latest)})${when?` · dashboard built ${h(when)}`:''}${M.gcpt?` · from ${h(M.gcpt)}`:''} · ${Number(M.units||0).toLocaleString('en-US')} units in ${Number(M.countries||0).toLocaleString('en-US')} countries and areas</div>`);
+  document.querySelector('.visual-grid').insertAdjacentHTML('afterend','<div id="overview-extra"></div>');const ex=$('#overview-extra');
+  const available=new Set([...document.querySelectorAll('.nav-button')].map(b=>b.dataset.view));
+  const guide=OVERVIEW_GUIDE.filter(([id])=>available.has(id)).map(([id,what])=>`<li><button type="button" data-go="${id}">${h(views.find(v=>v[0]===id)?.[1]||id)}</button><span>${h(what)}</span></li>`).join('');
+  ex.insertAdjacentHTML('beforeend',`<div class="overview-guide"><h3>Where to go next</h3><ul>${guide}</ul></div>`);
+  ex.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.go)));
+  const showBuild=typeof editing==='undefined'||editing;
+  if(showBuild&&data.qa?.length){const fails=data.qa.filter(q=>q.status==='FAIL').length;
+    ex.insertAdjacentHTML('beforeend',`<details class="overview-build"${fails?' open':''}><summary>Build checks: ${fails?`${fails} failed, so this can’t be published`:'all passed'} <span class="muted">(shown while building only)</span></summary><table><thead><tr><th>Check</th><th>Actual</th><th>Expected</th><th>Status</th></tr></thead><tbody>${data.qa.map(q=>`<tr><td>${h(q.test)}</td><td>${h(q.actual)}</td><td>${h(q.expected)}</td><td>${h(q.status)}</td></tr>`).join('')}</tbody></table></details>`);}
 }
 function drawTable(columns,rows){const panel=$('#table-panel');if(!rows.length){panel.innerHTML='<div class="empty-state">No rows match this selection.</div>';return;}const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const heading=activeView==='status_rank'?'Country rankings':'Data table';panel.innerHTML=`<h3>${escape(heading)}</h3><table><thead><tr>`+columns.map(c=>`<th>${escape(c.label)}</th>`).join('')+'</tr></thead><tbody>'+rows.map(row=>(row._summary?'<tr class="summary-row">':'<tr>')+columns.map(c=>{const value=row[c.key],display=c.numeric?(value==null||value===''?'':formatNumber(value)):activeView==='status_all'&&c.key==='category'?statusLabel(value):(value??'');return `<td>${escape(display)}</td>`;}).join('')+'</tr>').join('')+'</tbody></table>';}
 

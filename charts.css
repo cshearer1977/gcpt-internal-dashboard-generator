@@ -286,3 +286,14 @@ button.region-group-title[aria-expanded="true"]::before { content: "▾ "; }
 .sum-sheet td:first-child { background: #f2f2eb; position: static; }
 .sum-sheet .num { text-align: right; font-variant-numeric: tabular-nums; }
 .sum-sheet tr.total td { background: #004a63; color: #f2f2eb; font-weight: 700; }
+
+/* Overview, "This release": where to go next, and the build checks (publisher's screen only). */
+#overview-extra { margin-top: 22px; }
+.overview-guide { margin-top: 0; }
+.overview-guide ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.overview-guide li { display: grid; grid-template-columns: 190px 1fr; align-items: baseline; gap: 10px; font-size: .9rem; color: #5b6b70; }
+.overview-guide button { justify-self: start; border: 0; background: none; padding: 0; color: #016b83; font: inherit; font-weight: 700; cursor: pointer; text-align: left; }
+.overview-guide button:hover { text-decoration: underline; }
+.overview-build { margin-top: 20px; font-size: .86rem; }
+.overview-build summary { cursor: pointer; font-weight: 700; color: #3a4a50; }
+.overview-build table { margin-top: 8px; }

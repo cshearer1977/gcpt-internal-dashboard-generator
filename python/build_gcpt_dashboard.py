@@ -403,12 +403,22 @@ def status_history_checks(history: pd.DataFrame, latest: pd.DataFrame, latest_pe
             add(row, "GCPT unit is absent from the status changes file", f"History through {previous_period}", "None", severity)
             continue
 
-        if retired_observed and not pd.isna(retired_year) and int(retired_year) not in retired_years:
+        # A recorded change to retired (or, below, to operating) should agree with the GCPT's status
+        # and have a year: a blank year or a different status today is flagged too.
+        if retired_observed and status_now != "retired":
+            add(row, "Status change to retired, but GCPT status is not retired", "Status retired", f"{', '.join(retired_observed)}; status now {row['Status']}")
+        if retired_observed and status_now == "retired" and pd.isna(retired_year):
+            add(row, "Status change to retired, but no Retired year", ", ".join(sorted({f'H1 {y} or H2 {y}' for y in retired_years})), ", ".join(retired_observed))
+        elif retired_observed and not pd.isna(retired_year) and int(retired_year) not in retired_years:
             add(row, "Retirement status change does not match Retired year", expected_halves(retired_year), ", ".join(retired_observed))
         elif status_now == "retired" and not pd.isna(retired_year) and first_change_year <= int(retired_year) <= latest_release_year and not retired_observed:
             add(row, "No recorded status change to retired", expected_halves(retired_year), "None")
 
-        if operating_observed and not pd.isna(start_year) and int(start_year) not in operating_years:
+        if operating_observed and status_now not in {"operating", "mothballed", "retired"}:
+            add(row, "Status change to operating, but GCPT status is not operating, mothballed or retired", "Status operating", f"{', '.join(operating_observed)}; status now {row['Status']}")
+        if operating_observed and pd.isna(start_year):
+            add(row, "Status change to operating, but no Start year", ", ".join(sorted({f'H1 {y} or H2 {y}' for y in operating_years})), ", ".join(operating_observed))
+        elif operating_observed and not pd.isna(start_year) and int(start_year) not in operating_years:
             add(row, "Operating status change does not match Start year", expected_halves(start_year), ", ".join(operating_observed))
         elif status_now in {"operating", "mothballed", "retired"} and not pd.isna(start_year) and first_change_year <= int(start_year) <= latest_release_year and not operating_observed:
             add(row, "No recorded initial status change to operating", expected_halves(start_year), "None")

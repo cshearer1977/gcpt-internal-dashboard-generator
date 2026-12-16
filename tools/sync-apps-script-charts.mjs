@@ -276,6 +276,13 @@ if (!assets.workerSource.includes("q.get('activity_categories')")) throw new Err
     if (ws.split(unitAnchor).length !== 2) throw new Error('Could not find the hosted release unit export.');
     ws = ws.replace(unitAnchor, summaryInput + unitAnchor);
   }
+  // Overview ("What's in this release") runs in the hosted worker as in worker.mjs.
+  {
+    const os_ = worker.indexOf("if view=='overview':\n"), oe = worker.indexOf("elif view=='half_totals':", os_);
+    const hs = ws.indexOf("if view=='overview':\n"), he = ws.indexOf("elif view=='half_totals':", hs);
+    if ([os_, oe, hs, he].some((i) => i < 0)) throw new Error('Could not find the overview block.');
+    ws = ws.slice(0, hs) + worker.slice(os_, oe) + ws.slice(he);
+  }
   // The Units view block runs in the hosted worker as in worker.mjs.
   {
     const us = worker.indexOf("elif view=='units':"), ue = worker.indexOf('    # END UNITS VIEW\n', us) + '    # END UNITS VIEW\n'.length;
@@ -301,7 +308,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.16.157');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.16.161');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');
