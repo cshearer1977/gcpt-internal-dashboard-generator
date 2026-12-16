@@ -4695,6 +4695,8 @@ function drawUnits(data){
   const nameOf=k=>k==='-'?'XXX':word[k];
   // Periods to compare: years (H2 to H2, as on Status changes) and every half-year.
   const pairs=[];periods.forEach((p,i)=>{if(p.startsWith('H2 ')){const j=periods.lastIndexOf(`H2 ${Number(p.slice(3))-1}`);if(j>=0)pairs.push([j,i,`${p.slice(3)} (H2 ${Number(p.slice(3))-1} to H2 ${p.slice(3)})`]);}});
+  // An H1 release still has a current-year annual value: H2 of the previous year to that H1.
+  const latest=periods.at(-1);if(latest?.startsWith('H1 ')){const year=Number(latest.slice(3)),j=periods.lastIndexOf(`H2 ${year-1}`);if(j>=0)pairs.push([j,periods.length-1,`${year} (H2 ${year-1} to ${latest})`]);}
   const halves=periods.slice(1).map((p,k)=>[k,k+1,`${periods[k]} to ${p}`]);
   const allPairs=[...pairs.reverse(),...halves.reverse()];
   if(!unitsUI.period||!allPairs.some(x=>x[2]===unitsUI.period))unitsUI.period=allPairs[0]?.[2]||'';
