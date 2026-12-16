@@ -20,29 +20,186 @@ function canPublish_(properties) {
   return Boolean(email && allowed.includes(email));
 }
 
-function getDashboardState() {
-  const properties = PropertiesService.getScriptProperties();
-  const folder = properties.getProperty('GCPT_RELEASE_FOLDER_ID');
-  const pointer = JSON.parse(properties.getProperty('GCPT_LATEST_RELEASE') || 'null');
-  const canPublish = Boolean(folder && canPublish_(properties));
-  if (!folder || !pointer || pointer.folder !== folder) return {canPublish, release: null};
+// Releases: every publish is a file in the release folder ("GCPT H2 2026 <time>.json.gz"); nothing is
+// overwritten. Each file's Drive appProperties record its period, who published it and its status:
+// "official" (the PM's chosen version for a period, one at a time), "replaced" (an official version
+// superseded by a corrected one) or none (a draft). Colleagues see the official versions and the most
+// recent publish; publishers see everything. The dashboard opens the latest official version.
+const RELEASE_FILE = /^GCPT (H[12] \d{4}) (.+)\.json\.gz$/;
 
+function releaseLabel_(period) {
+  const m = /^H([12]) (\d{4})$/.exec(String(period));
+  return m ? (m[1] === '1' ? 'July ' + m[2] : 'January ' + (Number(m[2]) + 1)) : String(period);
+}
+function periodOrder_(period) {
+  const m = /^H([12]) (\d{4})$/.exec(String(period));
+  return m ? Number(m[2]) * 2 + Number(m[1]) : 0;
+}
+function userEmail_() { return Session.getActiveUser().getEmail().trim().toLowerCase(); }
+
+// Release names carry the publish time with ':' replaced by '-' (2026-12-16T10-20-30.123Z).
+function fileTime_(text) {
+  const m = /^(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d(?:\.\d+)?Z)$/.exec(text);
+  return m ? m[1] + ':' + m[2] + ':' + m[3] : '';
+}
+
+function releaseRegister_(properties) {
+  const folder = properties.getProperty('GCPT_RELEASE_FOLDER_ID');
+  if (!folder) return {folder: null, all: [], latest: null, official: []};
+  const all = [];
+  let pageToken;
+  do {
+    const page = Drive.Files.list({
+      q: "'" + folder + "' in parents and trashed = false", pageSize: 200, pageToken,
+      fields: 'nextPageToken, files(id, name, createdTime, appProperties)',
+      supportsAllDrives: true, includeItemsFromAllDrives: true,
+    });
+    (page.files || []).forEach(f => {
+      const m = RELEASE_FILE.exec(f.name || '');
+      if (!m) return;
+      const a = f.appProperties || {};
+      all.push({
+        id: f.id, period: a.period || m[1], publishedAt: a.publishedAt || fileTime_(m[2]) || f.createdTime, publishedBy: a.publishedBy || '',
+        status: a.status || '', officialAt: a.officialAt || '', officialBy: a.officialBy || '',
+        replacedAt: a.replacedAt || '', replacedBy: a.replacedBy || '', schema: a.schema || '',
+        gcptName: a.gcptName || '', qaFileId: a.qaFileId || '',
+        summaryWrittenAt: a.summaryWrittenAt || '', summaryBackupId: a.summaryBackupId || '',
+      });
+    });
+    pageToken = page.nextPageToken;
+  } while (pageToken);
+  all.sort((x, y) => String(y.publishedAt).localeCompare(String(x.publishedAt)));
+  const pointer = JSON.parse(properties.getProperty('GCPT_LATEST_RELEASE') || 'null');
+  const latest = all.find(r => pointer && r.id === pointer.id) || all[0] || null;
+  const official = all.filter(r => r.status === 'official')
+    .sort((x, y) => periodOrder_(y.period) - periodOrder_(x.period) || String(y.officialAt).localeCompare(String(x.officialAt)));
+  return {folder, all, latest, official};
+}
+
+function visibleRelease_(register, release, publisher) {
+  return publisher || release.status === 'official' || Boolean(register.latest && release.id === register.latest.id);
+}
+
+function describeRelease_(register, r, publisher) {
+  const out = {
+    id: r.id, period: r.period, label: releaseLabel_(r.period), publishedAt: r.publishedAt, status: r.status,
+    officialAt: r.officialAt, latest: Boolean(register.latest && r.id === register.latest.id),
+    legacy: Boolean(r.schema && r.schema !== '3'), gcptName: r.gcptName, hasQa: Boolean(r.qaFileId), summaryWrittenAt: r.summaryWrittenAt,
+  };
+  if (publisher) {
+    Object.assign(out, {publishedBy: r.publishedBy, officialBy: r.officialBy, replacedAt: r.replacedAt, replacedBy: r.replacedBy,
+      summaryBackupUrl: r.summaryBackupId ? 'https://docs.google.com/spreadsheets/d/' + r.summaryBackupId + '/edit' : ''});
+  }
+  return out;
+}
+
+function releaseListing_(register, publisher) {
+  const current = register.official[0] || register.latest;
+  return {
+    defaultId: current ? current.id : null, latestId: register.latest ? register.latest.id : null,
+    releases: register.all.filter(r => visibleRelease_(register, r, publisher)).map(r => describeRelease_(register, r, publisher)),
+  };
+}
+
+function getReleaseList() {
+  const properties = PropertiesService.getScriptProperties();
+  const publisher = canPublish_(properties);
+  return Object.assign({canPublish: publisher}, releaseListing_(releaseRegister_(properties), publisher));
+}
+
+function downloadDriveFile_(id) {
   // Use Drive's media download endpoint, including for files in shared drives.
   const response = UrlFetchApp.fetch(
-    'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(pointer.id) +
-    '?alt=media&supportsAllDrives=true', {
+    'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) + '?alt=media&supportsAllDrives=true', {
       headers: {Authorization: 'Bearer ' + ScriptApp.getOAuthToken()},
       followRedirects: false, muteHttpExceptions: true,
     });
-  if (response.getResponseCode() !== 200) {
-    throw new Error('The saved dashboard could not be opened. Contact the project manager.');
+  if (response.getResponseCode() !== 200) throw new Error('The saved file could not be opened. Contact the project manager.');
+  return response.getContent();
+}
+
+// The dashboard to open: the release asked for (a link or the Release menu), or by default the
+// latest official release (the most recent publish while nothing is official yet).
+function getDashboardState(releaseId) {
+  const properties = PropertiesService.getScriptProperties();
+  const publisher = Boolean(properties.getProperty('GCPT_RELEASE_FOLDER_ID') && canPublish_(properties));
+  const register = releaseRegister_(properties);
+  if (!register.folder) return {canPublish: publisher, release: null, releases: [], defaultId: null, latestId: null};
+  const listing = releaseListing_(register, publisher);
+  let r = releaseId ? register.all.find(x => x.id === releaseId) : (register.official[0] || register.latest);
+  if (releaseId && (!r || !visibleRelease_(register, r, publisher))) {
+    throw new Error('This release is not available. Open the current release from the Release menu.');
   }
-  const bytes = response.getContent();
+  if (!r) return Object.assign({canPublish: publisher, release: null}, listing);
+  const bytes = downloadDriveFile_(r.id);
   if (bytes.length > RELEASE_LIMIT) throw new Error('The saved dashboard exceeds the release size limit.');
-  return {
-    canPublish,
-    release: {period: pointer.period, publishedAt: pointer.publishedAt, data: Utilities.base64Encode(bytes)},
-  };
+  return Object.assign({canPublish: publisher,
+    release: Object.assign(describeRelease_(register, r, publisher), {data: Utilities.base64Encode(bytes)})}, listing);
+}
+
+function setReleaseProperties_(id, props) {
+  // Drive treats appProperties as one map. Merge explicitly so recording a summary write or
+  // changing Official status cannot erase the release period, publisher, schema or QA link.
+  const file = Drive.Files.get(id, {fields: 'appProperties', supportsAllDrives: true});
+  const merged = Object.assign({}, file.appProperties || {});
+  Object.keys(props || {}).forEach(key => {
+    // Drive merges appProperties per key and clears a key only when it is sent as null.
+    if (props[key] === null || props[key] === undefined || props[key] === '') merged[key] = null;
+    else merged[key] = String(props[key]);
+  });
+  Drive.Files.update({appProperties: merged}, id, null, {supportsAllDrives: true});
+}
+
+// Mark a release Official for its period. An Official release already set for that period becomes
+// "replaced" (kept, and listed for publishers only).
+function markReleaseOfficial(id) {
+  const properties = PropertiesService.getScriptProperties();
+  if (!canPublish_(properties)) throw new Error('Only dashboard publishers can mark a release Official.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const register = releaseRegister_(properties);
+    const r = register.all.find(x => x.id === id);
+    if (!r) throw new Error('This release was not found in the release folder.');
+    const now = new Date().toISOString(), who = userEmail_();
+    register.all.filter(x => x.status === 'official' && x.period === r.period && x.id !== id)
+      .forEach(x => setReleaseProperties_(x.id, {status: 'replaced', replacedAt: now, replacedBy: who}));
+    setReleaseProperties_(id, {status: 'official', officialAt: now, officialBy: who, period: r.period, replacedAt: null, replacedBy: null});
+  } finally {
+    lock.releaseLock();
+  }
+  return getReleaseList();
+}
+
+function unmarkReleaseOfficial(id) {
+  const properties = PropertiesService.getScriptProperties();
+  if (!canPublish_(properties)) throw new Error('Only dashboard publishers can change Official releases.');
+  const register = releaseRegister_(properties);
+  if (!register.all.some(x => x.id === id)) throw new Error('This release was not found in the release folder.');
+  setReleaseProperties_(id, {status: null, officialAt: null, officialBy: null});
+  return getReleaseList();
+}
+
+// The step-1 QA findings published with a release (a CSV beside it in the release folder).
+function getReleaseQa(id) {
+  const properties = PropertiesService.getScriptProperties();
+  const publisher = canPublish_(properties);
+  if (!publisher) throw new Error('Only dashboard publishers can download the release QA findings.');
+  const register = releaseRegister_(properties);
+  const r = register.all.find(x => x.id === id);
+  if (!r || !visibleRelease_(register, r, publisher) || !r.qaFileId) throw new Error('No QA findings were published with this release.');
+  return Utilities.newBlob(downloadDriveFile_(r.qaFileId)).getDataAsString('UTF-8');
+}
+
+// Record that the summary tables were written to Google Sheets from this release (and where the
+// backup of the previous tables is).
+function recordSummaryWrite(id, backupId) {
+  const properties = PropertiesService.getScriptProperties();
+  if (!canPublish_(properties)) throw new Error('Only dashboard publishers can record summary writes.');
+  if (!releaseRegister_(properties).all.some(x => x.id === id)) return false;
+  setReleaseProperties_(id, {summaryWrittenAt: new Date().toISOString(),
+    summaryBackupId: /^[A-Za-z0-9_-]{20,}$/.test(String(backupId || '')) ? String(backupId) : null});
+  return true;
 }
 
 // Protected inputs for the project manager's GCPT build. The Ember key and the
@@ -102,7 +259,7 @@ function getGcptReferenceData() {
   return {ember: response.getContentText(), emissions, commitments: csv};
 }
 
-function publishDashboard(period, data) {
+function publishDashboard(period, data, extras) {
   const properties = PropertiesService.getScriptProperties();
   if (!canPublish_(properties)) throw new Error('You are not authorized to publish dashboard releases.');
   const folder = properties.getProperty('GCPT_RELEASE_FOLDER_ID');
@@ -145,14 +302,26 @@ function publishDashboard(period, data) {
     const publishedAt = new Date().toISOString();
     const name = 'GCPT ' + period + ' ' + publishedAt.replace(/:/g, '-') + '.json.gz';
     blob.setName(name);
-    const file = Drive.Files.create({name, parents: [folder]}, blob, {
+    // What travels with the release: who published it, the GCPT file it was built from and, when
+    // step 1 ran in the same session, its QA findings (a CSV beside the release).
+    const info = extras && typeof extras === 'object' ? extras : {};
+    const gcptName = String(info.gcptName || '').slice(0, 90);
+    let qaFileId = '';
+    if (typeof info.qaCsv === 'string' && info.qaCsv.length && info.qaCsv.length <= 5 * 1024 * 1024) {
+      const qa = Drive.Files.create({name: name.replace('.json.gz', ' step 1 QA.csv'), parents: [folder], mimeType: 'text/csv'},
+        Utilities.newBlob(info.qaCsv, 'text/csv'), {supportsAllDrives: true, fields: 'id'});
+      qaFileId = qa.id;
+    }
+    const file = Drive.Files.create({name, parents: [folder], appProperties: {
+      period, publishedAt, publishedBy: userEmail_(), schema: String(summary.viewer_schema || 3), gcptName, qaFileId,
+    }}, blob, {
       supportsAllDrives: true, fields: 'id',
     });
     // Keep the previous release active until the new upload succeeds.
     properties.setProperty('GCPT_LATEST_RELEASE', JSON.stringify({
       id: file.id, folder, period, publishedAt,
     }));
-    return {period, publishedAt};
+    return {id: file.id, period, label: releaseLabel_(period), publishedAt, status: '', latest: true, legacy: false, gcptName, hasQa: Boolean(qaFileId)};
   } finally {
     lock.releaseLock();
   }

@@ -1,5 +1,5 @@
-import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261216.161';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261216.161';
+import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261216.162';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261216.162';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -98,7 +98,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261216.161',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261216.162',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -1027,6 +1027,7 @@ function drawSummary(data){
         catch(e){summaryUI.log[i]=`Failed: ${e.message||e}`;}
         redraw();}
       summaryUI.log.backup=backup.url;
+      if(typeof releaseInfo!=='undefined'&&releaseInfo?.id&&!editing)serverCall('recordSummaryWrite',releaseInfo.id,backup.id).catch(()=>{});
     }catch(e){alert(`Could not start writing: ${e.message||e}`);}
     finally{summaryUI.busy=false;redraw();}
   };
