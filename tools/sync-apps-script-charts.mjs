@@ -71,6 +71,7 @@ assets.statusKey = read('data/status changes key.csv');
 assets.gcptBuilder = read('python/build_gcpt.py');
 assets.gcptRelease = read('python/release_workbook.py');
 assets.gcptAbout = read('data/gcpt_about.json');
+assets.summaryTables = read('python/summary_tables.py');
 const hostedGcptStart = assets.workerSource.indexOf('async function buildGcpt(message){');
 const hostedBuildStart = assets.workerSource.indexOf('async function build(message){');
 if (hostedBuildStart < 0) throw new Error('Could not find the hosted dashboard builder.');
@@ -236,6 +237,20 @@ if (!assets.workerSource.includes("q.get('activity_categories')")) throw new Err
     if (ws.split(summaryAnchor).length !== 2) throw new Error('Could not find the hosted release summary.');
     ws = ws.replace(summaryAnchor, summaryExtra + summaryAnchor);
   }
+  // Step 3, Summary tables: the hosted build writes summary_tables.py next to the builder, and the
+  // query block runs as in worker.mjs.
+  const emberWrite = "if(message.ember)FS.writeFile('/work/ember_coal.json',message.ember);";
+  const summaryWrite = "if(message.sources.summaryTables)FS.writeFile('/work/python/summary_tables.py',message.sources.summaryTables);";
+  ws = ws.split(summaryWrite).join('');
+  if (ws.split(emberWrite).length !== 2) throw new Error('Could not find the hosted builder write.');
+  ws = ws.replace(emberWrite, emberWrite + summaryWrite);
+  {
+    const ss = worker.indexOf("elif view=='summary':"), se = worker.indexOf('    # END SUMMARY VIEW\n', ss) + '    # END SUMMARY VIEW\n'.length;
+    if (ss < 0 || se < ss) throw new Error('Could not find the summary block.');
+    const hs = ws.indexOf("elif view=='summary':");
+    if (hs >= 0) { const he = ws.indexOf('    # END SUMMARY VIEW\n', hs) + '    # END SUMMARY VIEW\n'.length; ws = ws.slice(0, hs) + worker.slice(ss, se) + ws.slice(he); }
+    else { const at = ws.indexOf("elif view=='units':"); if (at < 0) throw new Error('Could not place the hosted summary block.'); ws = ws.slice(0, at) + worker.slice(ss, se) + ws.slice(at); }
+  }
   // The Units view block runs in the hosted worker as in worker.mjs.
   {
     const us = worker.indexOf("elif view=='units':"), ue = worker.indexOf('    # END UNITS VIEW\n', us) + '    # END UNITS VIEW\n'.length;
@@ -261,7 +276,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.16.155');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.16.156');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');

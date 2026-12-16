@@ -157,3 +157,153 @@ function publishDashboard(period, data) {
     lock.releaseLock();
   }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Step 3, Summary tables: write GEM's published summary tables to their Google Sheets, as the
+// summary notebook's update_sheet_strict did (rows 1–7 kept, the release date in row 4 updated,
+// the table written from row 8 with the same formatting). Publishers only. Each tab is first
+// copied to a backup spreadsheet in the release folder, so a bad write can be undone.
+// ---------------------------------------------------------------------------------------------
+
+const SUMMARY_HEADER_ROW = 8;
+const SUMMARY_FONT = 'Plus Jakarta Sans';
+const SUMMARY_TEAL = '#004a63', SUMMARY_OFF_WHITE = '#f2f2eb', SUMMARY_GREY = '#d9d9d9', SUMMARY_ORANGE = '#fe4f2d';
+const SUMMARY_DOWNLOAD_URL = 'https://globalenergymonitor.org/projects/global-coal-plant-tracker#download';
+
+// The client supplies table contents for review and writing, so the server must independently
+// constrain the destination. An authorized publisher can write only to the summary workbooks and
+// named tabs used by the reviewed notebook—not to an arbitrary Sheet URL altered in the browser.
+const SUMMARY_FIRST_TAB_IDS = [
+  '1j35F0WrRJ9dbIJhtRkm8fvPw0Vsf-JV6G95u7gT-DDw', '1t3gO35bzcVI8ekq9318jBUq6nd7UADcut4gY3vjHZMM',
+  '1j_ZgGsk_YyGzZkMicLn0bi79E7WgPiKe2FDR9C3uzLc', '1E82_2I7n4__oFzDTWVuZwPstfr1tk4jn1kFw4E_gf5w',
+  '17IB278ckQIRpA8pLfH4872Vu5hASo4dH_oqPvwvB6bM', '1_6AkrRZOn3ZXhSV9O6tZnX-m7aJsfG9HiQ_iEqBkbW8',
+  '1syW5vTgJhSpAh_z-QvlMf33oViVEk1cjJqOAHO5iYSs', '1kZ1SLNx-JvouHP-0AHF0yo5TIqCJ2g18pQYuaw30uiw',
+  '1-l7AsYk7-FR7Z9Alq2-WOJltXdJWYKzJizn3LEJREzA', '1a4biyQQ92xn1R0ptwXtmp3GKQtm6HnBr7P2vXptXA9k',
+  '1TUUR_91yQJ8uTa6oxFwckGvSnzykSEjk6QFQRTexMxQ', '15FAZLez9EJks4_d_n6K3Iqm2dm_F6DL5Eqwe-kOzBVk',
+  '1YxLHNNlyg0NFv5aU5nSuJdwld3NojhC4Rcc57vqaIHc', '1MGf1ROZ5r63vLKQD0aU6LxCMGnURrDKYppgczSAW-g8',
+  '103njsY6TQDApPih1M2pkwh5E-3esPyOzm7wc7OPZqVw', '1GQqVqcnuo3EHTIllxOIgbY8JbBxTwFa6T8wqeIOkG_Y',
+  '1hbnTKLn1NJxVFsbyfvpzkbYKwvbxY-EbLvc-b5N0kiM', '1qT0geRtYXtPHDVkRm-YKjYhAj9WDJy-TKHQ7N1gKXYI',
+  '1sHBsK_Ez7C9XA4HKRQSvopO4IvGSLz65jxdG0GQXeVk', '1v0eRGKhmdN7hYoYhrw2tRC3UNFlvbsjbj4ndgTGw5JY',
+  '1fw5n00tZXaWeXGMpAHfHnV2_7GofSztHJJ5ipM-n7Ac', '1dE14JCFfaL-s5dnKUmyhpRvTMEsRcpagtga4iMLVKlg',
+  '1hWRTcpbUMtvrz_MD_dl-wfYO7_yaM3BLAI6Z0NjUVvs', '1KrT-znsDR1jrVPoJrQbCP0EHtK7JARYIqLyRsehBwWg',
+  '1yESp-dY3hHJpgZ5HS-9V8x70eiY0oDqLFJYup0AwkbY', '1hHUttK9ijx7lzLJHlRpLg9Vb4PypHTNwXhzRCn2AWos',
+  '13ugjWhOOnGgOV6zpiPqazFdGjs0IRIaJcmeFaAFJfuA'
+];
+const SUMMARY_NAMED_TABS = {
+  '1xnFBS4W6MRF0qmTnn3SyacvTaYlkUKIXTJdGhX0lZpo': [
+    'Captive Coal-fired Power Capacity - Global', 'Captive Coal-fired Power Capacity - China',
+    'Captive Coal-fired Power Capacity - India', 'Captive Coal-fired Power Capacity - Indonesia'
+  ],
+  '1d0NyUPGzXMqxR7OczQXcaHzen381AbMjQ3YEDmCAgj0': [
+    'Coal Power Capacity by Combustion Tech - Global', 'Coal Power Capacity by Combustion Tech - China',
+    'Coal Power Capacity by Combustion Tech - India', 'Outside China'
+  ]
+};
+
+function requirePublisher_() {
+  const properties = PropertiesService.getScriptProperties();
+  if (!canPublish_(properties)) throw new Error('Only dashboard publishers can write the summary tables.');
+  return properties;
+}
+
+function createSummaryBackup(release) {
+  const properties = requirePublisher_();
+  const folder = properties.getProperty('GCPT_RELEASE_FOLDER_ID');
+  const name = 'GCPT summary tables backup – ' + String(release).slice(0, 40) + ' – ' + new Date().toISOString().replace(/:/g, '-');
+  const backup = SpreadsheetApp.create(name);
+  if (folder) {
+    // Keep the backup with the releases; if the move fails it simply stays in My Drive.
+    try { Drive.Files.update({}, backup.getId(), null, {addParents: folder, removeParents: 'root', supportsAllDrives: true}); } catch (_) {}
+  }
+  return {id: backup.getId(), url: backup.getUrl()};
+}
+
+function writeSummaryTable(spec) {
+  requirePublisher_();
+  const match = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)/.exec(String(spec && spec.sheetUrl));
+  const headers = spec && spec.headers, rows = spec && spec.rows;
+  if (!match || !Array.isArray(headers) || !headers.length || headers.length > 80 ||
+      !Array.isArray(rows) || rows.length > 3000 || rows.some(r => !Array.isArray(r) || r.length !== headers.length)) {
+    throw new Error('This summary table is not in the expected shape.');
+  }
+  const release = String(spec.release || '').trim();
+  if (!release) throw new Error('The release date is missing.');
+  const requestedTab = spec.worksheetName ? String(spec.worksheetName) : '';
+  const allowed = requestedTab
+    ? (SUMMARY_NAMED_TABS[match[1]] || []).indexOf(requestedTab) >= 0
+    : SUMMARY_FIRST_TAB_IDS.indexOf(match[1]) >= 0;
+  if (!allowed) throw new Error('This is not an approved GCPT summary-table destination.');
+  const ss = SpreadsheetApp.openById(match[1]);
+  // As in the notebook: the named tab, or else the spreadsheet's first tab.
+  const ws = spec.worksheetName ? ss.getSheetByName(spec.worksheetName) : ss.getSheets()[0];
+  if (!ws) throw new Error('Tab “' + spec.worksheetName + '” not found in ' + ss.getName() + '.');
+
+  if (spec.backupId) {
+    const copy = ws.copyTo(SpreadsheetApp.openById(spec.backupId));
+    copy.setName((ss.getName() + ' · ' + ws.getName()).slice(0, 99));
+  }
+
+  const nRows = rows.length, nCols = headers.length, H = SUMMARY_HEADER_ROW, D = H + 1;
+  const lastRow = H + nRows;
+  if (ws.getMaxRows() < lastRow) ws.insertRowsAfter(ws.getMaxRows(), lastRow - ws.getMaxRows());
+  if (ws.getMaxColumns() < nCols) ws.insertColumnsAfter(ws.getMaxColumns(), nCols - ws.getMaxColumns());
+  const maxRows = ws.getMaxRows(), maxCols = ws.getMaxColumns();
+
+  // Clear the old header and data only (rows 1–7 stay), freeze the first 8 rows, and merge rows
+  // 1–7 across the table's width.
+  ws.getRange(H, 1, maxRows - H + 1, maxCols).clearContent();
+  ws.setFrozenRows(8);
+  ws.getRange(1, 1, 7, maxCols).breakApart();
+  for (let r = 1; r <= 7; r++) ws.getRange(r, 1, 1, nCols).merge();
+
+  // Row 4: the release date, with "here" linked to the GCPT download page.
+  const current = String(ws.getRange('A4').getValue() || '');
+  const date = release.split(',').pop().trim();
+  const text = current.indexOf('updated ') >= 0 && current.indexOf('(Download here)') >= 0
+    ? current.replace(/(updated ).*?( \(Download here\))/, '$1' + date + '$2')
+    : 'This data is based on the Global Coal Plant Tracker, updated ' + date + ' (Download here)';
+  const at = text.lastIndexOf('here');
+  let rich = SpreadsheetApp.newRichTextValue().setText(text);
+  if (at >= 0) rich = rich.setLinkUrl(at, at + 4, SUMMARY_DOWNLOAD_URL)
+    .setTextStyle(at, at + 4, SpreadsheetApp.newTextStyle().setUnderline(true).setForegroundColor(SUMMARY_ORANGE).build());
+  ws.getRange('A4').setRichTextValue(rich.build());
+  ws.getRange(4, 1, 1, nCols).setBackground('#ffffff').setFontFamily(SUMMARY_FONT).setFontSize(12).setFontWeight('normal')
+    .setFontColor(SUMMARY_ORANGE).setHorizontalAlignment('center').setVerticalAlignment('bottom').setWrap(true)
+    .setBorder(true, true, true, true, null, null, SUMMARY_GREY, SpreadsheetApp.BorderStyle.SOLID);
+
+  // Values as written (RAW): text stays text ('12%', '2000'), numbers stay numbers.
+  const raw = v => (typeof v === 'number' ? v : v === null || v === undefined || v === '' ? '' : "'" + String(v));
+  ws.getRange(H, 1, 1, nCols).setValues([headers.map(raw)]);
+  if (nRows) ws.getRange(D, 1, nRows, nCols).setValues(rows.map(r => r.map(raw)));
+
+  // Formatting, as in update_sheet_strict.
+  ws.getRange(H, 1, nRows + 1, nCols).setFontFamily(SUMMARY_FONT).setFontSize(8);
+  ws.getRange(H, 1, 1, nCols).setBackground(SUMMARY_TEAL).setFontColor(SUMMARY_OFF_WHITE).setFontWeight('bold')
+    .setVerticalAlignment('bottom').setWrap(true).setBorder(true, true, true, true, true, true, '#000000', SpreadsheetApp.BorderStyle.SOLID);
+  headers.forEach((label, j) => { if (j > 0 && /^\d{4}$/.test(String(label).trim())) ws.getRange(H, j + 1).setHorizontalAlignment('right'); });
+  if (nRows) {
+    ws.getRange(D, 1, nRows, 1).setBackground(SUMMARY_OFF_WHITE).setFontFamily(SUMMARY_FONT).setFontSize(8).setFontWeight('normal')
+      .setFontColor('#000000').setVerticalAlignment('bottom').setWrap(true)
+      .setBorder(true, true, true, true, true, true, SUMMARY_GREY, SpreadsheetApp.BorderStyle.SOLID);
+    if (nCols >= 2) {
+      ws.getRange(D, 2, maxRows - H, nCols - 1).setBackground('#ffffff').setFontFamily(SUMMARY_FONT).setFontSize(8).setFontWeight('normal')
+        .setFontColor('#000000').setNumberFormat('#,##0').setHorizontalAlignment('right')
+        .setBorder(true, true, true, true, true, true, SUMMARY_GREY, SpreadsheetApp.BorderStyle.SOLID);
+    }
+  }
+  if (lastRow < maxRows) {
+    ws.getRange(lastRow + 1, 1, maxRows - lastRow, 1).setBackground('#ffffff').setFontFamily(SUMMARY_FONT).setFontSize(8)
+      .setFontColor('#000000').setVerticalAlignment('bottom').setWrap(true)
+      .setBorder(true, true, true, true, true, true, SUMMARY_GREY, SpreadsheetApp.BorderStyle.SOLID);
+  }
+  rows.forEach((r, i) => {
+    if (String(r[0]).trim().toUpperCase() !== 'TOTAL') return;
+    const row = D + i;
+    ws.getRange(row, 1, 1, nCols).setBackground(SUMMARY_TEAL).setFontColor(SUMMARY_OFF_WHITE).setFontWeight('bold')
+      .setFontFamily(SUMMARY_FONT).setFontSize(8).setVerticalAlignment('bottom').setWrap(true);
+    ws.getRange(row, 1).setBorder(true, true, true, true, null, null, '#000000', SpreadsheetApp.BorderStyle.SOLID);
+    if (nCols >= 2) ws.getRange(row, 2, 1, nCols - 1).setNumberFormat('#,##0').setHorizontalAlignment('right');
+  });
+  SpreadsheetApp.flush();
+  return {spreadsheet: ss.getName(), tab: ws.getName(), rows: nRows};
+}

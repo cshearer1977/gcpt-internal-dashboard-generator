@@ -1,5 +1,5 @@
-import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261216.155';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261216.155';
+import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261216.156';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261216.156';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -22,10 +22,11 @@ const views = [
   ['overview','Overview'],['profile','Country profile'],['units','Units'],['half_totals','Status trends'],['status_changes','Status changes'],['status_today','Status today'],['permits','Permits'],
   ['operating_history','Operating capacity'],['utilisation','Capacity factor & emissions'],['additions_retirements','Additions & retirements'],['planned_retirements','Planned retirements'],['commitments','Closure commitments'],
   ['country_compare','Changes by country'],['status_rank','Country rankings'],
-  ['activity','Activity by year'],['age','Plant age profile'],['status_all','Countries by status'],['changes_all','Countries by changes']
+  ['activity','Activity by year'],['age','Plant age profile'],['status_all','Countries by status'],['changes_all','Countries by changes'],['summary','Summary tables']
 ];
 const descriptions = {
   overview:'QA results and a snapshot of the newly generated dashboard.',
+  summary:'Step 3: GEM’s published summary tables, built from the same GCPT as this dashboard and checked against it. Preview each table, download them all as Excel, then write them to their Google Sheets.',
   units:'Every unit in the release, with its status each half-year and the change it made in a chosen period. Filter, sort, open a unit’s history, or download the rows as a CSV.',
   profile:'One country at a glance: key numbers, capacity by status, the latest year’s status changes, planned retirements and pledges, and the age of the fleet. Download it all as a PDF brief.',
   half_totals:'Capacity, units, or power stations over time for the selected status.',
@@ -97,7 +98,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261216.155',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261216.156',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -173,7 +174,7 @@ function initializeDashboard(){
   optionList($('#filter-start-year'),metadata.addition_years,metadata.addition_years[0]);
   optionList($('#filter-end-year'),metadata.addition_years,metadata.addition_years.at(-1));
   statusOptionList($('#filter-status'),metadata.statuses,'operating');
-  const nav=$('#dashboard-nav');nav.replaceChildren(...views.map(([id,label])=>{const b=document.createElement('button');b.className='nav-button';b.textContent=label;b.dataset.view=id;b.onclick=()=>setView(id);return b;}));
+  const nav=$('#dashboard-nav');nav.replaceChildren(...views.filter(([id])=>id!=='summary'||metadata?.summary_available).map(([id,label])=>{const b=document.createElement('button');b.className='nav-button';b.textContent=label;b.dataset.view=id;b.onclick=()=>setView(id);return b;}));
   setView('overview');
   applyPendingFigure();
 }
@@ -221,11 +222,11 @@ function setView(view){
   const isMultiRegion=['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','commitments'].includes(view);
   $('#multi-geography-wrap').hidden=!isMultiRegion;
   $('#permit-scope-filter-wrap').hidden=view!=='permits';$('#permit-show-filter-wrap').hidden=view!=='permits';
-  $('#metric-filter-wrap').hidden=['commitments','utilisation','profile','units'].includes(view);$('#country-filter-wrap').hidden=view!=='profile';if(view==='profile')fillProfileCountries();$('#util-show-filter-wrap').hidden=view!=='utilisation';$('#commit-show-filter-wrap').hidden=view!=='commitments';syncCommitFilters(view);
-  $('#geography-filter-wrap').hidden=isMultiRegion||['country_compare','status_rank','activity','status_all','changes_all','permits','profile'].includes(view);
+  $('#metric-filter-wrap').hidden=['commitments','utilisation','profile','units','summary'].includes(view);$('#country-filter-wrap').hidden=view!=='profile';if(view==='profile')fillProfileCountries();$('#util-show-filter-wrap').hidden=view!=='utilisation';$('#commit-show-filter-wrap').hidden=view!=='commitments';syncCommitFilters(view);
+  $('#geography-filter-wrap').hidden=isMultiRegion||['country_compare','status_rank','activity','status_all','changes_all','permits','profile','summary'].includes(view);
   $('#period-filter-label').textContent=['country_compare','status_rank'].includes(view)?'Period 1':'Period';
   $('#period-filter-wrap').hidden=['overview','profile','half_totals','status_changes','status_today','status_all','changes_all','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(view);
-  $('#period-filter-wrap').hidden=$('#period-filter-wrap').hidden||view==='activity'||view==='units';
+  $('#period-filter-wrap').hidden=$('#period-filter-wrap').hidden||view==='activity'||view==='units'||view==='summary';
   $('#activity-year-filter-wrap').hidden=view!=='activity';
   $('#activity-scope-filter-wrap').hidden=view!=='activity';if($('#activity-cats-wrap'))$('#activity-cats-wrap').hidden=view!=='activity';
   restoreViewFilters(view);
@@ -238,7 +239,7 @@ function setView(view){
   document.querySelector('.visual-grid').classList.toggle('country-compare-layout',view==='country_compare');document.querySelector('.visual-grid').classList.toggle('profile-layout',view==='profile');
   document.querySelector('.visual-grid').classList.toggle('status-rank-layout',view==='status_rank');
   document.querySelector('.visual-grid').classList.toggle('activity-layout',view==='activity');
-  document.querySelector('.visual-grid').classList.toggle('units-layout',view==='units');
+  document.querySelector('.visual-grid').classList.toggle('units-layout',view==='units'||view==='summary');
   document.querySelector('.visual-grid').classList.toggle('status-all-layout',['status_all','changes_all'].includes(view));
   updateTimeSeriesControls();
   const [title]=views.filter(v=>v[0]===view).map(v=>v[1]);$('#view-intro').innerHTML=`<h2>${title}</h2><p>${descriptions[view]}</p>`;syncCompareControls(view,metadata,renderView);renderView();}
@@ -309,7 +310,7 @@ function fillActivityPicker(){
 function syncActivitySummary(){const s=$('#activity-cats-summary');if(!s)return;const n=(activityCats||ACTIVITY_DEFAULT).length;s.textContent=!activityCats?'Default (8 changes)':n?`${n} change${n===1?'':'s'}`:'None selected';}
 // Closure commitments: Values applies to Today's fleet; the US pledge checkbox appears only while the
 // tracker has US phaseout pledges (it goes away by itself if they leave the data).
-function syncCommitFilters(view=activeView){const on=view==='commitments';$('#commit-values-filter-wrap').hidden=!on||$('#filter-commit-show').value!=='today';$('#commit-us-filter-wrap').hidden=!on||!metadata?.us_phaseout;$('#commit-construction-filter-wrap').hidden=!on;{const g=on?selectedGeographies():[];$('#commit-other-filter-wrap').hidden=!(g.includes('Global')&&g.length>1);}$('#plant-type-filter-wrap').hidden=on||['utilisation','profile'].includes(view);}
+function syncCommitFilters(view=activeView){const on=view==='commitments';$('#commit-values-filter-wrap').hidden=!on||$('#filter-commit-show').value!=='today';$('#commit-us-filter-wrap').hidden=!on||!metadata?.us_phaseout;$('#commit-construction-filter-wrap').hidden=!on;{const g=on?selectedGeographies():[];$('#commit-other-filter-wrap').hidden=!(g.includes('Global')&&g.length>1);}$('#plant-type-filter-wrap').hidden=on||['utilisation','profile','summary'].includes(view);}
 $('#filter-commit-show').addEventListener('change',()=>syncCommitFilters());
 // Permits: Ranking or Over time applies to provinces and states.
 $('#filter-permit-scope').addEventListener('change',()=>{if(activeView==='permits')$('#permit-layout-filter-wrap').hidden=$('#filter-permit-scope').value==='countries';});
@@ -324,7 +325,7 @@ async function renderView(){
   if(!metadata)return;if(activeView==='commitments')syncCommitFilters();
   if(COUNTRY_VIEWS.includes(activeView)&&!(countryPicks[activeView]||[]).length){++latestRender;lastViewData=null;$('#download-view').disabled=true;$('#summary-cards').replaceChildren();$('#table-panel').replaceChildren();$('#chart-panel').hidden=false;$('#chart-panel').innerHTML=`<div class="empty-state">Choose at least one ${activeView==='changes_all'?'change':'status'}.</div>`;return;}
   if(activeView==='activity'&&activityCats&&!activityCats.length){++latestRender;lastViewData=null;$('#download-view').disabled=true;$('#summary-cards').replaceChildren();$('#table-panel').replaceChildren();$('#chart-panel').hidden=false;$('#chart-panel').innerHTML='<div class="empty-state">Choose at least one change in Changes.</div>';return;}
-  const token=++latestRender;const params={view:activeView,geography:['additions_retirements','operating_history','planned_retirements','age'].includes(activeView)?selectedGeographies()[0]:$('#filter-geography').value,geographies:['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],util_show:$('#filter-util-show').value,retire_show:$('#filter-retire-show').value,age_split:$('#filter-age-split').value,country:$('#filter-country').value,permit_scope:$('#filter-permit-scope').value,permit_show:$('#filter-permit-show').value,permit_layout:$('#filter-permit-layout').value,activity_categories:activityCats||undefined,statuses:COUNTRY_VIEWS.includes(activeView)?countryPicks[activeView]:undefined,commit_show:$('#filter-commit-show').value,count_us_phaseout:$('#filter-commit-us').checked,include_construction:$('#filter-commit-construction').checked,commit_other:!$('#commit-other-filter-wrap').hidden&&$('#filter-commit-other').checked,measures:['Added','Retired','Net change'],metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,within:$('#filter-within').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
+  const token=++latestRender;const params={...(activeView==='summary'?summaryParams():{}),view:activeView,geography:['additions_retirements','operating_history','planned_retirements','age'].includes(activeView)?selectedGeographies()[0]:$('#filter-geography').value,geographies:['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],util_show:$('#filter-util-show').value,retire_show:$('#filter-retire-show').value,age_split:$('#filter-age-split').value,country:$('#filter-country').value,permit_scope:$('#filter-permit-scope').value,permit_show:$('#filter-permit-show').value,permit_layout:$('#filter-permit-layout').value,activity_categories:activityCats||undefined,statuses:COUNTRY_VIEWS.includes(activeView)?countryPicks[activeView]:undefined,commit_show:$('#filter-commit-show').value,count_us_phaseout:$('#filter-commit-us').checked,include_construction:$('#filter-commit-construction').checked,commit_other:!$('#commit-other-filter-wrap').hidden&&$('#filter-commit-other').checked,measures:['Added','Retired','Net change'],metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,within:$('#filter-within').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
   $('#chart-panel').innerHTML='<div class="empty-state">Calculating view…</div>';$('#table-panel').innerHTML='';
   const data=await compareQuery(params,query);if(token!==latestRender||!data)return;draw(data);
 }
@@ -332,6 +333,7 @@ async function renderView(){
 function draw(data){
   lastViewData=data;
   if(data.chartType==='units'){drawUnits(data);return;}
+  if(data.chartType==='summary'){drawSummary(data);return;}
   // The internal site disables Download CSV while a view is calculating; re-enable it once there are rows.
   $('#download-view').disabled=!data?.rows?.length;
   if(data.error){$('#summary-cards').replaceChildren();$('#chart-panel').innerHTML=`<div class="empty-state">${data.error}</div>`;$('#table-panel').innerHTML='';return;}
@@ -963,6 +965,72 @@ function drawUnits(data){
     const lines=[header.map(esc).join(',')].concat(idx.map(i=>[C.id[i],C.plant[i],C.unit[i],C.country[i],C.sub[i],C.mw[i],C.status[i],C.tech[i],C.ptype[i],C.captive[i],C.start[i],C.retired[i],C.planned[i],C.wiki[i],changeAt(i,pick),...[...U.history[i]].map(k=>k==='-'?'':word[k])].map(esc).join(',')));
     const blob=new Blob(['﻿'+lines.join('\n')],{type:'text/csv'}),a=document.createElement('a');
     a.href=URL.createObjectURL(blob);a.download=`gcpt-units-${String(data.unitsPlace||'all').toLowerCase().replace(/[^a-z0-9]+/g,'-')}-${metadata.latest_period.replace(' ','-').toLowerCase()}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);});
+}
+// Step 3, Summary tables: GEM's published summary tables, built (in the worker) from the same GCPT as
+// this dashboard and checked against it. Each table can be previewed as it will look in its Google
+// Sheet, all of them download as one Excel file, and on the Apps Script site a publisher can write
+// them to their sheets (each tab is copied to a backup spreadsheet first).
+const summaryUI={period:'',release:'',lastYear:null,plannedFrom:null,plannedTo:2040,pick:0,open:null,xlsx:false,log:{},busy:false};
+function summaryParams(){
+  // A PM can build more than one update without reloading the page. Never carry dates, logs or the
+  // selected preview from the preceding release into the next set of published tables.
+  if(metadata&&summaryUI.period!==metadata.latest_period){const label=releaseLabel(metadata.latest_period);Object.assign(summaryUI,{period:metadata.latest_period,release:label,lastYear:Number(String(metadata.latest_period).slice(-4)),plannedFrom:Number(String(label).slice(-4))||Number(String(metadata.latest_period).slice(-4)),plannedTo:2040,pick:0,open:null,xlsx:false,log:{},busy:false});}
+  return {sum_release:summaryUI.release,sum_last_year:summaryUI.lastYear,sum_planned_from:summaryUI.plannedFrom,sum_planned_to:summaryUI.plannedTo,sum_xlsx:summaryUI.xlsx};
+}
+function drawSummary(data){
+  const panel=$('#chart-panel'),h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  $('#summary-cards').replaceChildren();$('#table-panel').hidden=true;$('#download-view').disabled=true;
+  if(data.summaryMissing||!data.summary){panel.innerHTML='<div class="empty-state">Summary tables are made from the GCPT used to build this dashboard. Build the dashboard from the GCPT (New update), then open this page.</div>';return;}
+  const S=data.summary,T=S.tables,canWrite=typeof serverCall==='function'&&typeof canPublish!=='undefined'&&canPublish;
+  if(data.summaryXlsx){summaryUI.xlsx=false;const bytes=Uint8Array.from(atob(data.summaryXlsx),c=>c.charCodeAt(0)),a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));a.download=`gcpt-summary-tables-${String(S.release).toLowerCase().replace(/[^a-z0-9]+/g,'-')}.xlsx`;a.click();delete data.summaryXlsx;setTimeout(()=>URL.revokeObjectURL(a.href),2000);}
+  const fmt=v=>typeof v==='number'?new Intl.NumberFormat('en-US',{maximumFractionDigits:0}).format(v):h(v);
+  const sheetId=u=>(String(u).match(/\/d\/([^/]+)/)||[])[1]||'';
+  const nDiff=T.filter(t=>t.check.status==='Differs').length;
+  const nCompared=T.filter(t=>t.check.against).length,nInternal=T.length-nCompared;
+  const badge=st=>`<span class="sum-badge ${st==='Differs'?'bad':st==='Matches'?'good':'ok'}">${h(st==='Totals add up'?'Totals add up · no dashboard equivalent':st==='Matches'?'Matches the dashboard':'Differs')}</span>`;
+  const settings=`<div class="units-filters sum-settings">
+    <label>Release date in row 4<input data-s="release" value="${h(summaryUI.release)}"></label>
+    <label>By-year tables end in<input data-s="lastYear" type="number" value="${summaryUI.lastYear}" style="min-width:90px"></label>
+    <label>Planned retirements from<input data-s="plannedFrom" type="number" value="${summaryUI.plannedFrom}" style="min-width:90px"></label>
+    <label>to<input data-s="plannedTo" type="number" value="${summaryUI.plannedTo}" style="min-width:90px"></label>
+    <button type="button" class="units-more sum-apply">Rebuild tables</button></div>`;
+  const notes=(S.notes||[]).map(n=>`<div class="sum-note">${h(n)}</div>`).join('');
+  const issuesOf=t=>[...t.check.internal,...t.check.diffs];
+  const rows=T.map((t,i)=>{const n=issuesOf(t).length,open=summaryUI.open===i,log=summaryUI.log[i];
+    return `<tr class="units-row${open?' open':''}" data-i="${i}"><td><b>${h(t.worksheet_name||t.title)}</b>${t.worksheet_name?'':' <span class="muted">· first tab</span>'}</td><td>${badge(t.check.status)}${n?` <span class="muted">${n.toLocaleString('en-US')} cell${n>1?'s':''}</span>`:''}</td><td class="muted">${h(t.check.against||'Its own totals')}</td><td><a href="${h(t.sheet_url)}" target="_blank" rel="noopener">Sheet</a></td><td><button type="button" class="sum-preview" data-i="${i}">Preview</button></td>${canWrite?`<td class="sum-log">${h(log||'')}</td>`:''}</tr>`
+      +(open?`<tr class="units-detail"><td colspan="${canWrite?6:5}">${t.check.notes.map(n=>`<p class="sum-note">${h(n)}</p>`).join('')}${n?`<table class="units-history"><thead><tr><th>Row</th><th>Column</th><th>Table</th><th>Expected</th><th></th></tr></thead><tbody>${issuesOf(t).slice(0,60).map(d=>`<tr><td>${h(d.row)}</td><td>${h(d.column)}</td><td>${d.table==null?'':fmt(d.table)}</td><td>${d.expected==null?'':fmt(d.expected)}</td><td>${h(d.why)}</td></tr>`).join('')}</tbody></table>${n>60?`<p class="muted">…and ${n-60} more.</p>`:''}`:'<p>No differences.</p>'}</td></tr>`:'');}).join('');
+  const t=T[Math.min(summaryUI.pick,T.length-1)],yearCol=x=>/^\d{4}$/.test(x);
+  const preview=`<div class="sum-preview-box"><div class="sum-preview-head"><b>${h(t.title)}</b>${t.worksheet_name?` <span class="muted">· tab “${h(t.worksheet_name)}”</span>`:''}<a href="${h(t.sheet_url)}" target="_blank" rel="noopener">Open the Google Sheet</a>${canWrite?`<button type="button" class="sum-write-one" data-i="${T.indexOf(t)}">Write this table</button>`:''}</div>
+    <div class="sum-row4">${h(S.release_line)}</div><div class="sum-sheet"><table><thead><tr>${t.headers.map(x=>`<th class="${yearCol(x)?'num':''}">${h(x)}</th>`).join('')}</tr></thead><tbody>${t.rows.map(r=>{const tot=String(r[0]).trim().toUpperCase()==='TOTAL';return `<tr${tot?' class="total"':''}>${r.map((v,j)=>`<td${j?' class="num"':''}>${j?fmt(v):h(v)}</td>`).join('')}</tr>`;}).join('')}</tbody></table></div>
+    <p class="muted">Rows 1–7 of each sheet (title and notes) stay as they are; only the release date in row 4 changes. The table is written from row 8.</p></div>`;
+  panel.innerHTML=`<div class="units-source"><b>Summary tables for the GCPT ${h(S.release)} release</b> · built from ${h(S.source)}, the GCPT used for this dashboard · ${T.length} tables in ${new Set(T.map(x=>sheetId(x.sheet_url))).size} Google Sheets</div>`+settings+notes
+    +`<div class="units-summary"><span><b>${nDiff?`${nDiff} of ${T.length} tables need review`:`${nCompared} tables match the dashboard${nInternal?` · ${nInternal} pass internal checks`:''}`}</b>${nDiff?' · open a table to see where':nInternal?' · those tables have no direct dashboard equivalent':''}</span><span class="sum-actions"><button type="button" class="download-button sum-xlsx">Download Excel (all tables)</button>${canWrite?`<button type="button" class="download-button sum-write-all">Write all to Google Sheets</button>`:''}</span></div>`
+    +`<div class="units-wrap"><table class="units-table sum-table"><thead><tr><th>Table (tab)</th><th>Check</th><th>Compared with</th><th></th><th></th>${canWrite?'<th>Written</th>':''}</tr></thead><tbody>${rows}</tbody></table></div>`+preview
+    +(canWrite?'':'<p class="muted">Writing to Google Sheets is available to publishers on the Apps Script site.</p>');
+  const redraw=()=>drawSummary(data);
+  panel.querySelectorAll('tr.units-row').forEach(el=>el.addEventListener('click',e=>{if(e.target.closest('a,button'))return;const i=+el.dataset.i;summaryUI.open=summaryUI.open===i?null:i;redraw();}));
+  panel.querySelectorAll('.sum-preview').forEach(b=>b.addEventListener('click',()=>{summaryUI.pick=+b.dataset.i;redraw();panel.querySelector('.sum-preview-box')?.scrollIntoView({behavior:'smooth',block:'start'});}));
+  panel.querySelector('.sum-apply').addEventListener('click',()=>{panel.querySelectorAll('[data-s]').forEach(el=>{summaryUI[el.dataset.s]=el.type==='number'?Number(el.value):el.value.trim();});summaryUI.log={};renderView();});
+  panel.querySelector('.sum-xlsx').addEventListener('click',()=>{summaryUI.xlsx=true;renderView();});
+  const write=async list=>{
+    if(summaryUI.busy)return;
+    const sheets=new Set(list.map(i=>sheetId(T[i].sheet_url))).size;
+    if(!confirm(`Write ${list.length} table${list.length>1?'s':''} to ${sheets} Google Sheet${sheets>1?'s':''} for the ${S.release} release?\n\nEach tab is first copied to a new backup spreadsheet in the release folder. Rows 1–7 are kept; the release date in row 4 is updated.`))return;
+    summaryUI.busy=true;
+    try{
+      const backup=await serverCall('createSummaryBackup',S.release);
+      for(const i of list){const x=T[i];summaryUI.log[i]='Writing…';redraw();
+        try{await serverCall('writeSummaryTable',{backupId:backup.id,release:S.release,sheetUrl:x.sheet_url,worksheetName:x.worksheet_name,headers:x.headers,rows:x.rows});summaryUI.log[i]=`Written ${new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}`;}
+        catch(e){summaryUI.log[i]=`Failed: ${e.message||e}`;}
+        redraw();}
+      summaryUI.log.backup=backup.url;
+    }catch(e){alert(`Could not start writing: ${e.message||e}`);}
+    finally{summaryUI.busy=false;redraw();}
+  };
+  panel.querySelector('.sum-write-all')?.addEventListener('click',()=>write(T.map((_,i)=>i)));
+  panel.querySelector('.sum-write-one')?.addEventListener('click',e=>write([+e.currentTarget.dataset.i]));
+  if(summaryUI.log.backup)panel.querySelector('.units-summary').insertAdjacentHTML('afterend',`<p class="sum-note">Backups of the previous tables: <a href="${h(summaryUI.log.backup)}" target="_blank" rel="noopener">backup spreadsheet</a>.</p>`);
 }
 function drawTable(columns,rows){const panel=$('#table-panel');if(!rows.length){panel.innerHTML='<div class="empty-state">No rows match this selection.</div>';return;}const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const heading=activeView==='status_rank'?'Country rankings':'Data table';panel.innerHTML=`<h3>${escape(heading)}</h3><table><thead><tr>`+columns.map(c=>`<th>${escape(c.label)}</th>`).join('')+'</tr></thead><tbody>'+rows.map(row=>(row._summary?'<tr class="summary-row">':'<tr>')+columns.map(c=>{const value=row[c.key],display=c.numeric?(value==null||value===''?'':formatNumber(value)):activeView==='status_all'&&c.key==='category'?statusLabel(value):(value??'');return `<td>${escape(display)}</td>`;}).join('')+'</tr>').join('')+'</tbody></table>';}
 

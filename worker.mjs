@@ -58,11 +58,11 @@ async function build(message){
     await pyodide.loadPackage(['numpy','pandas','micropip']);
     await pyodide.runPythonAsync("import micropip; await micropip.install('openpyxl')");
     postProgress('Preparing inputs…','Loading the validated GCPT transformation rules.');
-    const [builder,statusKey]=await Promise.all([fetchText('python/build_gcpt_dashboard.py'),fetchText('data/status%20changes%20key.csv')]);
+    const [builder,statusKey,summaryTables]=await Promise.all([fetchText('python/build_gcpt_dashboard.py'),fetchText('data/status%20changes%20key.csv'),fetchText('python/summary_tables.py')]);
     const FS=pyodide.FS;['/work','/work/python','/work/data','/work/output'].forEach(path=>{try{FS.mkdir(path)}catch{}});
     const historyName=safeName(message.history.name,'history'),gcptName=safeName(message.gcpt.name,'gcpt');
     FS.writeFile(`/work/${historyName}`,new Uint8Array(message.history.data));FS.writeFile(`/work/${gcptName}`,new Uint8Array(message.gcpt.data));
-    FS.writeFile('/work/python/build_gcpt_dashboard.py',builder);FS.writeFile('/work/data/status changes key.csv',statusKey);if(message.ember)FS.writeFile('/work/ember_coal.json',message.ember);
+    FS.writeFile('/work/python/build_gcpt_dashboard.py',builder);FS.writeFile('/work/python/summary_tables.py',summaryTables);FS.writeFile('/work/data/status changes key.csv',statusKey);if(message.ember)FS.writeFile('/work/ember_coal.json',message.ember);
     pyodide.globals.set('history_path',`/work/${historyName}`);pyodide.globals.set('gcpt_path',`/work/${gcptName}`);pyodide.globals.set('latest_period',message.period);
     postProgress('Building dashboard…','Validating IDs and statuses, creating regions, and calculating aggregates.');
     await pyodide.runPythonAsync(`
@@ -158,6 +158,7 @@ json.dumps({'latest_period':summary['latest_period'],'periods':summary['historic
 'statuses':['Operating + Mothballed','operating','mothballed','retired','Active pipeline','Pre-construction','announced','pre-permit','permitted','construction','shelved','cancelled','Shelved + Cancelled'],
 'change_categories':sorted(agg.loc[(agg.analysis=='change')&(~agg.category.isin(['XXX','No change','[check]'])),'category'].dropna().astype(str).unique().tolist()),
 'permit_years':permit_years,
+'summary_available':bool(globals().get('gcpt_path')),
 'us_phaseout':bool(all(c in units.columns for c in ['Coal phaseout commitment','Country/Area','Status']) and pd.to_numeric(units.loc[(units['Country/Area'].astype(str)=='United States')&units['Status'].astype(str).str.lower().isin(['operating','mothballed','construction']),'Coal phaseout commitment'],errors='coerce').le(2050).any()),
 'region_tree':({str(r):sorted(units.loc[units['Region']==r,'Subregion'].dropna().astype(str).unique().tolist()) for r in sorted(units['Region'].dropna().unique())} if 'Region' in units.columns and 'Subregion' in units.columns else {}),
 'country_regions':({str(c):[str(x) for x in g[['Region','Subregion']].dropna().iloc[0].tolist()] for c,g in units.groupby('Country/Area') if len(g[['Region','Subregion']].dropna())} if 'Region' in units.columns and 'Subregion' in units.columns and 'Country/Area' in units.columns else {}),
@@ -798,6 +799,33 @@ elif view=='activity':
     entity_label,singular={'countries':('Countries','country'),'china_provinces':('Provinces','province'),'india_states':('States','state'),'us_states':('States','state')}.get(scope,('Regions','region'));result['cards']=[card('Period',activity_label),card(f'Total activity ({series_unit})',fmt(total)),card(entity_label,f"{len(p):,}"),card(f'Top {singular}',top)]
     result['chartType']='stacked';result['series']=categories;result['chart']=[{'label':row['country'],'values':{c:row[c] for c in categories},'unit':series_unit} for _,row in p.iterrows()]
     cols=['rank','country']+categories+['Total activity'];result['columns']=[{'key':c,'label':singular.capitalize() if c=='country' else c,'numeric':c!='country'} for c in cols];result['rows']=records(p[cols])
+elif view=='summary':
+    # Step 3: GEM's published summary tables (python/summary_tables.py, ported from the summary
+    # notebook), built from the same GCPT as this dashboard, checked against the dashboard's own
+    # numbers, previewed, downloaded as Excel and (Apps Script site) written to Google Sheets.
+    import os, sys, base64
+    result['chartType']='summary'
+    gp=globals().get('gcpt_path')
+    if not gp or not os.path.exists(str(gp)) or not os.path.exists('/work/python/summary_tables.py'):
+        result['summaryMissing']=True
+    else:
+        if '/work/python' not in sys.path:sys.path.insert(0,'/work/python')
+        import summary_tables as ST
+        from build_gcpt_dashboard import read_units_workbook
+        key=(str(q.get('sum_release')),int(q.get('sum_last_year')),int(q.get('sum_planned_from')),int(q.get('sum_planned_to') or 2040),str(gp))
+        if globals().get('_sum_key')!=key:
+            _u=read_units_workbook(gp)
+            _t=ST.build_summary_tables(_u,key[0],key[1],key[2],key[3])
+            globals().update(_sum_key=key,_sum_units=_u,_sum_tables=_t,_sum_checks=ST.check_tables(_t,agg,summary['latest_period'],_u),_sum_notes=ST.input_notes(_u))
+        tabs=[]
+        for t,c in zip(_sum_tables,_sum_checks):
+            h,r=ST.prepare_table(t['frame'])
+            tabs.append({'title':t['title'],'tab':ST.tab_label(t),'sheet_url':t['sheet_url'],'worksheet_name':t['worksheet_name'],'headers':h,'rows':json.loads(json.dumps(r,default=lambda v:float(v) if hasattr(v,'__float__') else str(v))),'check':c})
+        result['summary']={'release':key[0],'last_year':key[1],'planned_from':key[2],'planned_to':key[3],'source':os.path.basename(str(gp)),'tables':tabs,'notes':_sum_notes,'release_line':ST.release_line(key[0])}
+        if q.get('sum_xlsx'):
+            ST.write_xlsx(_sum_tables,key[0],'/work/output/summary_tables.xlsx')
+            result['summaryXlsx']=base64.b64encode(open('/work/output/summary_tables.xlsx','rb').read()).decode()
+    # END SUMMARY VIEW
 elif view=='units':
     # Units: every unit in the selected place with its attributes and its status each half-year (one
     # letter per period), plus the status-change key, for the Units page's own table and filters.
