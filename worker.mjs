@@ -798,6 +798,37 @@ elif view=='activity':
     entity_label,singular={'countries':('Countries','country'),'china_provinces':('Provinces','province'),'india_states':('States','state'),'us_states':('States','state')}.get(scope,('Regions','region'));result['cards']=[card('Period',activity_label),card(f'Total activity ({series_unit})',fmt(total)),card(entity_label,f"{len(p):,}"),card(f'Top {singular}',top)]
     result['chartType']='stacked';result['series']=categories;result['chart']=[{'label':row['country'],'values':{c:row[c] for c in categories},'unit':series_unit} for _,row in p.iterrows()]
     cols=['rank','country']+categories+['Total activity'];result['columns']=[{'key':c,'label':singular.capitalize() if c=='country' else c,'numeric':c!='country'} for c in cols];result['rows']=records(p[cols])
+elif view=='units':
+    # Units: every unit in the selected place with its attributes and its status each half-year (one
+    # letter per period), plus the status-change key, for the Units page's own table and filters.
+    periods=[p for p in summary['historical_periods']+[summary['latest_period']] if p in units.columns]
+    keep=['GEM unit/phase ID','Plant name','Unit name','Country/Area','Subnational unit (province, state)','Wiki URL','Capacity (MW)','Status','Combustion technology','Plant type','Start year','Retired year','Planned retirement','Captive']
+    if len(periods)<2 or not all(c in units.columns for c in ['Plant name','Wiki URL','Subnational unit (province, state)']):
+        result['chartType']='units';result['unitsMissing']=True
+    else:
+        uu=units[units[region_column].fillna('').astype(str).str.split(' | ',regex=False).apply(lambda labels:geo in labels)]
+        if pt!='All':uu=uu[uu['Plant type'].eq(pt)]
+        uu=uu.sort_values('Capacity (MW)',ascending=False)
+        codes={'announced':'A','pre-permit':'P','permitted':'M','construction':'C','operating':'O','mothballed':'B','retired':'R','shelved':'S','cancelled':'X'}
+        hist=uu[periods].fillna('').astype(str).apply(lambda col:col.str.strip().str.lower().map(codes).fillna('-'))
+        def col(c,num=False):
+            if c not in uu.columns:return [None]*len(uu)
+            v=pd.to_numeric(uu[c],errors='coerce') if num else uu[c]
+            return [None if pd.isna(x) else (round(float(x),1) if num else str(x)) for x in v]
+        from pathlib import Path
+        key={}
+        kp=next((k for k in [Path('/work/data/status changes key.csv'),Path('data/status changes key.csv')] if k.exists()),None)
+        if summary.get('status_key'):key=summary['status_key']
+        elif kp:
+            kd=pd.read_csv(kp);key=dict(zip(kd.iloc[:,0].astype(str),kd.iloc[:,1].astype(str)))
+        result['chartType']='units'
+        result['units']={'periods':periods,'codes':codes,'key':key,'history':[''.join(r) for r in hist.itertuples(index=False)],
+            'cols':{'id':col('Unit ID' if 'Unit ID' in uu.columns else 'GEM unit/phase ID'),'plant':col('Plant name'),'unit':col('Unit name'),'country':col('Country/Area'),'sub':col('Subnational unit (province, state)'),'wiki':col('Wiki URL'),
+                    'mw':col('Capacity (MW)',True),'status':col('Status'),'tech':col('Combustion technology'),'ptype':col('Plant type'),'start':col('Start year',True),'retired':col('Retired year',True),'planned':col('Planned retirement',True),'captive':col('Captive')}}
+        result['unitsPlace']=geo
+    from pathlib import Path
+    result['unitsBuilt']=summary.get('generated_at_utc');result['unitsSources']=[Path(str(x)).name for x in [summary.get('gcpt_source'),summary.get('history_source')] if x]
+    # END UNITS VIEW
 elif view=='age':
     status=q['status'];capacity_unit=q.get('capacity_unit','mw');geos=q.get('geographies') or [geo];split=q.get('age_split','technology')
     import numpy as np

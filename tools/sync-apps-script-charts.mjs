@@ -222,6 +222,28 @@ if (!assets.workerSource.includes("q.get('activity_categories')")) throw new Err
     if (ws.split(ageFields).length !== 2) throw new Error('Could not find the hosted age release fields.');
     ws = ws.replace(ageFields, ageFieldsWithUnits);
   }
+  // Units page: the published release keeps each unit's names, place, wiki link, retired year and
+  // status each half-year (plus its real unit ID), the status-change key and when it was built.
+  const unitAnchor = "age_data.to_csv(out/'release_age.csv', index=False)";
+  const unitExtra = "unit_extra=[c for c in ['Subnational unit (province, state)','Wiki URL','Retired year','Captive']+[p for p in summary['historical_periods']+[summary['latest_period']] if p in units.columns] if c in units.columns]\nage_data=pd.concat([age_data,units[unit_extra]],axis=1)\nage_data['Unit ID']=units['GEM unit/phase ID'].astype(str).values\n";
+  if (!ws.includes('unit_extra=')) {
+    if (ws.split(unitAnchor).length !== 2) throw new Error('Could not find the hosted release unit export.');
+    ws = ws.replace(unitAnchor, unitExtra + unitAnchor);
+  }
+  const summaryAnchor = "release_summary['viewer_schema'] = 3";
+  const summaryExtra = "for _k in ['generated_at_utc','gcpt_source','history_source']:\n    release_summary[_k]=summary.get(_k)\n_kp=Path('/work/data/status changes key.csv')\nif _kp.exists():\n    _kd=pd.read_csv(_kp);release_summary['status_key']=dict(zip(_kd.iloc[:,0].astype(str),_kd.iloc[:,1].astype(str)))\n";
+  if (!ws.includes("release_summary['status_key']")) {
+    if (ws.split(summaryAnchor).length !== 2) throw new Error('Could not find the hosted release summary.');
+    ws = ws.replace(summaryAnchor, summaryExtra + summaryAnchor);
+  }
+  // The Units view block runs in the hosted worker as in worker.mjs.
+  {
+    const us = worker.indexOf("elif view=='units':"), ue = worker.indexOf('    # END UNITS VIEW\n', us) + '    # END UNITS VIEW\n'.length;
+    if (us < 0 || ue < us) throw new Error('Could not find the units block.');
+    const hs = ws.indexOf("elif view=='units':");
+    if (hs >= 0) { const he = ws.indexOf('    # END UNITS VIEW\n', hs) + '    # END UNITS VIEW\n'.length; ws = ws.slice(0, hs) + worker.slice(us, ue) + ws.slice(he); }
+    else { const at = ws.indexOf("elif view=='age':"); if (at < 0) throw new Error('Could not place the hosted units block.'); ws = ws.slice(0, at) + worker.slice(us, ue) + ws.slice(at); }
+  }
   assets.workerSource = ws;
 }
 html = html.replace(assetsPattern, `$1${JSON.stringify(assets)}$3`);
@@ -239,7 +261,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.16.153');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.16.154');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');

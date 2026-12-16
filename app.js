@@ -1,5 +1,5 @@
-import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261216.153';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261216.153';
+import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261216.154';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261216.154';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -19,13 +19,14 @@ let builtEmber = null; // Ember coal generation and emissions from step 1, for t
 const pending = new Map();
 
 const views = [
-  ['overview','Overview'],['profile','Country profile'],['half_totals','Status trends'],['status_changes','Status changes'],['status_today','Status today'],['permits','Permits'],
+  ['overview','Overview'],['profile','Country profile'],['units','Units'],['half_totals','Status trends'],['status_changes','Status changes'],['status_today','Status today'],['permits','Permits'],
   ['operating_history','Operating capacity'],['utilisation','Capacity factor & emissions'],['additions_retirements','Additions & retirements'],['planned_retirements','Planned retirements'],['commitments','Closure commitments'],
   ['country_compare','Changes by country'],['status_rank','Country rankings'],
   ['activity','Activity by year'],['age','Plant age profile'],['status_all','Countries by status'],['changes_all','Countries by changes']
 ];
 const descriptions = {
   overview:'QA results and a snapshot of the newly generated dashboard.',
+  units:'Every unit in the release, with its status each half-year and the change it made in a chosen period. Filter, sort, open a unit’s history, or download the rows as a CSV.',
   profile:'One country at a glance: key numbers, capacity by status, the latest year’s status changes, planned retirements and pledges, and the age of the fleet. Download it all as a PDF brief.',
   half_totals:'Capacity, units, or power stations over time for the selected status.',
   status_changes:'Status changes over time, shown half-yearly or as H2-to-H2 annual changes.',
@@ -96,7 +97,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261216.153',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261216.154',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -220,11 +221,11 @@ function setView(view){
   const isMultiRegion=['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','commitments'].includes(view);
   $('#multi-geography-wrap').hidden=!isMultiRegion;
   $('#permit-scope-filter-wrap').hidden=view!=='permits';$('#permit-show-filter-wrap').hidden=view!=='permits';
-  $('#metric-filter-wrap').hidden=['commitments','utilisation','profile'].includes(view);$('#country-filter-wrap').hidden=view!=='profile';if(view==='profile')fillProfileCountries();$('#util-show-filter-wrap').hidden=view!=='utilisation';$('#commit-show-filter-wrap').hidden=view!=='commitments';syncCommitFilters(view);
+  $('#metric-filter-wrap').hidden=['commitments','utilisation','profile','units'].includes(view);$('#country-filter-wrap').hidden=view!=='profile';if(view==='profile')fillProfileCountries();$('#util-show-filter-wrap').hidden=view!=='utilisation';$('#commit-show-filter-wrap').hidden=view!=='commitments';syncCommitFilters(view);
   $('#geography-filter-wrap').hidden=isMultiRegion||['country_compare','status_rank','activity','status_all','changes_all','permits','profile'].includes(view);
   $('#period-filter-label').textContent=['country_compare','status_rank'].includes(view)?'Period 1':'Period';
   $('#period-filter-wrap').hidden=['overview','profile','half_totals','status_changes','status_today','status_all','changes_all','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(view);
-  $('#period-filter-wrap').hidden=$('#period-filter-wrap').hidden||view==='activity';
+  $('#period-filter-wrap').hidden=$('#period-filter-wrap').hidden||view==='activity'||view==='units';
   $('#activity-year-filter-wrap').hidden=view!=='activity';
   $('#activity-scope-filter-wrap').hidden=view!=='activity';if($('#activity-cats-wrap'))$('#activity-cats-wrap').hidden=view!=='activity';
   restoreViewFilters(view);
@@ -237,6 +238,7 @@ function setView(view){
   document.querySelector('.visual-grid').classList.toggle('country-compare-layout',view==='country_compare');document.querySelector('.visual-grid').classList.toggle('profile-layout',view==='profile');
   document.querySelector('.visual-grid').classList.toggle('status-rank-layout',view==='status_rank');
   document.querySelector('.visual-grid').classList.toggle('activity-layout',view==='activity');
+  document.querySelector('.visual-grid').classList.toggle('units-layout',view==='units');
   document.querySelector('.visual-grid').classList.toggle('status-all-layout',['status_all','changes_all'].includes(view));
   updateTimeSeriesControls();
   const [title]=views.filter(v=>v[0]===view).map(v=>v[1]);$('#view-intro').innerHTML=`<h2>${title}</h2><p>${descriptions[view]}</p>`;syncCompareControls(view,metadata,renderView);renderView();}
@@ -329,6 +331,7 @@ async function renderView(){
 
 function draw(data){
   lastViewData=data;
+  if(data.chartType==='units'){drawUnits(data);return;}
   // The internal site disables Download CSV while a view is calculating; re-enable it once there are rows.
   $('#download-view').disabled=!data?.rows?.length;
   if(data.error){$('#summary-cards').replaceChildren();$('#chart-panel').innerHTML=`<div class="empty-state">${data.error}</div>`;$('#table-panel').innerHTML='';return;}
@@ -893,6 +896,70 @@ function emberBundle(references){
     const accessed=new Date().toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'});
     return JSON.stringify({generation:parse(references?.ember),emissions:parse(references?.emissions),accessed});
   }catch{return null;}
+}
+// Units page: every unit in the selected place, its status each half-year as a strip of coloured
+// cells, and the change it made in a chosen period (the same change key as Status changes). Filters,
+// sorting, the unit's history and the CSV download all run here on the rows the worker sent.
+const UNIT_STATUS=[['A','announced','#F4C7C3'],['P','pre-permit','#E89B95'],['M','permitted','#D8655F'],['C','construction','#A83A3F'],['O','operating','#004F61'],['B','mothballed','#6E8C91'],['R','retired','#9AA6AA'],['S','shelved','#E8C48A'],['X','cancelled','#D5D9DA']];
+const unitsUI={search:'',status:'',tech:'',change:'',period:'',sort:'mw',dir:-1,shown:100,open:null};
+function drawUnits(data){
+  const panel=$('#chart-panel'),h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  $('#summary-cards').replaceChildren();$('#table-panel').hidden=true;$('#download-view').disabled=true;
+  const built=data.unitsBuilt?new Date(data.unitsBuilt):null,when=built&&!isNaN(built)?built.toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'UTC'})+' UTC':'';
+  const head=`<div class="units-source"><b>GCPT ${h(releaseLabel(metadata.latest_period))} release</b> (data to ${h(metadata.latest_period)})${when?` · dashboard built ${h(when)}`:''}${data.unitsSources?.length?` · from ${data.unitsSources.map(h).join(' and ')}`:''}</div>`;
+  if(data.unitsMissing||!data.units){panel.innerHTML=head+'<div class="empty-state">This published dashboard was made before the Units page and doesn’t include unit histories. Publish the release again to see it.</div>';return;}
+  const U=data.units,C=U.cols,n=U.history.length,periods=U.periods,word={},color={};UNIT_STATUS.forEach(([k,w,c])=>{word[k]=w;color[k]=c;});
+  const nameOf=k=>k==='-'?'XXX':word[k];
+  // Periods to compare: years (H2 to H2, as on Status changes) and every half-year.
+  const pairs=[];periods.forEach((p,i)=>{if(p.startsWith('H2 ')){const j=periods.lastIndexOf(`H2 ${Number(p.slice(3))-1}`);if(j>=0)pairs.push([j,i,`${p.slice(3)} (H2 ${Number(p.slice(3))-1} to H2 ${p.slice(3)})`]);}});
+  const halves=periods.slice(1).map((p,k)=>[k,k+1,`${periods[k]} to ${p}`]);
+  const allPairs=[...pairs.reverse(),...halves.reverse()];
+  if(!unitsUI.period||!allPairs.some(x=>x[2]===unitsUI.period))unitsUI.period=allPairs[0]?.[2]||'';
+  const pick=allPairs.find(x=>x[2]===unitsUI.period)||allPairs[0];
+  const changeAt=(i,[a,b])=>{const f=U.history[i][a],t=U.history[i][b];return U.key[nameOf(f)+nameOf(t)]||(f===t?'No change':`${nameOf(f)} → ${nameOf(t)}`);};
+  const changes=[...new Set(Object.values(U.key))].filter(c=>c&&c!=='No change'&&c!=='[check]').sort();
+  const statuses=[...new Set(C.status.filter(Boolean))].sort(),techs=[...new Set(C.tech.filter(Boolean))].sort();
+  const opts=(list,val,any)=>`<option value="">${any}</option>`+list.map(x=>`<option${x===val?' selected':''}>${h(x)}</option>`).join('');
+  const controls=`<div class="units-filters">
+    <label>Search<input type="search" data-u="search" value="${h(unitsUI.search)}" placeholder="Plant, unit or ID"></label>
+    <label>Status today<select data-u="status">${opts(statuses,unitsUI.status,'Any')}</select></label>
+    <label>Technology<select data-u="tech">${opts(techs,unitsUI.tech,'Any')}</select></label>
+    <label>Change<select data-u="change">${opts(changes,unitsUI.change,'Any (show all units)')}</select></label>
+    <label>Period<select data-u="period">${allPairs.map(x=>`<option${x[2]===unitsUI.period?' selected':''}>${h(x[2])}</option>`).join('')}</select></label></div>`;
+  const q=unitsUI.search.trim().toLowerCase();
+  let idx=[];for(let i=0;i<n;i++){
+    if(unitsUI.status&&C.status[i]!==unitsUI.status)continue;
+    if(unitsUI.tech&&C.tech[i]!==unitsUI.tech)continue;
+    if(unitsUI.change&&changeAt(i,pick)!==unitsUI.change)continue;
+    if(q&&![C.plant[i],C.unit[i],C.id[i]].some(v=>String(v??'').toLowerCase().includes(q)))continue;
+    idx.push(i);}
+  const sortKey={plant:i=>`${C.plant[i]} ${C.unit[i]}`,country:i=>`${C.country[i]} ${C.sub[i]||''}`,sub:i=>C.sub[i]||'',mw:i=>C.mw[i]??-1,status:i=>C.status[i]||'',tech:i=>C.tech[i]||'',start:i=>C.start[i]??-1,planned:i=>C.planned[i]??-1,change:i=>changeAt(i,pick)}[unitsUI.sort]||(i=>C.mw[i]??-1);
+  idx.sort((a,b)=>{const x=sortKey(a),y=sortKey(b);return (x<y?-1:x>y?1:0)*unitsUI.dir;});
+  const gw=idx.reduce((t,i)=>t+(C.mw[i]||0),0)/1000;
+  const cols=[['plant','Plant · unit'],['country','Place'],['mw','MW'],['status','Status'],['tech','Technology'],['start','Start'],['change',`Change, ${pick?pick[2].replace(/ \(.*\)/,''):''}`],['strip',`Status, ${periods[0]} → ${periods.at(-1)}`]];
+  const th=cols.map(([k,t])=>`<th${k==='strip'?'':` data-sort="${k}"`} class="${['mw','start'].includes(k)?'num':''}${unitsUI.sort===k?' sorted':''}">${h(t)}${unitsUI.sort===k?(unitsUI.dir>0?' ▲':' ▼'):''}</th>`).join('');
+  const strip=i=>`<span class="units-strip">${[...U.history[i]].map((k,j)=>`<i title="${h(periods[j])}: ${k==='-'?'not in tracker':h(word[k])}" style="${k==='-'?'':`background:${color[k]}`}"${k==='-'?' class="none"':''}></i>`).join('')}</span>`;
+  const detail=i=>{const hist=U.history[i],rows=[];for(let j=1;j<hist.length;j++)if(hist[j]!==hist[j-1])rows.push(`<tr><td>${h(periods[j-1])} to ${h(periods[j])}</td><td>${h(U.key[nameOf(hist[j-1])+nameOf(hist[j])]||'')}</td><td>${hist[j-1]==='-'?'—':h(word[hist[j-1]])} → ${h(word[hist[j]]||'—')}</td></tr>`);
+    const facts=[['GEM unit ID',C.id[i]],['Plant type',C.ptype[i]],['Captive',C.captive[i]],['Start year',C.start[i]],['Retired year',C.retired[i]],['Planned retirement',C.planned[i]]].filter(([,v])=>v!=null&&v!=='').map(([k,v])=>`<span><em>${k}</em> ${h(v)}</span>`).join('');
+    return `<tr class="units-detail"><td colspan="${cols.length}"><div class="units-facts">${facts}${C.wiki[i]?`<a href="${h(C.wiki[i])}" target="_blank" rel="noopener">GEM.wiki page</a>`:''}</div>${rows.length?`<table class="units-history"><thead><tr><th>Period</th><th>Change</th><th>Status</th></tr></thead><tbody>${rows.join('')}</tbody></table>`:'<p>No status changes recorded since '+h(periods[0])+'.</p>'}</td></tr>`;};
+  const body=idx.slice(0,unitsUI.shown).map(i=>{const ch=changeAt(i,pick);
+    return `<tr data-i="${i}" class="units-row${unitsUI.open===i?' open':''}"><td><b>${h(C.plant[i])}</b>${C.unit[i]&&C.unit[i]!=='--'?` <span class="muted">· ${h(C.unit[i])}</span>`:''}</td><td class="units-place">${C.sub[i]?`${h(C.sub[i])}, `:''}${h(C.country[i])}</td><td class="num">${C.mw[i]!=null?formatNumber(C.mw[i]):''}</td><td>${h(statusLabel(C.status[i]||''))}</td><td>${h(C.tech[i]||'')}</td><td class="num">${C.start[i]??''}</td><td${ch==='No change'?' class="muted"':''}>${h(ch)}</td><td>${strip(i)}</td></tr>`+(unitsUI.open===i?detail(i):'');}).join('');
+  const legend=`<div class="units-legend">${UNIT_STATUS.map(([,w,c])=>`<span><i style="background:${c}"></i>${h(statusLabel(w))}</span>`).join('')}<span><i class="none"></i>Not in tracker</span></div>`;
+  panel.innerHTML=head+controls+`<div class="units-summary"><span><b>${idx.length.toLocaleString('en-US')} units</b> · ${formatValue(gw)} GW · ${h(data.unitsPlace==='Global'?'worldwide':data.unitsPlace)}</span><button type="button" class="download-button units-csv">Download CSV</button></div>`+legend
+    +`<div class="units-wrap"><table class="units-table"><thead><tr>${th}</tr></thead><tbody>${body||`<tr><td colspan="${cols.length}" class="muted">No units match these filters.</td></tr>`}</tbody></table></div>`
+    +(idx.length>unitsUI.shown?`<button type="button" class="units-more">${idx.length-unitsUI.shown<=500?`Show the remaining ${(idx.length-unitsUI.shown).toLocaleString('en-US')}`:`Show 500 more of ${(idx.length-unitsUI.shown).toLocaleString('en-US')}`}</button>`:'');
+  const redraw=()=>drawUnits(data);
+  panel.querySelectorAll('[data-u]').forEach(el=>el.addEventListener(el.tagName==='INPUT'?'input':'change',()=>{unitsUI[el.dataset.u]=el.value;unitsUI.shown=100;unitsUI.open=null;
+    if(el.tagName==='INPUT'){clearTimeout(drawUnits.t);drawUnits.t=setTimeout(()=>{redraw();const s=$('#chart-panel input[data-u="search"]');if(s){s.focus();s.setSelectionRange(s.value.length,s.value.length);}},250);}else redraw();}));
+  panel.querySelectorAll('th[data-sort]').forEach(el=>el.addEventListener('click',()=>{const k=el.dataset.sort;unitsUI.dir=unitsUI.sort===k?-unitsUI.dir:(['mw','start','planned'].includes(k)?-1:1);unitsUI.sort=k;redraw();}));
+  panel.querySelectorAll('tr.units-row').forEach(el=>el.addEventListener('click',e=>{if(e.target.closest('a'))return;const i=Number(el.dataset.i);unitsUI.open=unitsUI.open===i?null:i;redraw();}));
+  panel.querySelector('.units-more')?.addEventListener('click',()=>{unitsUI.shown+=500;redraw();});
+  panel.querySelector('.units-csv').addEventListener('click',()=>{
+    const esc=v=>{const t=String(v??'');return /[",\n]/.test(t)?`"${t.replace(/"/g,'""')}"`:t;};
+    const header=['GEM unit/phase ID','Plant name','Unit name','Country/Area','Subnational unit (province, state)','Capacity (MW)','Status','Combustion technology','Plant type','Captive','Start year','Retired year','Planned retirement','Wiki URL',`Change ${pick?.[2]||''}`,...periods];
+    const lines=[header.map(esc).join(',')].concat(idx.map(i=>[C.id[i],C.plant[i],C.unit[i],C.country[i],C.sub[i],C.mw[i],C.status[i],C.tech[i],C.ptype[i],C.captive[i],C.start[i],C.retired[i],C.planned[i],C.wiki[i],changeAt(i,pick),...[...U.history[i]].map(k=>k==='-'?'':word[k])].map(esc).join(',')));
+    const blob=new Blob(['﻿'+lines.join('\n')],{type:'text/csv'}),a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);a.download=`gcpt-units-${String(data.unitsPlace||'all').toLowerCase().replace(/[^a-z0-9]+/g,'-')}-${metadata.latest_period.replace(' ','-').toLowerCase()}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);});
 }
 function drawTable(columns,rows){const panel=$('#table-panel');if(!rows.length){panel.innerHTML='<div class="empty-state">No rows match this selection.</div>';return;}const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const heading=activeView==='status_rank'?'Country rankings':'Data table';panel.innerHTML=`<h3>${escape(heading)}</h3><table><thead><tr>`+columns.map(c=>`<th>${escape(c.label)}</th>`).join('')+'</tr></thead><tbody>'+rows.map(row=>(row._summary?'<tr class="summary-row">':'<tr>')+columns.map(c=>{const value=row[c.key],display=c.numeric?(value==null||value===''?'':formatNumber(value)):activeView==='status_all'&&c.key==='category'?statusLabel(value):(value??'');return `<td>${escape(display)}</td>`;}).join('')+'</tr>').join('')+'</tbody></table>';}
 
