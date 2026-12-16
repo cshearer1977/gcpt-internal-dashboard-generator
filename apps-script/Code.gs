@@ -125,7 +125,7 @@ function publishDashboard(period, data) {
     const expected = ['activity_by_year_data.csv', 'commitments.csv', 'dashboard_aggregates.csv',
       'run_summary.json', 'status_rank_data.csv', 'units_dashboard.csv'];
     // Pages added later publish their tables when present; older releases simply lack them.
-    const optional = ['capacity_factor_history.csv'];
+    const optional = ['capacity_factor_history.csv', 'summary_input.csv'];
     const names = Object.keys(release.files || {});
     if (release.version !== 1 || !expected.every(name => typeof release.files[name] === 'string') ||
         names.some(name => !expected.includes(name) && !optional.includes(name)) ||

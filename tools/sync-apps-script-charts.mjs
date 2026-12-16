@@ -208,7 +208,8 @@ if (!assets.workerSource.includes("q.get('activity_categories')")) throw new Err
     if (ws.split(restoreLine).length !== 2) throw new Error('Could not find the hosted release restore.');
     ws = ws.replace(restoreLine, restoreLine + optionalRestore);
   }
-  const optionalDecl = "\n// Published if present; releases made before these pages open without them.\nconst optionalReleaseFiles = ['capacity_factor_history.csv'];\n";
+  const optionalDecl = "\n// Published if present; releases made before these pages open without them.\nconst optionalReleaseFiles = ['capacity_factor_history.csv', 'summary_input.csv'];\n";
+  ws = ws.replace("\n// Published if present; releases made before these pages open without them.\nconst optionalReleaseFiles = ['capacity_factor_history.csv'];\n", optionalDecl);
   ws = ws.replace("\n// Published if present; releases made before these pages open without them.\nconst optionalReleaseFiles = ['capacity_factor_history.csv', 'profile_plants.csv'];\n", optionalDecl);
   if (!ws.includes(optionalDecl)) {
     const at = ws.indexOf('\nasync function exportRelease()');
@@ -251,6 +252,30 @@ if (!assets.workerSource.includes("q.get('activity_categories')")) throw new Err
     if (hs >= 0) { const he = ws.indexOf('    # END SUMMARY VIEW\n', hs) + '    # END SUMMARY VIEW\n'.length; ws = ws.slice(0, hs) + worker.slice(ss, se) + ws.slice(he); }
     else { const at = ws.indexOf("elif view=='units':"); if (at < 0) throw new Error('Could not place the hosted summary block.'); ws = ws.slice(0, at) + worker.slice(ss, se) + ws.slice(at); }
   }
+  // A shared link opens the published release without the build files: it gets the summary module too.
+  const restoreSig = 'async function restoreRelease({data, period}) {';
+  const restoreSigNew = 'async function restoreRelease({data, period, summaryTables}) {';
+  if (ws.includes(restoreSig)) ws = ws.replace(restoreSig, restoreSigNew);
+  if (!ws.includes(restoreSigNew)) throw new Error('Could not find the hosted release restore.');
+  const restoreWrite = "    if (summaryTables) { try { pyodide.FS.mkdir('/work/python'); } catch {} pyodide.FS.writeFile('/work/python/summary_tables.py', summaryTables); }\n";
+  const restoreOpen = '    await openDashboard();\n  } catch (error) {\n    self.postMessage({type:\'error\', message:cleanError(error)});\n  }\n}\n\nfunction cleanError';
+  if (!ws.includes(restoreWrite)) {
+    if (ws.split(restoreOpen).length !== 2) throw new Error('Could not find where the hosted restore opens the dashboard.');
+    ws = ws.replace(restoreOpen, restoreWrite + restoreOpen);
+  }
+  // The Excel download needs openpyxl, which a shared link's engine doesn't load until asked.
+  const queryStart = 'async function query(message){\n  try{';
+  const xlsxInstall = "if(message.params&&message.params.sum_xlsx){await pyodide.loadPackage('micropip');await pyodide.runPythonAsync(\"import micropip; await micropip.install(['openpyxl==3.1.5', 'et-xmlfile==2.0.0'], deps=False)\");}";
+  if (!ws.includes(xlsxInstall)) {
+    if (ws.split(queryStart).length !== 2) throw new Error('Could not find the hosted query.');
+    ws = ws.replace(queryStart, queryStart + xlsxInstall);
+  }
+  // Summary tables from a shared link: the published release keeps the GCPT columns the tables use.
+  const summaryInput = "_gp=globals().get('gcpt_path')\nimport os as _os\nif _gp and _os.path.exists(str(_gp)) and _os.path.exists('/work/python/summary_tables.py'):\n    import sys as _sys\n    if '/work/python' not in _sys.path:_sys.path.insert(0,'/work/python')\n    from build_gcpt_dashboard import read_units_workbook as _ruw\n    from summary_tables import SUMMARY_INPUT_COLUMNS as _sic\n    _sg=_ruw(_gp);_sg[[c for c in _sic if c in _sg.columns]].to_csv(out/'summary_input.csv',index=False)\n";
+  if (!ws.includes("to_csv(out/'summary_input.csv',index=False)")) {
+    if (ws.split(unitAnchor).length !== 2) throw new Error('Could not find the hosted release unit export.');
+    ws = ws.replace(unitAnchor, summaryInput + unitAnchor);
+  }
   // The Units view block runs in the hosted worker as in worker.mjs.
   {
     const us = worker.indexOf("elif view=='units':"), ue = worker.indexOf('    # END UNITS VIEW\n', us) + '    # END UNITS VIEW\n'.length;
@@ -276,7 +301,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.16.156');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.16.157');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');

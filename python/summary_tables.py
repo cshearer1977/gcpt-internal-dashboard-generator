@@ -2146,6 +2146,14 @@ def _dashboard_checks(t, agg, latest_period):
     return f"Dashboard {what} ({ {'capacity_mw': 'MW', 'units': 'units', 'power_stations': 'power stations'}[metric] }, {compared:,} cells)", out
 
 
+# The GCPT columns the tables (and their checks) use. Published dashboards keep just these, as
+# summary_input.csv, so the Summary tables page also works from a shared dashboard link.
+SUMMARY_INPUT_COLUMNS = [
+    "GEM location ID", "Country/Area", "Capacity (MW)", "Status", "Start year", "Retired year",
+    "Planned retirement", "Combustion technology", "Subnational unit (province, state)", "Subregion",
+    "Region", "Captive", "Annual CO2 (million tonnes / annum)", "Lifetime CO2 (million tonnes)",
+]
+
 STANDARD_STATUSES = ["announced", "pre-permit", "permitted", "construction", "shelved", "cancelled", "operating", "mothballed", "retired"]
 
 

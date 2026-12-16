@@ -158,7 +158,7 @@ json.dumps({'latest_period':summary['latest_period'],'periods':summary['historic
 'statuses':['Operating + Mothballed','operating','mothballed','retired','Active pipeline','Pre-construction','announced','pre-permit','permitted','construction','shelved','cancelled','Shelved + Cancelled'],
 'change_categories':sorted(agg.loc[(agg.analysis=='change')&(~agg.category.isin(['XXX','No change','[check]'])),'category'].dropna().astype(str).unique().tolist()),
 'permit_years':permit_years,
-'summary_available':bool(globals().get('gcpt_path')),
+'summary_available':bool(globals().get('gcpt_path')) or (out/'summary_input.csv').exists(),
 'us_phaseout':bool(all(c in units.columns for c in ['Coal phaseout commitment','Country/Area','Status']) and pd.to_numeric(units.loc[(units['Country/Area'].astype(str)=='United States')&units['Status'].astype(str).str.lower().isin(['operating','mothballed','construction']),'Coal phaseout commitment'],errors='coerce').le(2050).any()),
 'region_tree':({str(r):sorted(units.loc[units['Region']==r,'Subregion'].dropna().astype(str).unique().tolist()) for r in sorted(units['Region'].dropna().unique())} if 'Region' in units.columns and 'Subregion' in units.columns else {}),
 'country_regions':({str(c):[str(x) for x in g[['Region','Subregion']].dropna().iloc[0].tolist()] for c,g in units.groupby('Country/Area') if len(g[['Region','Subregion']].dropna())} if 'Region' in units.columns and 'Subregion' in units.columns and 'Country/Area' in units.columns else {}),
@@ -805,23 +805,28 @@ elif view=='summary':
     # numbers, previewed, downloaded as Excel and (Apps Script site) written to Google Sheets.
     import os, sys, base64
     result['chartType']='summary'
+    # The GCPT this dashboard was built from, or (a published dashboard) the GCPT columns it kept.
     gp=globals().get('gcpt_path')
-    if not gp or not os.path.exists(str(gp)) or not os.path.exists('/work/python/summary_tables.py'):
+    if not gp or not os.path.exists(str(gp)):gp='/work/output/summary_input.csv'
+    if not os.path.exists(str(gp)) or not os.path.exists('/work/python/summary_tables.py'):
         result['summaryMissing']=True
     else:
         if '/work/python' not in sys.path:sys.path.insert(0,'/work/python')
         import summary_tables as ST
-        from build_gcpt_dashboard import read_units_workbook
         key=(str(q.get('sum_release')),int(q.get('sum_last_year')),int(q.get('sum_planned_from')),int(q.get('sum_planned_to') or 2040),str(gp))
         if globals().get('_sum_key')!=key:
-            _u=read_units_workbook(gp)
+            if str(gp).endswith('summary_input.csv'):_u=pd.read_csv(gp,low_memory=False)
+            else:
+                from build_gcpt_dashboard import read_units_workbook
+                _u=read_units_workbook(gp)
             _t=ST.build_summary_tables(_u,key[0],key[1],key[2],key[3])
             globals().update(_sum_key=key,_sum_units=_u,_sum_tables=_t,_sum_checks=ST.check_tables(_t,agg,summary['latest_period'],_u),_sum_notes=ST.input_notes(_u))
         tabs=[]
         for t,c in zip(_sum_tables,_sum_checks):
             h,r=ST.prepare_table(t['frame'])
             tabs.append({'title':t['title'],'tab':ST.tab_label(t),'sheet_url':t['sheet_url'],'worksheet_name':t['worksheet_name'],'headers':h,'rows':json.loads(json.dumps(r,default=lambda v:float(v) if hasattr(v,'__float__') else str(v))),'check':c})
-        result['summary']={'release':key[0],'last_year':key[1],'planned_from':key[2],'planned_to':key[3],'source':os.path.basename(str(gp)),'tables':tabs,'notes':_sum_notes,'release_line':ST.release_line(key[0])}
+        src_name=os.path.basename(str(summary.get('gcpt_source') or gp)) if str(gp).endswith('summary_input.csv') else os.path.basename(str(gp))
+        result['summary']={'release':key[0],'last_year':key[1],'planned_from':key[2],'planned_to':key[3],'source':src_name,'tables':tabs,'notes':_sum_notes,'release_line':ST.release_line(key[0])}
         if q.get('sum_xlsx'):
             ST.write_xlsx(_sum_tables,key[0],'/work/output/summary_tables.xlsx')
             result['summaryXlsx']=base64.b64encode(open('/work/output/summary_tables.xlsx','rb').read()).decode()
