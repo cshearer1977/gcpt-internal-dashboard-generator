@@ -1,5 +1,5 @@
-import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261216.154';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261216.154';
+import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261216.155';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261216.155';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -97,7 +97,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261216.154',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261216.155',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -901,7 +901,7 @@ function emberBundle(references){
 // cells, and the change it made in a chosen period (the same change key as Status changes). Filters,
 // sorting, the unit's history and the CSV download all run here on the rows the worker sent.
 const UNIT_STATUS=[['A','announced','#F4C7C3'],['P','pre-permit','#E89B95'],['M','permitted','#D8655F'],['C','construction','#A83A3F'],['O','operating','#004F61'],['B','mothballed','#6E8C91'],['R','retired','#9AA6AA'],['S','shelved','#E8C48A'],['X','cancelled','#D5D9DA']];
-const unitsUI={search:'',status:'',tech:'',change:'',period:'',sort:'mw',dir:-1,shown:100,open:null};
+const unitsUI={search:'',status:'',country:'',change:'',period:'',sort:'mw',dir:-1,shown:100,open:null};
 function drawUnits(data){
   const panel=$('#chart-panel'),h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   $('#summary-cards').replaceChildren();$('#table-panel').hidden=true;$('#download-view').disabled=true;
@@ -920,34 +920,35 @@ function drawUnits(data){
   const pick=allPairs.find(x=>x[2]===unitsUI.period)||allPairs[0];
   const changeAt=(i,[a,b])=>{const f=U.history[i][a],t=U.history[i][b];return U.key[nameOf(f)+nameOf(t)]||(f===t?'No change':`${nameOf(f)} → ${nameOf(t)}`);};
   const changes=[...new Set(Object.values(U.key))].filter(c=>c&&c!=='No change'&&c!=='[check]').sort();
-  const statuses=[...new Set(C.status.filter(Boolean))].sort(),techs=[...new Set(C.tech.filter(Boolean))].sort();
+  const statuses=[...new Set(C.status.filter(Boolean))].sort(),countries=[...new Set(C.country.filter(Boolean))].sort();
+  if(unitsUI.country&&!countries.includes(unitsUI.country))unitsUI.country='';
   const opts=(list,val,any)=>`<option value="">${any}</option>`+list.map(x=>`<option${x===val?' selected':''}>${h(x)}</option>`).join('');
   const controls=`<div class="units-filters">
     <label>Search<input type="search" data-u="search" value="${h(unitsUI.search)}" placeholder="Plant, unit or ID"></label>
     <label>Status today<select data-u="status">${opts(statuses,unitsUI.status,'Any')}</select></label>
-    <label>Technology<select data-u="tech">${opts(techs,unitsUI.tech,'Any')}</select></label>
+    <label>Country/area<select data-u="country">${opts(countries,unitsUI.country,'All')}</select></label>
     <label>Change<select data-u="change">${opts(changes,unitsUI.change,'Any (show all units)')}</select></label>
     <label>Period<select data-u="period">${allPairs.map(x=>`<option${x[2]===unitsUI.period?' selected':''}>${h(x[2])}</option>`).join('')}</select></label></div>`;
   const q=unitsUI.search.trim().toLowerCase();
   let idx=[];for(let i=0;i<n;i++){
     if(unitsUI.status&&C.status[i]!==unitsUI.status)continue;
-    if(unitsUI.tech&&C.tech[i]!==unitsUI.tech)continue;
+    if(unitsUI.country&&C.country[i]!==unitsUI.country)continue;
     if(unitsUI.change&&changeAt(i,pick)!==unitsUI.change)continue;
     if(q&&![C.plant[i],C.unit[i],C.id[i]].some(v=>String(v??'').toLowerCase().includes(q)))continue;
     idx.push(i);}
   const sortKey={plant:i=>`${C.plant[i]} ${C.unit[i]}`,country:i=>`${C.country[i]} ${C.sub[i]||''}`,sub:i=>C.sub[i]||'',mw:i=>C.mw[i]??-1,status:i=>C.status[i]||'',tech:i=>C.tech[i]||'',start:i=>C.start[i]??-1,planned:i=>C.planned[i]??-1,change:i=>changeAt(i,pick)}[unitsUI.sort]||(i=>C.mw[i]??-1);
   idx.sort((a,b)=>{const x=sortKey(a),y=sortKey(b);return (x<y?-1:x>y?1:0)*unitsUI.dir;});
   const gw=idx.reduce((t,i)=>t+(C.mw[i]||0),0)/1000;
-  const cols=[['plant','Plant · unit'],['country','Place'],['mw','MW'],['status','Status'],['tech','Technology'],['start','Start'],['change',`Change, ${pick?pick[2].replace(/ \(.*\)/,''):''}`],['strip',`Status, ${periods[0]} → ${periods.at(-1)}`]];
+  const cols=[['plant','Plant · unit'],['country','Country/area'],['sub','Province/state'],['mw','MW'],['status','Status'],['tech','Technology'],['start','Start'],['change',`Change, ${pick?pick[2].replace(/ \(.*\)/,''):''}`],['strip',`Status, ${periods[0]} → ${periods.at(-1)}`]];
   const th=cols.map(([k,t])=>`<th${k==='strip'?'':` data-sort="${k}"`} class="${['mw','start'].includes(k)?'num':''}${unitsUI.sort===k?' sorted':''}">${h(t)}${unitsUI.sort===k?(unitsUI.dir>0?' ▲':' ▼'):''}</th>`).join('');
   const strip=i=>`<span class="units-strip">${[...U.history[i]].map((k,j)=>`<i title="${h(periods[j])}: ${k==='-'?'not in tracker':h(word[k])}" style="${k==='-'?'':`background:${color[k]}`}"${k==='-'?' class="none"':''}></i>`).join('')}</span>`;
   const detail=i=>{const hist=U.history[i],rows=[];for(let j=1;j<hist.length;j++)if(hist[j]!==hist[j-1])rows.push(`<tr><td>${h(periods[j-1])} to ${h(periods[j])}</td><td>${h(U.key[nameOf(hist[j-1])+nameOf(hist[j])]||'')}</td><td>${hist[j-1]==='-'?'—':h(word[hist[j-1]])} → ${h(word[hist[j]]||'—')}</td></tr>`);
     const facts=[['GEM unit ID',C.id[i]],['Plant type',C.ptype[i]],['Captive',C.captive[i]],['Start year',C.start[i]],['Retired year',C.retired[i]],['Planned retirement',C.planned[i]]].filter(([,v])=>v!=null&&v!=='').map(([k,v])=>`<span><em>${k}</em> ${h(v)}</span>`).join('');
     return `<tr class="units-detail"><td colspan="${cols.length}"><div class="units-facts">${facts}${C.wiki[i]?`<a href="${h(C.wiki[i])}" target="_blank" rel="noopener">GEM.wiki page</a>`:''}</div>${rows.length?`<table class="units-history"><thead><tr><th>Period</th><th>Change</th><th>Status</th></tr></thead><tbody>${rows.join('')}</tbody></table>`:'<p>No status changes recorded since '+h(periods[0])+'.</p>'}</td></tr>`;};
   const body=idx.slice(0,unitsUI.shown).map(i=>{const ch=changeAt(i,pick);
-    return `<tr data-i="${i}" class="units-row${unitsUI.open===i?' open':''}"><td><b>${h(C.plant[i])}</b>${C.unit[i]&&C.unit[i]!=='--'?` <span class="muted">· ${h(C.unit[i])}</span>`:''}</td><td class="units-place">${C.sub[i]?`${h(C.sub[i])}, `:''}${h(C.country[i])}</td><td class="num">${C.mw[i]!=null?formatNumber(C.mw[i]):''}</td><td>${h(statusLabel(C.status[i]||''))}</td><td>${h(C.tech[i]||'')}</td><td class="num">${C.start[i]??''}</td><td${ch==='No change'?' class="muted"':''}>${h(ch)}</td><td>${strip(i)}</td></tr>`+(unitsUI.open===i?detail(i):'');}).join('');
+    return `<tr data-i="${i}" class="units-row${unitsUI.open===i?' open':''}"><td><b>${h(C.plant[i])}</b>${C.unit[i]&&C.unit[i]!=='--'?` <span class="muted">· ${h(C.unit[i])}</span>`:''}</td><td class="units-place">${h(C.country[i])}</td><td class="units-place">${h(C.sub[i]||'')}</td><td class="num">${C.mw[i]!=null?formatNumber(C.mw[i]):''}</td><td>${h(statusLabel(C.status[i]||''))}</td><td>${h(C.tech[i]||'')}</td><td class="num">${C.start[i]??''}</td><td${ch==='No change'?' class="muted"':''}>${h(ch)}</td><td>${strip(i)}</td></tr>`+(unitsUI.open===i?detail(i):'');}).join('');
   const legend=`<div class="units-legend">${UNIT_STATUS.map(([,w,c])=>`<span><i style="background:${c}"></i>${h(statusLabel(w))}</span>`).join('')}<span><i class="none"></i>Not in tracker</span></div>`;
-  panel.innerHTML=head+controls+`<div class="units-summary"><span><b>${idx.length.toLocaleString('en-US')} units</b> · ${formatValue(gw)} GW · ${h(data.unitsPlace==='Global'?'worldwide':data.unitsPlace)}</span><button type="button" class="download-button units-csv">Download CSV</button></div>`+legend
+  panel.innerHTML=head+controls+`<div class="units-summary"><span><b>${idx.length.toLocaleString('en-US')} units</b> · ${formatValue(gw)} GW · ${h(unitsUI.country||(data.unitsPlace==='Global'?'worldwide':data.unitsPlace))}</span><button type="button" class="download-button units-csv">Download CSV</button></div>`+legend
     +`<div class="units-wrap"><table class="units-table"><thead><tr>${th}</tr></thead><tbody>${body||`<tr><td colspan="${cols.length}" class="muted">No units match these filters.</td></tr>`}</tbody></table></div>`
     +(idx.length>unitsUI.shown?`<button type="button" class="units-more">${idx.length-unitsUI.shown<=500?`Show the remaining ${(idx.length-unitsUI.shown).toLocaleString('en-US')}`:`Show 500 more of ${(idx.length-unitsUI.shown).toLocaleString('en-US')}`}</button>`:'');
   const redraw=()=>drawUnits(data);
