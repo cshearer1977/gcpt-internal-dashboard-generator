@@ -312,3 +312,5 @@ button.region-group-title[aria-expanded="true"]::before { content: "▾ "; }
 .pub-steps .download-button { margin: 6px 0 0 10px; }
 .pub-state { margin-top: 4px; font-size: .9rem; }
 .pub-error { color: #a93f45; font-weight: 600; }
+
+.overview-movers-note { margin: -4px 0 10px; color: #3a4a50; font-size: .86rem; line-height: 1.45; }

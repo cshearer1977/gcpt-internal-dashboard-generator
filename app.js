@@ -1,5 +1,5 @@
-import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261217.1';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261217.1';
+import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261217.2';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261217.2';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -99,7 +99,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261217.1',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261217.2',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -1152,13 +1152,15 @@ function drawOverview(data){
   const label=releaseLabel(M.latest||metadata.latest_period);
   const spec={kind:'grouped',rows:data.overviewChanges||[],series:places,colors:seriesColors(places),unit:'GW',legendFromSeries:true,
     title:`What changed in ${M.annual?String(M.latest).slice(3):M.latest} (since ${M.previous})`,subtitle:`Coal power capacity newly proposed or revived, starting construction, starting operation, retired, shelved or cancelled · GW`,
-    source:`Source: Global Energy Monitor, Global Coal Plant Tracker, ${label}. Global includes China and India.`,
+    source:`Source: Global Energy Monitor, Global Coal Plant Tracker, ${label}. ${places.includes('Rest of world')?'Rest of world is Global minus China and India.':'Global includes China and India.'}`,
     editKey:`overview:changes:${M.annual?'year':'half'}`,filename:`gcpt-overview-changes-${String(M.latest).replace(' ','-').toLowerCase()}`,
     tooltip:(i,p)=>tooltipTable({Proposed:'Newly proposed or revived',Construction:'Started construction',Operating:'Started operating'}[p.rows[i].label]||p.rows[i].label,(p.activeSeries||places).map(g=>({name:g,value:p.rows[i].values[g],color:p.colors[g]})),'GW')};
   renderChart($('#chart-panel'),spec);
   $('#table-panel').hidden=false;
   drawTable(data.columns||[],data.rows||[]);
-  const tp=$('#table-panel'),title=tp.querySelector('h3');if(title)title.textContent=`Biggest movers since ${M.previous}`;
+  const tp=$('#table-panel'),title=tp.querySelector('h3');if(title){title.textContent=`Biggest movers since ${M.previous}`;
+    // The chart counts flows; this table compares stocks, so the two rarely match.
+    title.insertAdjacentHTML('afterend',`<p class="overview-movers-note">Each country’s capacity in each status in ${h(M.previous)} and ${h(M.latest)}. Unlike the chart above, which counts capacity moving into a status, this nets out what arrived and what left. Construction can shrink in a year of new construction starts if more units finished and began operating.</p>`);}
   // The release band sits above the cards; where to go next and the build checks below the panels.
   $('#summary-cards').insertAdjacentHTML('beforebegin',`<div id="overview-head" class="units-source"><b>GCPT ${h(label)} release</b> (data to ${h(M.latest)})${when?` · dashboard built ${h(when)}`:''}${M.gcpt?` · from ${h(M.gcpt)}`:''} · ${Number(M.units||0).toLocaleString('en-US')} units in ${Number(M.countries||0).toLocaleString('en-US')} countries and areas</div>`);
   document.querySelector('.visual-grid').insertAdjacentHTML('afterend','<div id="overview-extra"></div>');const ex=$('#overview-extra');

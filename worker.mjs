@@ -208,7 +208,11 @@ if view=='overview':
     ch=agg[(agg.analysis==('annual_change' if annual else 'change'))&(agg.metric=='capacity_mw')&(agg.plant_type=='All')&(agg.period==(lp[3:] if annual else lp))].set_index(['geography','category'])['value']
     cats=[('Proposed (new or revived)','Proposed'),('Started construction','Construction'),('Started operating','Operating'),('Retired','Retired'),('Shelved','Shelved'),('Cancelled','Cancelled')]
     places=[g for g in ['Global','China','India'] if (g,'operating') in st_now.index or g=='Global']
-    result['overviewChanges']=[{'label':l,'values':{g:round(abs(float(ch.get((g,c),0.0)))/1000,2) for g in places},'unit':'GW'} for c,l in cats]
+    # Rest of world: everything outside China and India (Global minus the two; neither overlaps the other).
+    rest='Rest of world' if 'China' in places and 'India' in places else None
+    flow=lambda g,c:abs(float(ch.get((g,c),0.0)))
+    result['overviewChanges']=[{'label':l,'values':{**{g:round(flow(g,c)/1000,2) for g in places},**({rest:round(max(flow('Global',c)-flow('China',c)-flow('India',c),0.0)/1000,2)} if rest else {})},'unit':'GW'} for c,l in cats]
+    if rest:places=places+[rest]
     result['overviewPlaces']=places
     countries=sorted(set(units['Country/Area'].dropna().astype(str)))
     movers=[]
