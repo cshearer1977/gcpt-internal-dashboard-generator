@@ -72,6 +72,7 @@ assets.gcptBuilder = read('python/build_gcpt.py');
 assets.gcptRelease = read('python/release_workbook.py');
 assets.gcptAbout = read('data/gcpt_about.json');
 assets.summaryTables = read('python/summary_tables.py');
+assets.publicDashboard = read('python/public_dashboard.py');
 const hostedGcptStart = assets.workerSource.indexOf('async function buildGcpt(message){');
 const hostedBuildStart = assets.workerSource.indexOf('async function build(message){');
 if (hostedBuildStart < 0) throw new Error('Could not find the hosted dashboard builder.');
@@ -241,8 +242,10 @@ if (!assets.workerSource.includes("q.get('activity_categories')")) throw new Err
   // Step 3, Summary tables: the hosted build writes summary_tables.py next to the builder, and the
   // query block runs as in worker.mjs.
   const emberWrite = "if(message.ember)FS.writeFile('/work/ember_coal.json',message.ember);";
-  const summaryWrite = "if(message.sources.summaryTables)FS.writeFile('/work/python/summary_tables.py',message.sources.summaryTables);";
+  const summaryWrite = "if(message.sources.summaryTables)FS.writeFile('/work/python/summary_tables.py',message.sources.summaryTables);if(message.sources.publicDashboard)FS.writeFile('/work/python/public_dashboard.py',message.sources.publicDashboard);";
   ws = ws.split(summaryWrite).join('');
+  ws = ws.split("if(message.sources.summaryTables)FS.writeFile('/work/python/summary_tables.py',message.sources.summaryTables);").join('');
+  ws = ws.split("if(message.sources.publicDashboard)FS.writeFile('/work/python/public_dashboard.py',message.sources.publicDashboard);").join('');
   if (ws.split(emberWrite).length !== 2) throw new Error('Could not find the hosted builder write.');
   ws = ws.replace(emberWrite, emberWrite + summaryWrite);
   {
@@ -252,12 +255,22 @@ if (!assets.workerSource.includes("q.get('activity_categories')")) throw new Err
     if (hs >= 0) { const he = ws.indexOf('    # END SUMMARY VIEW\n', hs) + '    # END SUMMARY VIEW\n'.length; ws = ws.slice(0, hs) + worker.slice(ss, se) + ws.slice(he); }
     else { const at = ws.indexOf("elif view=='units':"); if (at < 0) throw new Error('Could not place the hosted summary block.'); ws = ws.slice(0, at) + worker.slice(ss, se) + ws.slice(at); }
   }
+  // Step 4, Public dashboard: the query block runs as in worker.mjs.
+  {
+    const ps = worker.indexOf("elif view=='public':"), pe = worker.indexOf('    # END PUBLIC VIEW\n', ps) + '    # END PUBLIC VIEW\n'.length;
+    if (ps < 0 || pe < ps) throw new Error('Could not find the public dashboard block.');
+    const hs = ws.indexOf("elif view=='public':");
+    if (hs >= 0) { const he = ws.indexOf('    # END PUBLIC VIEW\n', hs) + '    # END PUBLIC VIEW\n'.length; ws = ws.slice(0, hs) + worker.slice(ps, pe) + ws.slice(he); }
+    else { const at = ws.indexOf("elif view=='units':"); if (at < 0) throw new Error('Could not place the hosted public dashboard block.'); ws = ws.slice(0, at) + worker.slice(ps, pe) + ws.slice(at); }
+  }
   // A shared link opens the published release without the build files: it gets the summary module too.
   const restoreSig = 'async function restoreRelease({data, period}) {';
-  const restoreSigNew = 'async function restoreRelease({data, period, summaryTables}) {';
+  const restoreSigNew = 'async function restoreRelease({data, period, summaryTables, publicDashboard}) {';
   if (ws.includes(restoreSig)) ws = ws.replace(restoreSig, restoreSigNew);
+  ws = ws.replace('async function restoreRelease({data, period, summaryTables}) {', restoreSigNew);
   if (!ws.includes(restoreSigNew)) throw new Error('Could not find the hosted release restore.');
-  const restoreWrite = "    if (summaryTables) { try { pyodide.FS.mkdir('/work/python'); } catch {} pyodide.FS.writeFile('/work/python/summary_tables.py', summaryTables); }\n";
+  const restoreWrite = "    if (summaryTables) { try { pyodide.FS.mkdir('/work/python'); } catch {} pyodide.FS.writeFile('/work/python/summary_tables.py', summaryTables); }\n    if (publicDashboard) { try { pyodide.FS.mkdir('/work/python'); } catch {} pyodide.FS.writeFile('/work/python/public_dashboard.py', publicDashboard); }\n";
+  if (!ws.includes(restoreWrite)) ws = ws.split("    if (summaryTables) { try { pyodide.FS.mkdir('/work/python'); } catch {} pyodide.FS.writeFile('/work/python/summary_tables.py', summaryTables); }\n").join('');
   const restoreOpen = '    await openDashboard();\n  } catch (error) {\n    self.postMessage({type:\'error\', message:cleanError(error)});\n  }\n}\n\nfunction cleanError';
   if (!ws.includes(restoreWrite)) {
     if (ws.split(restoreOpen).length !== 2) throw new Error('Could not find where the hosted restore opens the dashboard.');
@@ -265,7 +278,8 @@ if (!assets.workerSource.includes("q.get('activity_categories')")) throw new Err
   }
   // The Excel download needs openpyxl, which a shared link's engine doesn't load until asked.
   const queryStart = 'async function query(message){\n  try{';
-  const xlsxInstall = "if(message.params&&message.params.sum_xlsx){await pyodide.loadPackage('micropip');await pyodide.runPythonAsync(\"import micropip; await micropip.install(['openpyxl==3.1.5', 'et-xmlfile==2.0.0'], deps=False)\");}";
+  ws = ws.split("if(message.params&&message.params.sum_xlsx){await pyodide.loadPackage('micropip');await pyodide.runPythonAsync(\"import micropip; await micropip.install(['openpyxl==3.1.5', 'et-xmlfile==2.0.0'], deps=False)\");}").join('');
+  const xlsxInstall = "if(message.params&&(message.params.sum_xlsx||message.params.pub_zip||message.params.pub_files)){await pyodide.loadPackage('micropip');await pyodide.runPythonAsync(\"import micropip; await micropip.install(['openpyxl==3.1.5', 'et-xmlfile==2.0.0'], deps=False)\");}";
   if (!ws.includes(xlsxInstall)) {
     if (ws.split(queryStart).length !== 2) throw new Error('Could not find the hosted query.');
     ws = ws.replace(queryStart, queryStart + xlsxInstall);
@@ -308,7 +322,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.16.162');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.17.1');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');

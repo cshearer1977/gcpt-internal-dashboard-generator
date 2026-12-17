@@ -64,6 +64,7 @@ function releaseRegister_(properties) {
         replacedAt: a.replacedAt || '', replacedBy: a.replacedBy || '', schema: a.schema || '',
         gcptName: a.gcptName || '', qaFileId: a.qaFileId || '',
         summaryWrittenAt: a.summaryWrittenAt || '', summaryBackupId: a.summaryBackupId || '',
+        publicPr: a.publicPr || '', publicDownloadsAt: a.publicDownloadsAt || '',
       });
     });
     pageToken = page.nextPageToken;
@@ -85,6 +86,7 @@ function describeRelease_(register, r, publisher) {
     id: r.id, period: r.period, label: releaseLabel_(r.period), publishedAt: r.publishedAt, status: r.status,
     officialAt: r.officialAt, latest: Boolean(register.latest && r.id === register.latest.id),
     legacy: Boolean(r.schema && r.schema !== '3'), gcptName: r.gcptName, hasQa: Boolean(r.qaFileId), summaryWrittenAt: r.summaryWrittenAt,
+    publicPr: r.publicPr, publicDownloadsAt: r.publicDownloadsAt,
   };
   if (publisher) {
     Object.assign(out, {publishedBy: r.publishedBy, officialBy: r.officialBy, replacedAt: r.replacedAt, replacedBy: r.replacedBy,
@@ -475,4 +477,177 @@ function writeSummaryTable(spec) {
   });
   SpreadsheetApp.flush();
   return {spreadsheet: ss.getName(), tab: ws.getName(), rows: nRows};
+}
+
+// Step 4, Public dashboard: GEM's public GCPT dashboard lives in GlobalEnergyMonitor/GCPT-dashboard-v2
+// (deployed to Heroku from main), and its four Flourish charts link to download files in Drive.
+// The page builds the files; these functions read the repo, open a pull request (never pushing to
+// main) and replace the download files in place, so their links never change.
+// Script Property GITHUB_TOKEN: a fine-grained token for that repo (Contents and Pull requests: write).
+const PUBLIC_REPO = 'GlobalEnergyMonitor/GCPT-dashboard-v2';
+const PUBLIC_DOWNLOAD_FILES = {
+  cumulative: {id: '120w0r0gDgWIR_7c38b0lA11ElyEVYG9k', title: 'Cumulative coal-fired power capacity by year'},
+  added_retired_net_change: {id: '1RICjfmZ7GQBaj5NI5S7WRttW5xZquarL', title: 'Coal-fired power capacity additions and retirements by year'},
+  status_over_time: {id: '1IMbaMDd28raDLw71UWEGZgA3obYQVAG7', title: 'Coal-fired power capacity by status and year'},
+  age_type: {id: '1sJaujnG4X2QnlyOCwBh_qLPZoWh2PCGN', title: 'Operating coal-fired power capacity by age and technology'},
+};
+const PUBLIC_REPO_PATH = /^public\/assets\/((chart|page|text)-config\.json|data\/gcpt_h[12]_\d{4}_(cumulative|added_retired_net_change|status_over_time|age_type|data_ticker)\.json|data\/gcpt_h[12]_\d{4}_dashboard_data\.xlsx)$/;
+
+function requirePublicPublisher_() {
+  const properties = PropertiesService.getScriptProperties();
+  if (!canPublish_(properties)) throw new Error('Only dashboard publishers can update the public dashboard.');
+  return properties;
+}
+
+function github_(method, path, payload, raw) {
+  const token = PropertiesService.getScriptProperties().getProperty('GITHUB_TOKEN');
+  const headers = {Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'};
+  if (token) headers.Authorization = 'Bearer ' + token;
+  const options = {method, headers, muteHttpExceptions: true};
+  if (payload) { options.contentType = 'application/json'; options.payload = JSON.stringify(payload); }
+  const response = UrlFetchApp.fetch('https://api.github.com/repos/' + PUBLIC_REPO + path, options);
+  const code = response.getResponseCode(), text = response.getContentText();
+  if (code >= 300) {
+    let message = text;
+    try { message = JSON.parse(text).message || text; } catch (_) {}
+    if (!token && (code === 401 || code === 403 || code === 404)) message += ' (no GITHUB_TOKEN in Script Properties)';
+    throw new Error('GitHub ' + code + ': ' + String(message).slice(0, 300));
+  }
+  return raw ? text : (text ? JSON.parse(text) : {});
+}
+
+// The repo's current config files and the status data the public dashboard shows now.
+function getPublicRepoFiles() {
+  requirePublicPublisher_();
+  const sha = github_('get', '/git/ref/heads/main').object.sha;
+  const read = path => github_('get', '/contents/' + path + '?ref=' + sha, null, true);
+  const chart = read('public/assets/chart-config.json');
+  const live = Object.keys(JSON.parse(chart)).map(k => JSON.parse(chart)[k].dataset)
+    .filter(d => /_status_over_time$/.test(d || ''))[0] || '';
+  return {
+    chart, page: read('public/assets/page-config.json'), text: read('public/assets/text-config.json'),
+    live_dataset: live, live_status: live ? read('public/assets/data/' + live + '.json') : '[]',
+    sha, source: '(main)',
+  };
+}
+
+// Commit the files to a new branch and open a pull request against main.
+function openPublicPullRequest(period, files, expectedBase) {
+  requirePublicPublisher_();
+  if (!PropertiesService.getScriptProperties().getProperty('GITHUB_TOKEN')) {
+    throw new Error('GITHUB_TOKEN is not set in Script Properties. Download the zip and open the pull request by hand.');
+  }
+  const m = /^H([12]) (\d{4})$/.exec(String(period));
+  if (!m || !Array.isArray(files) || !files.length || files.length > 20) throw new Error('Invalid public dashboard files.');
+  const slug = 'h' + m[1] + '_' + m[2];
+  const expected = [
+    'public/assets/chart-config.json', 'public/assets/page-config.json', 'public/assets/text-config.json',
+    'public/assets/data/gcpt_' + slug + '_cumulative.json',
+    'public/assets/data/gcpt_' + slug + '_added_retired_net_change.json',
+    'public/assets/data/gcpt_' + slug + '_status_over_time.json',
+    'public/assets/data/gcpt_' + slug + '_age_type.json',
+    'public/assets/data/gcpt_' + slug + '_data_ticker.json',
+    'public/assets/data/gcpt_' + slug + '_dashboard_data.xlsx',
+  ];
+  const paths = files.map(f => String(f && f.path || ''));
+  if (paths.length !== expected.length || new Set(paths).size !== expected.length || expected.some(path => paths.indexOf(path) < 0)) {
+    throw new Error('The release package must contain exactly the three config files, five datasets, and dashboard workbook. Rebuild it and try again.');
+  }
+  files.forEach(f => {
+    if (!f || !PUBLIC_REPO_PATH.test(String(f.path)) || typeof f.data !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(f.data)) {
+      throw new Error('Not a public dashboard file: ' + (f && f.path));
+    }
+    if (/gcpt_h[12]_\d{4}_/.test(f.path) && f.path.indexOf('gcpt_' + slug + '_') < 0) throw new Error('File does not match ' + period + ': ' + f.path);
+  });
+  const label = m[1] === '1' ? 'July ' + m[2] : 'January ' + (Number(m[2]) + 1);
+  const base = github_('get', '/git/ref/heads/main').object.sha;
+  if (!expectedBase || String(expectedBase) !== base) {
+    throw new Error('The public dashboard repository changed after this preview was loaded. Reload the GitHub files, review the updated comparison, and try again.');
+  }
+  // One open pull request per release: a second click (or a second PM) must not open another.
+  const open = github_('get', '/pulls?state=open&base=main&per_page=100')
+    .filter(pr => String(pr.head && pr.head.ref || '').indexOf('gcpt-' + slug + '-') === 0)[0];
+  if (open) {
+    throw new Error('A pull request for ' + label + ' is already open: ' + open.html_url + '. Merge or close it on GitHub before opening another.');
+  }
+  const baseTree = github_('get', '/git/commits/' + base).tree.sha;
+  const tree = files.map(f => ({
+    path: f.path, mode: '100644', type: 'blob',
+    sha: github_('post', '/git/blobs', {content: f.data, encoding: 'base64'}).sha,
+  }));
+  const newTree = github_('post', '/git/trees', {base_tree: baseTree, tree}).sha;
+  const who = userEmail_();
+  const commit = github_('post', '/git/commits', {
+    message: 'GCPT ' + label + ' update (' + period + ' data)\n\nBuilt by the GCPT internal dashboard' + (who ? ' for ' + who : '') + '.',
+    tree: newTree, parents: [base],
+  }).sha;
+  const branch = 'gcpt-' + slug + '-' + Utilities.formatDate(new Date(), 'UTC', 'yyyyMMdd-HHmmss');
+  github_('post', '/git/refs', {ref: 'refs/heads/' + branch, sha: commit});
+  const body = [
+    'GCPT ' + label + ' release (' + period + ' data), built and checked in the GCPT internal dashboard (step 4).',
+    '',
+    'Changes the five dashboard datasets, the download workbook, and the config files (dataset names, "last updated" date, country summaries).',
+    '',
+    'Merging into main rebuilds the public dashboard on Heroku. After merging:',
+    '- [ ] Flourish: update the x-axis ticks of the three time-series charts (28341797, 28341814, 28341833)',
+    '- [ ] Check the live dashboard',
+  ].join('\n');
+  const pr = github_('post', '/pulls', {title: 'GCPT ' + label + ' update', head: branch, base: 'main', body});
+  return {url: pr.html_url, number: pr.number, branch};
+}
+
+// Replace the four chart download files in place (same file, same link), after copying each
+// previous version to the release folder.
+function writePublicDownloads(period, downloads) {
+  const properties = requirePublicPublisher_();
+  if (!/^H[12] \d{4}$/.test(String(period)) || !Array.isArray(downloads)) throw new Error('Invalid download files.');
+  const required = Object.keys(PUBLIC_DOWNLOAD_FILES);
+  const suffixes = downloads.map(d => String(d && d.suffix || ''));
+  if (suffixes.length !== required.length || new Set(suffixes).size !== required.length || required.some(x => suffixes.indexOf(x) < 0)) {
+    throw new Error('The download package must contain exactly the four public Excel files. Rebuild it and try again.');
+  }
+  const folder = properties.getProperty('GCPT_RELEASE_FOLDER_ID');
+  if (!folder) throw new Error('The release folder (GCPT_RELEASE_FOLDER_ID) is not set, so the current download files cannot be backed up. Nothing was changed.');
+  const stamp = new Date().toISOString().replace(/:/g, '-');
+  const prepared = downloads.map(d => {
+    const target = PUBLIC_DOWNLOAD_FILES[d && d.suffix];
+    if (!target || typeof d.data !== 'string') throw new Error('Unknown download file: ' + (d && d.suffix));
+    const bytes = Utilities.base64Decode(d.data);
+    if (bytes.length < 4 || bytes[0] !== 80 || bytes[1] !== 75 || bytes.length > 20 * 1024 * 1024) throw new Error('Not an Excel file: ' + d.suffix);
+    return {suffix: d.suffix, target, bytes, backupUrl: ''};
+  });
+  // Finish every backup before changing any public file. If a backup fails, the current
+  // downloads remain untouched.
+  prepared.forEach(p => {
+    const copy = Drive.Files.copy({name: 'Backup – ' + p.target.title + ' – before ' + period + ' – ' + stamp + '.xlsx', parents: [folder]},
+      p.target.id, {supportsAllDrives: true, fields: 'id, webViewLink'});
+    p.backupUrl = copy.webViewLink || ('https://drive.google.com/file/d/' + copy.id + '/view');
+  });
+  // If a replacement fails part-way, say exactly which files already carry the new data.
+  const written = [];
+  prepared.forEach(p => {
+    const blob = Utilities.newBlob(p.bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', p.target.title + '.xlsx');
+    try {
+      Drive.Files.update({}, p.target.id, blob, {supportsAllDrives: true});
+    } catch (error) {
+      const left = prepared.filter(x => x !== p && written.indexOf(x) < 0).map(x => x.target.title);
+      throw new Error('Could not replace "' + p.target.title + '": ' + (error.message || error) + '. ' +
+        (written.length ? 'Already replaced with the new data: ' + written.map(x => x.target.title).join('; ') + '. ' : 'No download file was replaced. ') +
+        'Still on the previous data: ' + [p.target.title].concat(left).join('; ') + '. ' +
+        'Backups of all four previous files are in the release folder. Try again to finish, or restore the backups.');
+    }
+    written.push(p);
+  });
+  return prepared.map(p => ({suffix: p.suffix, title: p.target.title, url: 'https://drive.google.com/file/d/' + p.target.id + '/view', backupUrl: p.backupUrl}));
+}
+
+// Record the public dashboard hand-over on the release it was built from.
+function recordPublicStep(id, props) {
+  const properties = requirePublicPublisher_();
+  if (!releaseRegister_(properties).all.some(x => x.id === id)) return false;
+  const out = {};
+  if (props && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(String(props.publicPr || ''))) out.publicPr = String(props.publicPr);
+  if (props && props.publicDownloadsAt) out.publicDownloadsAt = new Date().toISOString();
+  if (Object.keys(out).length) setReleaseProperties_(id, out);
+  return true;
 }

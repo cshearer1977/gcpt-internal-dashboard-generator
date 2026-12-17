@@ -1,5 +1,5 @@
-import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261216.162';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261216.162';
+import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261217.1';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261217.1';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -22,10 +22,11 @@ const views = [
   ['overview','This release'],['profile','Country profile'],['units','Units'],['half_totals','Status trends'],['status_changes','Status changes'],['status_today','Status today'],['permits','Permits'],
   ['operating_history','Operating capacity'],['utilisation','Capacity factor & emissions'],['additions_retirements','Additions & retirements'],['planned_retirements','Planned retirements'],['commitments','Closure commitments'],
   ['country_compare','Changes by country'],['status_rank','Country rankings'],
-  ['activity','Activity by year'],['age','Plant age profile'],['status_all','Countries by status'],['changes_all','Countries by changes'],['summary','Summary tables']
+  ['activity','Activity by year'],['age','Plant age profile'],['status_all','Countries by status'],['changes_all','Countries by changes'],['summary','Summary tables'],['public','Public dashboard']
 ];
 const descriptions = {
   overview:'What’s in this release: global capacity by status and how it changed since the last release, this period’s status changes, the countries that moved most, and where to look next.',
+  public:'Step 4: GEM’s public GCPT dashboard, built from the same units as this dashboard and checked against it. See what changes online, then write the chart download files and open the pull request that updates the dashboard.',
   summary:'Step 3: GEM’s published summary tables, built from the same GCPT as this dashboard and checked against it. Preview each table, download them all as Excel, then write them to their Google Sheets.',
   units:'Every unit in the release, with its status each half-year and the change it made in a chosen period. Filter, sort, open a unit’s history, or download the rows as a CSV.',
   profile:'One country at a glance: key numbers, capacity by status, the latest year’s status changes, planned retirements and pledges, and the age of the fleet. Download it all as a PDF brief.',
@@ -98,7 +99,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261216.162',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261217.1',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -174,7 +175,7 @@ function initializeDashboard(){
   optionList($('#filter-start-year'),metadata.addition_years,metadata.addition_years[0]);
   optionList($('#filter-end-year'),metadata.addition_years,metadata.addition_years.at(-1));
   statusOptionList($('#filter-status'),metadata.statuses,'operating');
-  const nav=$('#dashboard-nav');nav.replaceChildren(...views.filter(([id])=>id!=='summary'||metadata?.summary_available).map(([id,label])=>{const b=document.createElement('button');b.className='nav-button';b.textContent=label;b.dataset.view=id;b.onclick=()=>setView(id);return b;}));
+  const nav=$('#dashboard-nav');nav.replaceChildren(...views.filter(([id])=>(id!=='summary'||metadata?.summary_available)&&(id!=='public'||typeof canPublish==='undefined'||canPublish)).map(([id,label])=>{const b=document.createElement('button');b.className='nav-button';b.textContent=label;b.dataset.view=id;b.onclick=()=>setView(id);return b;}));
   setView('overview');
   applyPendingFigure();
 }
@@ -222,11 +223,11 @@ function setView(view){
   const isMultiRegion=['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','commitments'].includes(view);
   $('#multi-geography-wrap').hidden=!isMultiRegion;
   $('#permit-scope-filter-wrap').hidden=view!=='permits';$('#permit-show-filter-wrap').hidden=view!=='permits';
-  $('#metric-filter-wrap').hidden=['commitments','utilisation','profile','units','summary','overview'].includes(view);$('#country-filter-wrap').hidden=view!=='profile';if(view==='profile')fillProfileCountries();$('#util-show-filter-wrap').hidden=view!=='utilisation';$('#commit-show-filter-wrap').hidden=view!=='commitments';syncCommitFilters(view);
-  $('#geography-filter-wrap').hidden=isMultiRegion||['country_compare','status_rank','activity','status_all','changes_all','permits','profile','summary','overview'].includes(view);
+  $('#metric-filter-wrap').hidden=['commitments','utilisation','profile','units','summary','public','overview'].includes(view);$('#country-filter-wrap').hidden=view!=='profile';if(view==='profile')fillProfileCountries();$('#util-show-filter-wrap').hidden=view!=='utilisation';$('#commit-show-filter-wrap').hidden=view!=='commitments';syncCommitFilters(view);
+  $('#geography-filter-wrap').hidden=isMultiRegion||['country_compare','status_rank','activity','status_all','changes_all','permits','profile','summary','public','overview'].includes(view);
   $('#period-filter-label').textContent=['country_compare','status_rank'].includes(view)?'Period 1':'Period';
   $('#period-filter-wrap').hidden=['overview','profile','half_totals','status_changes','status_today','status_all','changes_all','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(view);
-  $('#period-filter-wrap').hidden=$('#period-filter-wrap').hidden||view==='activity'||view==='units'||view==='summary';
+  $('#period-filter-wrap').hidden=$('#period-filter-wrap').hidden||view==='activity'||view==='units'||view==='summary'||view==='public';
   $('#activity-year-filter-wrap').hidden=view!=='activity';
   $('#activity-scope-filter-wrap').hidden=view!=='activity';if($('#activity-cats-wrap'))$('#activity-cats-wrap').hidden=view!=='activity';
   restoreViewFilters(view);
@@ -239,7 +240,7 @@ function setView(view){
   document.querySelector('.visual-grid').classList.toggle('country-compare-layout',view==='country_compare');document.querySelector('.visual-grid').classList.toggle('profile-layout',view==='profile');
   document.querySelector('.visual-grid').classList.toggle('status-rank-layout',view==='status_rank');
   document.querySelector('.visual-grid').classList.toggle('activity-layout',view==='activity');
-  document.querySelector('.visual-grid').classList.toggle('units-layout',view==='units'||view==='summary');
+  document.querySelector('.visual-grid').classList.toggle('units-layout',view==='units'||view==='summary'||view==='public');
   document.querySelector('.visual-grid').classList.toggle('status-all-layout',['status_all','changes_all'].includes(view));
   updateTimeSeriesControls();
   const [title]=views.filter(v=>v[0]===view).map(v=>v[1]);$('#view-intro').innerHTML=`<h2>${title}</h2><p>${descriptions[view]}</p>`;syncCompareControls(view,metadata,renderView);renderView();}
@@ -310,7 +311,7 @@ function fillActivityPicker(){
 function syncActivitySummary(){const s=$('#activity-cats-summary');if(!s)return;const n=(activityCats||ACTIVITY_DEFAULT).length;s.textContent=!activityCats?'Default (8 changes)':n?`${n} change${n===1?'':'s'}`:'None selected';}
 // Closure commitments: Values applies to Today's fleet; the US pledge checkbox appears only while the
 // tracker has US phaseout pledges (it goes away by itself if they leave the data).
-function syncCommitFilters(view=activeView){const on=view==='commitments';$('#commit-values-filter-wrap').hidden=!on||$('#filter-commit-show').value!=='today';$('#commit-us-filter-wrap').hidden=!on||!metadata?.us_phaseout;$('#commit-construction-filter-wrap').hidden=!on;{const g=on?selectedGeographies():[];$('#commit-other-filter-wrap').hidden=!(g.includes('Global')&&g.length>1);}$('#plant-type-filter-wrap').hidden=on||['utilisation','profile','summary','overview'].includes(view);}
+function syncCommitFilters(view=activeView){const on=view==='commitments';$('#commit-values-filter-wrap').hidden=!on||$('#filter-commit-show').value!=='today';$('#commit-us-filter-wrap').hidden=!on||!metadata?.us_phaseout;$('#commit-construction-filter-wrap').hidden=!on;{const g=on?selectedGeographies():[];$('#commit-other-filter-wrap').hidden=!(g.includes('Global')&&g.length>1);}$('#plant-type-filter-wrap').hidden=on||['utilisation','profile','summary','public','overview'].includes(view);}
 $('#filter-commit-show').addEventListener('change',()=>syncCommitFilters());
 // Permits: Ranking or Over time applies to provinces and states.
 $('#filter-permit-scope').addEventListener('change',()=>{if(activeView==='permits')$('#permit-layout-filter-wrap').hidden=$('#filter-permit-scope').value==='countries';});
@@ -325,7 +326,7 @@ async function renderView(){
   if(!metadata)return;if(activeView==='commitments')syncCommitFilters();
   if(COUNTRY_VIEWS.includes(activeView)&&!(countryPicks[activeView]||[]).length){++latestRender;lastViewData=null;$('#download-view').disabled=true;$('#summary-cards').replaceChildren();$('#table-panel').replaceChildren();$('#chart-panel').hidden=false;$('#chart-panel').innerHTML=`<div class="empty-state">Choose at least one ${activeView==='changes_all'?'change':'status'}.</div>`;return;}
   if(activeView==='activity'&&activityCats&&!activityCats.length){++latestRender;lastViewData=null;$('#download-view').disabled=true;$('#summary-cards').replaceChildren();$('#table-panel').replaceChildren();$('#chart-panel').hidden=false;$('#chart-panel').innerHTML='<div class="empty-state">Choose at least one change in Changes.</div>';return;}
-  const token=++latestRender;const params={...(activeView==='summary'?summaryParams():{}),view:activeView,geography:['additions_retirements','operating_history','planned_retirements','age'].includes(activeView)?selectedGeographies()[0]:$('#filter-geography').value,geographies:['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],util_show:$('#filter-util-show').value,retire_show:$('#filter-retire-show').value,age_split:$('#filter-age-split').value,country:$('#filter-country').value,permit_scope:$('#filter-permit-scope').value,permit_show:$('#filter-permit-show').value,permit_layout:$('#filter-permit-layout').value,activity_categories:activityCats||undefined,statuses:COUNTRY_VIEWS.includes(activeView)?countryPicks[activeView]:undefined,commit_show:$('#filter-commit-show').value,count_us_phaseout:$('#filter-commit-us').checked,include_construction:$('#filter-commit-construction').checked,commit_other:!$('#commit-other-filter-wrap').hidden&&$('#filter-commit-other').checked,measures:['Added','Retired','Net change'],metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,within:$('#filter-within').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
+  const token=++latestRender;const params={...(activeView==='summary'?summaryParams():{}),...(activeView==='public'?publicParams():{}),view:activeView,geography:['additions_retirements','operating_history','planned_retirements','age'].includes(activeView)?selectedGeographies()[0]:$('#filter-geography').value,geographies:['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],util_show:$('#filter-util-show').value,retire_show:$('#filter-retire-show').value,age_split:$('#filter-age-split').value,country:$('#filter-country').value,permit_scope:$('#filter-permit-scope').value,permit_show:$('#filter-permit-show').value,permit_layout:$('#filter-permit-layout').value,activity_categories:activityCats||undefined,statuses:COUNTRY_VIEWS.includes(activeView)?countryPicks[activeView]:undefined,commit_show:$('#filter-commit-show').value,count_us_phaseout:$('#filter-commit-us').checked,include_construction:$('#filter-commit-construction').checked,commit_other:!$('#commit-other-filter-wrap').hidden&&$('#filter-commit-other').checked,measures:['Added','Retired','Net change'],metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,within:$('#filter-within').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
   $('#chart-panel').innerHTML='<div class="empty-state">Calculating view…</div>';$('#table-panel').innerHTML='';
   const data=await compareQuery(params,query);if(token!==latestRender||!data)return;draw(data);
 }
@@ -335,6 +336,7 @@ function draw(data){
   document.getElementById('overview-head')?.remove();document.getElementById('overview-extra')?.remove();
   if(data.chartType==='units'){drawUnits(data);return;}
   if(data.chartType==='summary'){drawSummary(data);return;}
+  if(data.chartType==='public'){drawPublic(data);return;}
   if(data.chartType==='overview'){lastViewData=data;drawOverview(data);return;}
   // The internal site disables Download CSV while a view is calculating; re-enable it once there are rows.
   $('#download-view').disabled=!data?.rows?.length;
@@ -1034,6 +1036,107 @@ function drawSummary(data){
   panel.querySelector('.sum-write-all')?.addEventListener('click',()=>write(T.map((_,i)=>i)));
   panel.querySelector('.sum-write-one')?.addEventListener('click',e=>write([+e.currentTarget.dataset.i]));
   if(summaryUI.log.backup)panel.querySelector('.units-summary').insertAdjacentHTML('afterend',`<p class="sum-note">Backups of the previous tables: <a href="${h(summaryUI.log.backup)}" target="_blank" rel="noopener">backup spreadsheet</a>.</p>`);
+}
+// Step 4, Public dashboard: GEM's public GCPT dashboard (GlobalEnergyMonitor/GCPT-dashboard-v2)
+// built from this dashboard's units, checked against this dashboard, compared with what is online
+// now, then handed over as a pull request (Apps Script site) and as the four download files the
+// Flourish charts link to. Everything can also be downloaded as a zip.
+const PUBLIC_REPO='GlobalEnergyMonitor/GCPT-dashboard-v2';
+const PUBLIC_FLOURISH=[['28341797','Cumulative capacity'],['28341814','Added, retired and net change'],['28341833','Status over time'],['28341844','Age and technology']];
+const publicUI={period:'',repo:null,repoKey:'',repoSent:'',repoError:'',loading:false,open:null,action:'',busy:false,log:{},show:'movers'};
+function publicParams(){
+  if(metadata&&publicUI.period!==metadata.latest_period)Object.assign(publicUI,{period:metadata.latest_period,open:null,action:'',busy:false,log:{}});
+  const p={pub_repo_key:publicUI.repoKey||undefined,pub_zip:publicUI.action==='zip',pub_files:['pr','drive'].includes(publicUI.action)};
+  if(publicUI.repo&&publicUI.repoSent!==publicUI.repoKey){p.pub_repo=publicUI.repo;publicUI.repoSent=publicUI.repoKey;}
+  return p;
+}
+// The repo's current config files and the status data now online: through Apps Script (works for a
+// private repo with GITHUB_TOKEN) or, on the test site, straight from GitHub.
+async function loadPublicRepo(){
+  if(publicUI.loading)return;publicUI.loading=true;publicUI.repoError='';
+  try{
+    let repo;
+    if(typeof serverCall==='function')repo=await serverCall('getPublicRepoFiles');
+    else{
+      const raw=f=>fetch(`https://raw.githubusercontent.com/${PUBLIC_REPO}/main/public/assets/${f}`,{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error(`${f}: HTTP ${r.status}`);return r.text();});
+      const [chart,page,text]=await Promise.all([raw('chart-config.json'),raw('page-config.json'),raw('text-config.json')]);
+      const live=Object.values(JSON.parse(chart)).map(c=>c.dataset).find(d=>/_status_over_time$/.test(d||''));
+      repo={chart,page,text,live_dataset:live||'',live_status:live?await raw(`data/${live}.json`):'[]',source:'GitHub (main, read directly)',sha:''};
+    }
+    repo.loaded_at=new Date().toISOString();
+    publicUI.repo=repo;publicUI.repoKey=`${repo.sha||''}|${repo.loaded_at}`;publicUI.repoSent='';
+  }catch(e){publicUI.repoError=e.message||String(e);}
+  finally{publicUI.loading=false;if(activeView==='public')renderView();}
+}
+function drawPublic(data){
+  const panel=$('#chart-panel'),h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  $('#summary-cards').replaceChildren();$('#table-panel').hidden=true;$('#download-view').disabled=true;
+  if(data.publicMissing||!data.public){panel.innerHTML=`<div class="empty-state">${h(data.publicMissing||'The public dashboard could not be built.')}</div>`;return;}
+  if(data.publicNeedsRepo&&publicUI.repo){publicUI.repoSent='';renderView();return;}
+  if(!publicUI.repo&&!publicUI.repoError&&!publicUI.loading)void loadPublicRepo();
+  const P=data.public,S=P.settings,canWrite=typeof serverCall==='function'&&typeof canPublish!=='undefined'&&canPublish;
+  const gw=v=>v==null?'—':new Intl.NumberFormat('en-US',{minimumFractionDigits:1,maximumFractionDigits:1}).format(v);
+  const save=(b64,name,type)=>{const bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0)),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([bytes],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);};
+  const redraw=()=>drawPublic(data);
+  // Hand-overs: a zip for anyone; on the Apps Script site, publishers write the download files and open the pull request.
+  if(data.publicZip&&publicUI.action==='zip'){publicUI.action='';save(data.publicZip,`gcpt-public-dashboard-${S.slug}.zip`,'application/zip');delete data.publicZip;}
+  if(data.publicFiles&&['pr','drive'].includes(publicUI.action)&&canWrite&&!publicUI.busy){
+    const action=publicUI.action,files=data.publicFiles;publicUI.action='';delete data.publicFiles;publicUI.busy=true;publicUI.log[action]='Working…';
+    (async()=>{try{
+      if(action==='pr'){const pr=await serverCall('openPublicPullRequest',S.half+' '+S.year,files.files,publicUI.repo?.sha||'');publicUI.log.pr=pr;
+        if(typeof releaseInfo!=='undefined'&&releaseInfo?.id&&!editing)serverCall('recordPublicStep',releaseInfo.id,{publicPr:pr.url}).catch(()=>{});}
+      else{const out=await serverCall('writePublicDownloads',S.half+' '+S.year,files.downloads);publicUI.log.drive=out;
+        if(typeof releaseInfo!=='undefined'&&releaseInfo?.id&&!editing)serverCall('recordPublicStep',releaseInfo.id,{publicDownloadsAt:new Date().toISOString()}).catch(()=>{});}
+    }catch(e){publicUI.log[action]={error:e.message||String(e)};}
+    finally{publicUI.busy=false;redraw();}})();
+  }
+  const checks=P.checks||[],bad=checks.filter(c=>c.status==='Differs').length,expected=checks.filter(c=>c.status==='Expected differences').length;
+  const badge=st=>`<span class="sum-badge ${st==='Differs'?'bad':st==='Matches'?'good':'ok'}">${h(st==='Matches'?'Matches the dashboard':st)}</span>`;
+  const checkRows=checks.map((c,i)=>{const open=publicUI.open===i;
+    return `<tr class="units-row${open?' open':''}" data-i="${i}"><td><b>${h(c.name)}</b></td><td>${badge(c.status)}${c.differing?` <span class="muted">${c.differing.toLocaleString('en-US')} of ${c.compared.toLocaleString('en-US')} values · ${c.places} place${c.places>1?'s':''}</span>`:` <span class="muted">${c.compared.toLocaleString('en-US')} values</span>`}</td></tr>`
+      +(open?`<tr class="units-detail"><td colspan="2"><p class="sum-note">${h(c.note)}</p>${c.diffs.length?`<table class="units-history"><thead><tr><th>Place</th><th>Year</th><th>Value</th><th>Public (GW)</th><th>This dashboard (GW)</th></tr></thead><tbody>${c.diffs.slice(0,60).map(d=>`<tr><td>${h(d.place)}</td><td>${h(d.year)}</td><td>${h(d.column)}</td><td>${gw(d.public)}</td><td>${gw(d.explorer)}</td></tr>`).join('')}</tbody></table>${c.diffs.length>60?`<p class="muted">First 60 of ${c.differing.toLocaleString('en-US')}, largest first.</p>`:''}`:''}</td></tr>`:'');}).join('');
+  // What changes online: the headline numbers, now and after the update.
+  let live='';
+  if(publicUI.loading&&!publicUI.repo)live='<p class="muted">Reading the public dashboard’s current files…</p>';
+  else if(!publicUI.repo)live=`<div class="sum-note">Could not read the public dashboard’s current files${publicUI.repoError?`: ${h(publicUI.repoError)}`:''}. The checks above still apply; the comparison, the country summaries and the pull request need them. <button type="button" class="units-more pub-reload">Try again</button></div>`;
+  else if(P.live?.available){
+    const L=P.live,key=['Global','China','India'],delta=r=>Math.abs((r.operating_new??0)-(r.operating_live??0))+Math.abs((r.development_new??0)-(r.development_live??0));
+    let rows=L.rows;
+    if(publicUI.show==='movers')rows=[...rows.filter(r=>key.includes(r.place)).sort((a,b)=>key.indexOf(a.place)-key.indexOf(b.place)),...rows.filter(r=>!key.includes(r.place)&&delta(r)>=0.05).sort((a,b)=>delta(b)-delta(a)).slice(0,20)];
+    const cell=(a,b)=>{const d=a==null||b==null?null:b-a;return `<td class="num">${gw(a)}</td><td class="num"><b>${gw(b)}</b>${d!=null&&Math.abs(d)>=0.05?` <span class="${d>0?'pub-up':'pub-down'}">${d>0?'+':''}${gw(d)}</span>`:''}</td>`;};
+    live=`<h3 class="pub-h">What changes on the public dashboard</h3><p class="muted">The three headline numbers for each place, online now (${h(L.live_label)} data) and after this update (${h(L.new_label)} data). ${L.added.length?`New places: ${h(L.added.join(', '))}. `:''}${L.removed.length?`Places no longer listed: ${h(L.removed.join(', '))}. `:''}</p>
+      <div class="units-filters"><label>Show<select class="pub-show"><option value="movers"${publicUI.show==='movers'?' selected':''}>Global, China, India and the biggest changes</option><option value="all"${publicUI.show==='all'?' selected':''}>All ${L.rows.length} places</option></select></label></div>
+      <div class="units-wrap"><table class="units-table pub-table"><thead><tr><th rowspan="2">Place</th><th colspan="2">Operating (GW)</th><th colspan="2">Under development (GW)</th><th colspan="2">Change since 2015 (GW)</th></tr><tr><th>Now</th><th>Update</th><th>Now</th><th>Update</th><th>Now</th><th>Update</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${h(r.place)}${r.status?` <span class="muted">(${h(r.status)})</span>`:''}</td>${cell(r.operating_live,r.operating_new)}${cell(r.development_live,r.development_new)}${cell(r.change_live,r.change_new)}</tr>`).join('')}</tbody></table></div>`;
+  }
+  // Text that changes: the country summaries in text-config.json, and dropdown gaps.
+  let text='';
+  if(publicUI.repo&&P.configError)text=`<div class="sum-note"><b>The config files could not be updated:</b> ${h(P.configError)}</div>`;
+  else if(publicUI.repo){
+    text=`<h3 class="pub-h">Country summaries</h3><p class="muted">“Last updated in ${h(S.release_label)}”, and the sentence under each place’s name. ${P.summaries.length} of ${P.summariesTotal} change.</p>`
+      +(P.summaries.length?`<div class="units-wrap"><table class="units-table pub-text"><thead><tr><th>Place</th><th>Online now</th><th>After the update</th></tr></thead><tbody>${P.summaries.map(x=>`<tr><td>${h(x.country)}</td><td class="muted">${h(x.before)}</td><td>${h(x.after)}</td></tr>`).join('')}</tbody></table></div>`:'')
+      +(P.dataWithoutDropdown.length?`<p class="sum-note">In the data but not in the dashboard’s place menu (text-config.json, edited by hand): ${h(P.dataWithoutDropdown.join(', '))}.</p>`:'')
+      +(P.dropdownWithoutData.length?`<p class="sum-note"><b>In the place menu but without data:</b> ${h(P.dropdownWithoutData.join(', '))}. Remove them from text-config.json or they show “No data available”.</p>`:'');
+  }
+  // Hand-over and what stays manual.
+  const prLog=publicUI.log.pr,driveLog=publicUI.log.drive;
+  const prState=prLog==='Working…'?'<span class="muted">Opening the pull request…</span>':prLog?.error?`<span class="pub-error">${h(prLog.error)}</span>`:prLog?.url?`Pull request <a href="${h(prLog.url)}" target="_blank" rel="noopener">#${h(prLog.number)}</a> is open (branch ${h(prLog.branch)}).`:'';
+  const driveState=driveLog==='Working…'?'<span class="muted">Writing the download files…</span>':driveLog?.error?`<span class="pub-error">${h(driveLog.error)}</span>`:Array.isArray(driveLog)?`Written: ${driveLog.map(d=>`<a href="${h(d.url)}" target="_blank" rel="noopener">${h(d.title)}</a>`).join(', ')}. Previous versions were copied to the release folder${driveLog[0]?.backupUrl?` (<a href="${h(driveLog[0].backupUrl)}" target="_blank" rel="noopener">first backup</a>)`:''}.`:'';
+  const files=P.files.length?`<p class="muted">The pull request changes ${P.files.length} files in ${h(PUBLIC_REPO)}: ${P.files.map(f=>`<code>${h(f.path.replace('public/assets/',''))}</code>`).join(', ')}.</p>`:'';
+  const tickLabel=P.live?.available?(P.live.live_label!==P.live.new_label?`the last label changes from “${h(P.live.live_label)}” to “${h(P.live.new_label)}”`:`the last label stays “${h(P.live.new_label)}”`):`the last label is “${h(S.latest_label)}”`;
+  const steps=`<h3 class="pub-h">Publishing</h3><ol class="pub-steps">
+    <li><b>Download files.</b> ${canWrite?'Write the four files that the charts’ download links point to. They keep their links; each previous version is copied to the release folder first. The new data can be downloaded as soon as they are written.':'On the Apps Script site, publishers write the four download files directly. Here, download the zip and replace them in Drive by hand.'}${canWrite?` <button type="button" class="download-button pub-drive"${publicUI.busy?' disabled':''}>Write download files</button>`:''}<div class="pub-state">${driveState}</div></li>
+    <li><b>Pull request.</b> ${canWrite?`Commit the new data and config files to a new branch of ${h(PUBLIC_REPO)} and open a pull request against main.`:`On the Apps Script site, publishers open the pull request directly. Here, copy the zip’s GCPT-dashboard-v2 folder into the repo and push a branch.`}${canWrite&&!prLog?.url?` <button type="button" class="download-button pub-pr"${publicUI.busy||!P.files.length?' disabled':''}>Open pull request</button>`:''}${files}<div class="pub-state">${prState}</div></li>
+    <li><b>Go live.</b> Review and merge the pull request on GitHub. Merging into main rebuilds the dashboard on Heroku within minutes.</li>
+    <li><b>Flourish.</b> The charts take their data from the repo, but their x-axis ticks are set by hand: ${tickLabel}. Update <i>X axis → Ticks &amp; labels → Ticks to show</i> in ${PUBLIC_FLOURISH.slice(0,3).map(([id,name])=>`<a href="https://app.flourish.studio/visualisation/${id}/edit" target="_blank" rel="noopener">${h(name)}</a>`).join(', ')}. ${canWrite?'The download links stay the same once the files above are written.':'If the download files are replaced in Drive, the links stay the same.'}</li></ol>`;
+  panel.innerHTML=`<div class="units-source"><b>Public GCPT dashboard · ${h(S.release_label)} release (${h(S.half)} ${h(S.year)} data)</b> · ${P.places} places, built from this dashboard’s units${publicUI.repo?` · compared with ${h(PUBLIC_REPO)} ${h(publicUI.repo.source||'')}${publicUI.repo.sha?` @ ${h(String(publicUI.repo.sha).slice(0,7))}`:''} <button type="button" class="units-more pub-reload">Reload from GitHub</button>`:''}</div>
+    <div class="units-summary"><span><b>${bad?`${bad} of ${checks.length} checks need review`:`${checks.length-expected} of ${checks.length} checks match this dashboard`}</b>${expected?` · ${expected} with expected differences`:''}${bad?' · open a check to see where':''}</span><span class="sum-actions"><button type="button" class="download-button pub-zip"${publicUI.action==='zip'?' disabled':''}>${publicUI.action==='zip'?'Preparing zip…':'Download all files (zip)'}</button></span></div>
+    <div class="units-wrap"><table class="units-table sum-table"><thead><tr><th>Check</th><th>Result</th></tr></thead><tbody>${checkRows}</tbody></table></div>${live}${text}${steps}`;
+  panel.querySelectorAll('tr.units-row').forEach(el=>el.addEventListener('click',()=>{const i=+el.dataset.i;publicUI.open=publicUI.open===i?null:i;redraw();}));
+  panel.querySelector('.pub-show')?.addEventListener('change',e=>{publicUI.show=e.target.value;redraw();});
+  panel.querySelector('.pub-reload')?.addEventListener('click',()=>loadPublicRepo());
+  panel.querySelector('.pub-zip').addEventListener('click',()=>{publicUI.action='zip';renderView();});
+  panel.querySelector('.pub-drive')?.addEventListener('click',()=>{if(publicUI.busy||!confirm(`Replace the four public download files with the ${S.release_label} data?\n\nAnyone with the chart download links gets the new data at once. Each file keeps its link; the previous version is copied to the release folder first.`))return;publicUI.action='drive';renderView();});
+  panel.querySelector('.pub-pr')?.addEventListener('click',()=>{if(publicUI.busy||!confirm(`Open a pull request in ${PUBLIC_REPO} with the ${S.release_label} data and config files?\n\nNothing goes live until the pull request is merged into main.`))return;publicUI.action='pr';renderView();});
 }
 // Overview, "What's in this release": the release and its source, global capacity by status with the
 // change since the previous release (cards), this period's status changes for the world, China and

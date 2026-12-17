@@ -58,11 +58,11 @@ async function build(message){
     await pyodide.loadPackage(['numpy','pandas','micropip']);
     await pyodide.runPythonAsync("import micropip; await micropip.install('openpyxl')");
     postProgress('Preparing inputs…','Loading the validated GCPT transformation rules.');
-    const [builder,statusKey,summaryTables]=await Promise.all([fetchText('python/build_gcpt_dashboard.py'),fetchText('data/status%20changes%20key.csv'),fetchText('python/summary_tables.py')]);
+    const [builder,statusKey,summaryTables,publicDashboard]=await Promise.all([fetchText('python/build_gcpt_dashboard.py'),fetchText('data/status%20changes%20key.csv'),fetchText('python/summary_tables.py'),fetchText('python/public_dashboard.py')]);
     const FS=pyodide.FS;['/work','/work/python','/work/data','/work/output'].forEach(path=>{try{FS.mkdir(path)}catch{}});
     const historyName=safeName(message.history.name,'history'),gcptName=safeName(message.gcpt.name,'gcpt');
     FS.writeFile(`/work/${historyName}`,new Uint8Array(message.history.data));FS.writeFile(`/work/${gcptName}`,new Uint8Array(message.gcpt.data));
-    FS.writeFile('/work/python/build_gcpt_dashboard.py',builder);FS.writeFile('/work/python/summary_tables.py',summaryTables);FS.writeFile('/work/data/status changes key.csv',statusKey);if(message.ember)FS.writeFile('/work/ember_coal.json',message.ember);
+    FS.writeFile('/work/python/build_gcpt_dashboard.py',builder);FS.writeFile('/work/python/summary_tables.py',summaryTables);FS.writeFile('/work/python/public_dashboard.py',publicDashboard);FS.writeFile('/work/data/status changes key.csv',statusKey);if(message.ember)FS.writeFile('/work/ember_coal.json',message.ember);
     pyodide.globals.set('history_path',`/work/${historyName}`);pyodide.globals.set('gcpt_path',`/work/${gcptName}`);pyodide.globals.set('latest_period',message.period);
     postProgress('Building dashboard…','Validating IDs and statuses, creating regions, and calculating aggregates.');
     await pyodide.runPythonAsync(`
@@ -858,6 +858,53 @@ elif view=='summary':
             ST.write_xlsx(_sum_tables,key[0],'/work/output/summary_tables.xlsx')
             result['summaryXlsx']=base64.b64encode(open('/work/output/summary_tables.xlsx','rb').read()).decode()
     # END SUMMARY VIEW
+elif view=='public':
+    # Step 4: the public GCPT dashboard (GlobalEnergyMonitor/GCPT-dashboard-v2), built by
+    # python/public_dashboard.py (a port of the repo's notebook) from this dashboard's units,
+    # checked against this dashboard's numbers and compared with what the public dashboard shows
+    # now. The repo's current config files and data come from the page (q['pub_repo']).
+    import os, sys, base64
+    result['chartType']='public'
+    if not os.path.exists('/work/python/public_dashboard.py'):
+        result['publicMissing']='This dashboard was opened without the public dashboard builder. Reload the page and open it again.'
+    else:
+        if '/work/python' not in sys.path:sys.path.insert(0,'/work/python')
+        import public_dashboard as PD
+        lp=summary['latest_period']
+        if q.get('pub_repo'):globals().update(_pub_repo=q['pub_repo'],_pub_repo_key=q.get('pub_repo_key'),_pub_cfg_key=None)
+        repo=globals().get('_pub_repo') if globals().get('_pub_repo_key')==q.get('pub_repo_key') else None
+        if q.get('pub_repo_key') and repo is None:result['publicNeedsRepo']=True
+        try:
+            if globals().get('_pub_key')!=lp:
+                _pr=PD.build_public_dashboard(units,PD.places_from_geographies(units,region_column,' | '),lp)
+                globals().update(_pub_key=lp,_pub_res=_pr,_pub_checks=PD.check_against_explorer(_pr,agg,lp),_pub_cfg_key=None)
+            res=_pub_res
+            if repo and globals().get('_pub_cfg_key')!=(lp,q.get('pub_repo_key')):
+                try:_cf=PD.update_configs(res,repo['chart'],repo['page'],repo['text']);_ce=''
+                except Exception as _e:_cf=None;_ce=str(_e)
+                globals().update(_pub_cfg=_cf,_pub_cfg_error=_ce,_pub_live=PD.compare_with_live(res,json.loads(repo.get('live_status') or '[]')),_pub_cfg_key=(lp,q.get('pub_repo_key')))
+            cf=globals().get('_pub_cfg') if repo else None
+            st=res['settings']
+            result['public']={'settings':st,'places':len(res['countries']),'checks':_pub_checks,
+                'repo':{k:repo.get(k) for k in ['source','sha','loaded_at','live_dataset']} if repo else None,
+                'configError':globals().get('_pub_cfg_error') if repo else '',
+                'live':globals().get('_pub_live') if repo else None,
+                'summaries':[x for x in cf['summaries'] if x['before']!=x['after']] if cf else [],
+                'summariesTotal':len(cf['summaries']) if cf else 0,
+                'dropdownWithoutData':cf['dropdown_without_data'] if cf else [],
+                'dataWithoutDropdown':cf['data_without_dropdown'] if cf else [],
+                'files':[{'path':p_} for p_ in list(res['file_names'].values())+list(cf['files'])+[f"public/assets/data/gcpt_{st['slug']}_dashboard_data.xlsx"]] if cf else [],
+                'downloads':[{'suffix':d_['suffix'],'title':d_['title']} for d_ in PD.DOWNLOAD_SPECS]}
+            if q.get('pub_zip'):
+                result['publicZip']=base64.b64encode(PD.zip_bundle(res,cf)).decode()
+            if q.get('pub_files'):
+                _b=PD.bundle(res,cf)
+                enc=lambda v_:base64.b64encode(v_.encode('utf-8') if isinstance(v_,str) else v_).decode()
+                result['publicFiles']={'files':[{'path':p_,'data':enc(v_)} for p_,v_ in _b['files'].items()],
+                    'downloads':[{'suffix':k_,'data':enc(v_)} for k_,v_ in _b['downloads'].items()]}
+        except ValueError as _e:
+            result['publicMissing']=f'The public dashboard could not be built from this release: {_e}'
+    # END PUBLIC VIEW
 elif view=='units':
     # Units: every unit in the selected place with its attributes and its status each half-year (one
     # letter per period), plus the status-change key, for the Units page's own table and filters.

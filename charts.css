@@ -297,3 +297,18 @@ button.region-group-title[aria-expanded="true"]::before { content: "▾ "; }
 .overview-build { margin-top: 20px; font-size: .86rem; }
 .overview-build summary { cursor: pointer; font-weight: 700; color: #3a4a50; }
 .overview-build table { margin-top: 8px; }
+/* Step 4, Public dashboard */
+.pub-h { margin: 22px 0 6px; font: 700 1.05rem "Plus Jakarta Sans", sans-serif; color: #002430; }
+.pub-table td.num, .pub-table th { text-align: right; white-space: nowrap; }
+.pub-table td:first-child, .pub-table th:first-child { text-align: left; white-space: normal; }
+.pub-text { table-layout: fixed; width: 100%; }
+.pub-text th, .pub-text td { text-align: left; white-space: normal; vertical-align: top; }
+.pub-text th:first-child { width: 16%; }
+.pub-text td.muted { font-size: .85rem; }
+.pub-up { color: #a93f45; font-size: .8rem; }
+.pub-down { color: #016b83; font-size: .8rem; }
+.pub-steps { margin: 6px 0 0; padding-left: 22px; line-height: 1.5; }
+.pub-steps li { margin-bottom: 12px; }
+.pub-steps .download-button { margin: 6px 0 0 10px; }
+.pub-state { margin-top: 4px; font-size: .9rem; }
+.pub-error { color: #a93f45; font-weight: 600; }
