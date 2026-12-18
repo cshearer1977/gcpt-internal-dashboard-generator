@@ -1,5 +1,5 @@
-import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261217.2';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261217.2';
+import {renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261218.1';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState} from './dashboard-controls.js?v=20261218.1';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -99,7 +99,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261217.2',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261218.1',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -1113,8 +1113,8 @@ function drawPublic(data){
   if(publicUI.repo&&P.configError)text=`<div class="sum-note"><b>The config files could not be updated:</b> ${h(P.configError)}</div>`;
   else if(publicUI.repo){
     text=`<h3 class="pub-h">Country summaries</h3><p class="muted">“Last updated in ${h(S.release_label)}”, and the sentence under each place’s name. ${P.summaries.length} of ${P.summariesTotal} change.</p>`
-      +(P.summaries.length?`<div class="units-wrap"><table class="units-table pub-text"><thead><tr><th>Place</th><th>Online now</th><th>After the update</th></tr></thead><tbody>${P.summaries.map(x=>`<tr><td>${h(x.country)}</td><td class="muted">${h(x.before)}</td><td>${h(x.after)}</td></tr>`).join('')}</tbody></table></div>`:'')
-      +(P.dataWithoutDropdown.length?`<p class="sum-note">In the data but not in the dashboard’s place menu (text-config.json, edited by hand): ${h(P.dataWithoutDropdown.join(', '))}.</p>`:'')
+      +(P.summaries.length?`<div class="units-wrap"><table class="units-table pub-text"><thead><tr><th>Place</th><th>Online now</th><th>After the update</th></tr></thead><tbody>${P.summaries.map(x=>`<tr><td>${h(x.country)}</td><td class="muted">${x.added?'<i>Not in the place menu</i>':h(x.before)}</td><td>${x.after?h(x.after):'<i class="muted">No sentence: no operating capacity in 2015 or now</i>'}</td></tr>`).join('')}</tbody></table></div>`:'')
+      +(P.addedToDropdown.length?`<p class="sum-note">Added to the dashboard’s place menu, where they were missing although the dashboard has their data: ${h(P.addedToDropdown.join(', '))}.</p>`:'')
       +(P.dropdownWithoutData.length?`<p class="sum-note"><b>In the place menu but without data:</b> ${h(P.dropdownWithoutData.join(', '))}. Remove them from text-config.json or they show “No data available”.</p>`:'');
   }
   // Hand-over and what stays manual.

@@ -893,10 +893,10 @@ elif view=='public':
                 'repo':{k:repo.get(k) for k in ['source','sha','loaded_at','live_dataset']} if repo else None,
                 'configError':globals().get('_pub_cfg_error') if repo else '',
                 'live':globals().get('_pub_live') if repo else None,
-                'summaries':[x for x in cf['summaries'] if x['before']!=x['after']] if cf else [],
+                'summaries':[x for x in cf['summaries'] if x['before']!=x['after'] or x.get('added')] if cf else [],
                 'summariesTotal':len(cf['summaries']) if cf else 0,
                 'dropdownWithoutData':cf['dropdown_without_data'] if cf else [],
-                'dataWithoutDropdown':cf['data_without_dropdown'] if cf else [],
+                'addedToDropdown':cf['added_to_dropdown'] if cf else [],
                 'files':[{'path':p_} for p_ in list(res['file_names'].values())+list(cf['files'])+[f"public/assets/data/gcpt_{st['slug']}_dashboard_data.xlsx"]] if cf else [],
                 'downloads':[{'suffix':d_['suffix'],'title':d_['title']} for d_ in PD.DOWNLOAD_SPECS]}
             if q.get('pub_zip'):

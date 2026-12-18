@@ -293,6 +293,12 @@ def operating_summary(country, capacity_2015, capacity_current):
     return f"{subject} has {direction} {rounded_percent}% {paris_phrase}"
 
 
+def _menu_key(name):
+    """Alphabetical order ignoring accents, so Réunion sits between Puerto Rico and Romania."""
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", str(name)) if not unicodedata.combining(c)).casefold()
+
+
 def update_configs(result: dict, chart_config_text: str, page_config_text: str, text_config_text: str) -> dict:
     """The notebook's config updates, applied to the repo's current files. Returns the new texts and
     what changed, and lists dropdown problems instead of stopping (the PM reviews them)."""
@@ -327,6 +333,26 @@ def update_configs(result: dict, chart_config_text: str, page_config_text: str, 
     operating_lookup = status.set_index(["Country", "Year"])["Operating"]
     available = set(status["Country"])
     summaries, no_data = [], []
+    # Every place with data belongs in the place menu. Add any that are missing (a new country/area,
+    # or one that was never added by hand), keeping the menu's order: groups first, then
+    # countries/areas A to Z. Their summaries are written below like everyone else's.
+    listed = {entry["Country"] for entry in text_config["dropdown"]}
+    added = sorted(set(result["countries"]) - listed, key=_menu_key)
+    # Missing aggregate groups retain the standard group order at the top. Countries and areas
+    # follow in accent-insensitive alphabetical order.
+    added_groups = [name for name in PUBLIC_GROUPS if name in added]
+    added_places = [name for name in added if name not in PUBLIC_GROUPS]
+    for name in added_groups + added_places:
+        entry = {"Country": name, "overall_summary": ""}
+        menu = text_config["dropdown"]
+        if name in PUBLIC_GROUPS:
+            rank = PUBLIC_GROUPS.index(name)
+            position = next((i for i, e in enumerate(menu)
+                             if e["Country"] not in PUBLIC_GROUPS or PUBLIC_GROUPS.index(e["Country"]) > rank), len(menu))
+        else:
+            position = next((i for i, e in enumerate(menu)
+                             if e["Country"] not in PUBLIC_GROUPS and _menu_key(e["Country"]) > _menu_key(name)), len(menu))
+        menu.insert(position, entry)
     for entry in text_config["dropdown"]:
         country = entry["Country"]
         if country not in available:
@@ -338,8 +364,8 @@ def update_configs(result: dict, chart_config_text: str, page_config_text: str, 
         if summary is not None:
             entry["overall_summary"] = summary
         summaries.append({"country": country, "before": previous.get(country) or "", "after": entry.get("overall_summary") or "",
+                          "added": country in added,
                           "operating_2015": round(capacity_2015, 3), "operating_now": round(capacity_current, 3)})
-    in_dropdown = {entry["Country"] for entry in text_config["dropdown"]}
     return {
         "files": {
             "public/assets/chart-config.json": json.dumps(chart_config, indent=4, ensure_ascii=False) + "\n",
@@ -348,7 +374,7 @@ def update_configs(result: dict, chart_config_text: str, page_config_text: str, 
         },
         "summaries": summaries,
         "dropdown_without_data": no_data,
-        "data_without_dropdown": sorted(set(result["countries"]) - in_dropdown, key=str.casefold),
+        "added_to_dropdown": added,
     }
 
 
