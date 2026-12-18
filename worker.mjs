@@ -1005,7 +1005,18 @@ elif view=='age':
         u=selected_units[geos[0]];table=age_table(u)
         average=float(u.age.mean()) if len(u) else 0;median=float(u.age.median()) if len(u) else 0
         decade=u.age.apply(lambda age:'50+' if age>=50 else f'{int(age//10)*10}–{int(age//10)*10+9}');mode=(decade.value_counts().index[0] if len(decade) else '—')
-        total=float(table['Total'].sum());result['cards']=[card('Average age',f'{average:.1f} years'),card('Median age',f'{median:.1f} years'),card('Most common age range',mode),card(f'Total ({series_unit})',fmt(total))]
+        # Average age at retirement: units retired since 2000 in this place (their GCPT plant age is the
+        # age at retirement), weighted by capacity.
+        rt=units[units[region_column].fillna('').astype(str).str.split(' | ',regex=False).apply(lambda r:geos[0] in r)]
+        if pt!='All':rt=rt[rt['Plant type'].eq(pt)]
+        rt=rt[rt['Status'].fillna('').astype(str).str.lower().eq('retired')]
+        rt_year=pd.to_numeric(rt['Retired year'],errors='coerce') if 'Retired year' in rt.columns else pd.Series(dtype=float)
+        rt_age=pd.to_numeric(rt['Plant age (years)'],errors='coerce');rt_mw=pd.to_numeric(rt['Capacity (MW)'],errors='coerce').fillna(0)
+        ok=rt_year.ge(2000)&rt_age.notna()&rt_age.ge(0)&rt_mw.gt(0)
+        retire_age=float(rt_age[ok].mean()) if ok.any() else None
+        retire_age_mw=float((rt_age[ok]*rt_mw[ok]).sum()/rt_mw[ok].sum()) if ok.any() else None
+        result['retireAge']={'age':retire_age,'weighted':retire_age_mw,'units':int(ok.sum()),'gw':float(rt_mw[ok].sum()/1000)}
+        result['cards']=[card('Average age',f'{average:.1f} years'),card('Median age',f'{median:.1f} years'),card('Most common age range',mode),card('Average retirement age (since 2000)',f'{retire_age:.1f} years' if retire_age is not None else 'No retirements'),card('Capacity-weighted retirement age',f'{retire_age_mw:.1f} years' if retire_age_mw is not None else 'No retirements')]
         result['chartType']='stacked';result['series']=technologies;result['chart']=chart_rows(table)
         cols=['Age range (years)']+technologies+['Total'];result['columns']=[{'key':c,'label':c.title() if c not in ['IGCC','Age range (years)'] and split!='plan' else c,'numeric':c!='Age range (years)'} for c in cols];result['rows']=records(table[cols])
 elif view in ['status_all','changes_all']:

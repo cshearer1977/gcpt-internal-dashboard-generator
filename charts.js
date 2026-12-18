@@ -942,12 +942,18 @@ function swarmPlot(spec, x0, y0, w) {
   // Series listed first in spec.series are drawn last (on top).
   const order = Object.fromEntries((spec.series || []).map((n, i) => [n, -i]));
   placed.sort((a, b) => (order[pts[a.i].series] ?? 0) - (order[pts[b.i].series] ?? 0));
-  placed.forEach((it) => {
+  // Categories switched off in the legend stay in place as faint outlines on screen (so the swarm
+  // keeps its shape and the units still shown are easy to find) and no longer answer to hover.
+  // Downloads leave them out, as they leave out the hidden legend items.
+  const shown = new Set(spec.activeSeries || spec.series || []), on = (it) => !spec.activeSeries || shown.has(pts[it.i].series);
+  [...(spec._export ? [] : placed.filter((it) => !on(it))), ...placed.filter(on)].forEach((it) => {
     const c = colors[pts[it.i].series] || PALETTE[0];
-    svg += `<circle cx="${r1(it.x)}" cy="${r1(it.cy)}" r="${r1(it.r)}" fill="${c}" fill-opacity=".9" stroke="#fff" stroke-width="${it.r > 3 ? 0.6 : 0.3}"/>`;
+    svg += on(it)
+      ? `<circle cx="${r1(it.x)}" cy="${r1(it.cy)}" r="${r1(it.r)}" fill="${c}" fill-opacity=".9" stroke="#fff" stroke-width="${it.r > 3 ? 0.6 : 0.3}"/>`
+      : `<circle cx="${r1(it.x)}" cy="${r1(it.cy)}" r="${r1(it.r)}" fill="#eef1f2" stroke="#dde3e5" stroke-width=".4"/>`;
   });
   const pad = (it) => Math.max(it.r, 2.5);
-  const hits = placed.slice().sort((a, b) => b.r - a.r); // small circles last, so on top
+  const hits = placed.filter(on).sort((a, b) => b.r - a.r); // small circles last, so on top
   const hover = {
     regions: hits.map((it) => ({ x: it.x - pad(it), y: it.cy - pad(it), w: 2 * pad(it), h: 2 * pad(it) })),
     rowIndex: (i) => hits[i].i,
@@ -1016,7 +1022,10 @@ export function buildFigure(spec, width, { exportMode = false, logoHref = LOGO_U
         ? `<line x1="${lx}" x2="${lx + 22}" y1="${ly + 9}" y2="${ly + 9}" stroke="${item.color}" stroke-width="3"${item.shape === 'dash' ? ' stroke-dasharray="6 4"' : ''}/>`
         : `<rect x="${lx}" y="${ly}" width="17.6" height="17.6" fill="${item.color}"/>`;
       const sx = item.shape === 'line' || item.shape === 'dash' ? 26 : 21.6;
-      const hits = editable
+      // Unit charts (beeswarm): the whole legend item switches its category on and off.
+      const hits = editable && spec.kind === 'swarm'
+        ? `<rect class="legend-toggle" data-series="${esc(item.name)}" x="${lx - 3}" y="${ly - 4}" width="${r1(sx + tw + 6)}" height="26"><title>${item.inactive ? 'Show' : 'Hide'} these units</title></rect>`
+        : editable
         ? `<rect class="${item.ref ? 'legend-toggle' : 'legend-swatch'}" data-series="${esc(item.name)}" x="${lx - 3}" y="${ly - 4}" width="${sx + 1}" height="26"><title>${item.ref ? (item.inactive ? 'Show' : 'Hide') : `Change colour${spec.hideable ? ' or hide' : ''}`}</title></rect><rect class="legend-rename" data-field="legend" data-series="${esc(item.name)}" x="${r1(lx + sx - 3)}" y="${ly - 4}" width="${r1(tw + 7)}" height="26"><title>Click to rename</title></rect>`
         : '';
       body += `<g class="legend-item${item.inactive ? ' inactive' : ''}" data-series="${esc(item.name)}">${swatch}<text class="t-legend" x="${lx + sx}" y="${ly + 14}">${esc(text)}</text>${hits}</g>`;
@@ -1025,7 +1034,7 @@ export function buildFigure(spec, width, { exportMode = false, logoHref = LOGO_U
     y = ly + 18;
   }
   if (y > P) y += 24;
-  const plot = PLOTS[spec.kind]({ ...spec, _editable: editable }, P, y, inner);
+  const plot = PLOTS[spec.kind]({ ...spec, _editable: editable, _export: exportMode }, P, y, inner);
   // "None" (or turning Show values off, or Hide values on a label) removes every value label,
   // including the ones a chart draws on its own (a single line's end value, bar totals).
   if (spec.noValues) plot.svg = plot.svg.replace(/<text\b[^>]*\bdata-v="1"[^>]*>[^<]*<\/text>/g, '');
@@ -1497,7 +1506,7 @@ const observed = new WeakMap();
 // renamed categories, and categories hidden on charts without their own legend toggles.
 const legendLabels = new Map(); // editKey -> { series name: label }
 const legendHidden = new Map(); // editKey -> Set of hidden series
-const HIDEABLE_KINDS = new Set(['lines', 'grouped', 'stacked-v', 'stacked-h', 'grid']);
+const HIDEABLE_KINDS = new Set(['lines', 'grouped', 'stacked-v', 'stacked-h', 'grid', 'swarm']);
 const capitalize = (name) => String(name).charAt(0).toUpperCase() + String(name).slice(1);
 
 // ---------- colours chosen by the user ----------
@@ -1674,8 +1683,9 @@ export function renderChart(panel, spec) {
   if (spec.minScale && !wide) { const space = panelSpace(panel) || width; width = Math.round(Math.min(800, Math.max(space, space / spec.minScale))); }
   const fig = buildFigure(prepared, width);
   // One line of help: what can be clicked in this particular figure.
-  const clickable = ['the title, subtitle or source', prepared.legend?.length && 'the legend', AXIS_KINDS.has(prepared.kind) && 'an axis or its labels', /data-v="1"/.test(fig.svg) && 'a value label'].filter(Boolean);
-  const hint = `${spec.hint || 'Hover for values'} · Click ${clickable.length > 1 ? `${clickable.slice(0, -1).join(', ')} or ${clickable.at(-1)}` : clickable[0]} to edit it${prepared.panels || (prepared.measureOf && prepared.kind === 'grid') ? ' · Click a key item to hide or show it' : ''}${colourable(prepared) && (prepared.legend?.length || (prepared.panels && !prepared.measureOf)) ? ' · Click a colour square to change it' : ''}`;
+  const swarm = prepared.kind === 'swarm';
+  const clickable = ['the title, subtitle or source', !swarm && prepared.legend?.length && 'the legend', AXIS_KINDS.has(prepared.kind) && 'an axis or its labels', /data-v="1"/.test(fig.svg) && 'a value label'].filter(Boolean);
+  const hint = `${spec.hint || 'Hover for values'} · Click ${clickable.length > 1 ? `${clickable.slice(0, -1).join(', ')} or ${clickable.at(-1)}` : clickable[0]} to edit it${prepared.panels || (prepared.measureOf && prepared.kind === 'grid') ? ' · Click a key item to hide or show it' : ''}${swarm && prepared.legend?.length > 1 ? ' · Click a legend item to show or hide those units' : ''}${!swarm && colourable(prepared) && (prepared.legend?.length || (prepared.panels && !prepared.measureOf)) ? ' · Click a colour square to change it' : ''}`;
   // One quiet row: how the chart is drawn on the left; options, reset and download on the right.
   const fc = figureControls(spec, prepared, fig.svg);
   const menu = (cls, label, body, open) => `<details class="chart-menu ${cls}"${open ? ' open' : ''}><summary>${label}</summary><div class="chart-menu-panel">${body}</div></details>`;

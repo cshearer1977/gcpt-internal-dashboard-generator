@@ -1,5 +1,5 @@
-import {schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261218.4';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank} from './dashboard-controls.js?v=20261218.4';
+import {schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261218.7';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank} from './dashboard-controls.js?v=20261218.7';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -99,7 +99,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261218.4',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261218.7',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -855,7 +855,7 @@ function ageUnitSpec(swarm,place,now,base,src,what='Operating and mothballed uni
   const flagged=age=>{const F=`${age}+ years, no planned retirement`,PL='Planned retirement',Y=`Under ${age} years, no planned retirement`;
     const points=units.map(p=>({...p,series:p.plan!=null?PL:p.age>=age?F:Y})),flag=points.filter(p=>p.series===F),flagMw=flag.reduce((t,p)=>t+p.mw,0),nPlan=points.filter(p=>p.series===PL).length;
     return {points,series:[F,PL,Y],colors:{[F]:'#7F142A',[PL]:'#6E8C91',[Y]:'#C9CFD1'},shadeBefore:{x:now-age+0.5,label:`${age}+ years old`},
-      source:src([`${flag.length.toLocaleString('en-US')} of ${points.length.toLocaleString('en-US')} units (${formatValue(flagMw/1000)} GW) are ${age} or more years old with no planned retirement; ${nPlan.toLocaleString('en-US')} have a planned retirement.`,'35 years is the average age at which coal plants have retired globally.',points.some(p=>p.x<1950)?'Units that started before 1950 are shown at 1950.':''].filter(Boolean).join(' '))};};
+      source:src([`${flag.length.toLocaleString('en-US')} of ${points.length.toLocaleString('en-US')} units (${formatValue(flagMw/1000)} GW) are ${age} or more years old with no planned retirement; ${nPlan.toLocaleString('en-US')} have a planned retirement.`,points.some(p=>p.x<1950)?'Units that started before 1950 are shown at 1950.':''].filter(Boolean).join(' '))};};
   return {...base,kind:'swarm',...flagged(35),flagAge:35,flagAgeChoices:[20,25,30,35,40,45,50],withFlagAge:flagged,
     swarmRows:['Subcritical','Supercritical','Ultra-supercritical','Other / unknown'],legendFromSeries:true,xTitle:'Start year',xMin:1950,xMax:now,maxRowHalf:90,
     title:`Coal units in ${place} by age and technology`,subtitle:`${what} by start year and combustion technology; circle area reflects unit capacity`,
