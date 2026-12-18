@@ -522,13 +522,15 @@ elif view=='profile':
     nz=[i for i,l in enumerate(age_labels) if len(at.columns) and float(at.loc[l].sum())>0]
     age_rows=[{'label':l,'values':{t:float(at.loc[l,t]) for t in techs},'unit':u} for l in (age_labels[min(nz):max(nz)+1] if nz else [])]
     avg_age=float((au.age*au['Capacity (MW)']).sum()/au['Capacity (MW)'].sum()) if len(au) and au['Capacity (MW)'].sum() else None
-    # Unit by unit for the age chart: [age, MW, technology, plant, unit, planned retirement, status, start year].
+    # Unit by unit for the age chart: [age, MW, technology, plant, unit, planned retirement, status, start year,
+    # province/state, country/area].
     # Older published dashboards retained only the aggregate age fields; keep those usable by
     # falling back to the age-band bars until the dashboard is republished.
     swarm=[]
     if all(c in au.columns for c in ['Plant name','Unit name','Start year']):
         pr=pd.to_numeric(au['Planned retirement'],errors='coerce');sy=pd.to_numeric(au['Start year'],errors='coerce')
-        swarm=[[int(a),round(float(m),1),t,str(pl),str(un) if pd.notna(un) else '',int(r) if pd.notna(r) else None,str(st).lower(),int(y) if pd.notna(y) else None] for a,m,t,pl,un,r,st,y in zip(au.age,au['Capacity (MW)'].fillna(0),au.technology,au['Plant name'],au['Unit name'],pr,au['Status'],sy) if m>0]
+        _sub=au['Subnational unit (province, state)'] if 'Subnational unit (province, state)' in au.columns else pd.Series('',index=au.index)
+        swarm=[[int(a),round(float(m),1),t,str(pl),str(un) if pd.notna(un) else '',int(r) if pd.notna(r) else None,str(st).lower(),int(y) if pd.notna(y) else None,str(sb) if pd.notna(sb) else '',str(co) if pd.notna(co) else ''] for a,m,t,pl,un,r,st,y,sb,co in zip(au.age,au['Capacity (MW)'].fillna(0),au.technology,au['Plant name'],au['Unit name'],pr,au['Status'],sy,_sub,au['Country/Area']) if m>0]
     result['cards']=cards
     result['chartType']='profile';result['chart']=status_rows or [{'label':'—','value':0}]
     result['profile']={'country':c,'unit':u,'release':lp,'status':status_rows,'changes':change_rows,'changeSpan':span_text,
@@ -977,7 +979,8 @@ elif view=='age':
         u0=selected_units[geos[0]]
         if all(c in u0.columns for c in ['Plant name','Unit name','Start year','Planned retirement']):
             pr=pd.to_numeric(u0['Planned retirement'],errors='coerce');sy=pd.to_numeric(u0['Start year'],errors='coerce')
-            result['ageUnits']=[[int(a),round(float(m),1),t,str(pl),str(un) if pd.notna(un) else '',int(r) if pd.notna(r) else None,str(st).lower(),int(y) if pd.notna(y) else None] for a,m,t,pl,un,r,st,y in zip(u0.age,u0['Capacity (MW)'].fillna(0),u0.technology,u0['Plant name'],u0['Unit name'],pr,u0['Status'],sy) if m>0]
+            _sub=u0['Subnational unit (province, state)'] if 'Subnational unit (province, state)' in u0.columns else pd.Series('',index=u0.index)
+            result['ageUnits']=[[int(a),round(float(m),1),t,str(pl),str(un) if pd.notna(un) else '',int(r) if pd.notna(r) else None,str(st).lower(),int(y) if pd.notna(y) else None,str(sb) if pd.notna(sb) else '',str(co) if pd.notna(co) else ''] for a,m,t,pl,un,r,st,y,sb,co in zip(u0.age,u0['Capacity (MW)'].fillna(0),u0.technology,u0['Plant name'],u0['Unit name'],pr,u0['Status'],sy,_sub,u0['Country/Area']) if m>0]
             result['ageUnitsPlace']=geos[0]
     series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
     if metric=='capacity_mw' and capacity_unit=='gw':series_unit='GW'

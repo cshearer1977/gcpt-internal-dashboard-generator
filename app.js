@@ -1,5 +1,5 @@
-import {schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261218.3';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank} from './dashboard-controls.js?v=20261218.3';
+import {schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261218.4';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank} from './dashboard-controls.js?v=20261218.4';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -99,7 +99,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261218.3',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261218.4',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -844,11 +844,14 @@ enableFigureLinks(async panel=>{
 // a row per combustion technology. Red flags units past an age (35 years by default, the average age
 // at which coal plants have retired globally; Options can change it) with no planned retirement;
 // planned retirements in teal; the rest in light grey. swarm rows come from the worker as
-// [age, MW, technology, plant, unit, planned retirement, status, start year].
+// [age, MW, technology, plant, unit, planned retirement, status, start year, province/state, country/area].
 function ageUnitSpec(swarm,place,now,base,src,what='Operating and mothballed units'){
   const h=s=>String(s??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])),capitalizeWord=t=>String(t).charAt(0).toUpperCase()+String(t).slice(1);
+  // Location: province/state and country/area (the country is left out on a country's own chart). The
+  // technology is the chart's row, so the tooltip names it only in the mixed Other / unknown row.
+  const where=p=>[p.sub,p.country&&p.country!==place?p.country:''].filter(Boolean).join(', ')||p.country||'';
   const rowOf=t=>({subcritical:'Subcritical',supercritical:'Supercritical','ultra-supercritical':'Ultra-supercritical'}[t]||'Other / unknown');
-  const units=swarm.map(([age,mw,tech,plant,unit,plan,status,start])=>({x:start??(now-age),age,mw,row:rowOf(tech),tech,plant,unit,plan,status}));
+  const units=swarm.map(([age,mw,tech,plant,unit,plan,status,start,sub,country])=>({x:start??(now-age),age,mw,row:rowOf(tech),tech,plant,unit,plan,status,sub,country}));
   const flagged=age=>{const F=`${age}+ years, no planned retirement`,PL='Planned retirement',Y=`Under ${age} years, no planned retirement`;
     const points=units.map(p=>({...p,series:p.plan!=null?PL:p.age>=age?F:Y})),flag=points.filter(p=>p.series===F),flagMw=flag.reduce((t,p)=>t+p.mw,0),nPlan=points.filter(p=>p.series===PL).length;
     return {points,series:[F,PL,Y],colors:{[F]:'#7F142A',[PL]:'#6E8C91',[Y]:'#C9CFD1'},shadeBefore:{x:now-age+0.5,label:`${age}+ years old`},
@@ -856,7 +859,7 @@ function ageUnitSpec(swarm,place,now,base,src,what='Operating and mothballed uni
   return {...base,kind:'swarm',...flagged(35),flagAge:35,flagAgeChoices:[20,25,30,35,40,45,50],withFlagAge:flagged,
     swarmRows:['Subcritical','Supercritical','Ultra-supercritical','Other / unknown'],legendFromSeries:true,xTitle:'Start year',xMin:1950,xMax:now,maxRowHalf:90,
     title:`Coal units in ${place} by age and technology`,subtitle:`${what} by start year and combustion technology; circle area reflects unit capacity`,
-    tooltip:(i,ps)=>{const p=(ps?.points||units)[i],sw=ps?.colors?.[p.series]||'transparent';return `<strong>${h(p.plant)}${p.unit?` · ${h(p.unit)}`:''}</strong>`+[['Capacity',`${formatValue(p.mw)} MW`],['Start year',`${p.x} (${p.age} years)`],['Technology',capitalizeWord(p.tech)],['Planned retirement',p.plan??'None'],...(p.status==='mothballed'?[['Status','Mothballed']]:[])].map(([k,v])=>`<div class="tip-row"><i style="background:${k==='Planned retirement'?sw:'transparent'};${k==='Planned retirement'?'':'outline:0'}"></i><span>${k}</span><b>${h(v)}</b></div>`).join('');}};
+    tooltip:(i,ps)=>{const p=(ps?.points||units)[i],sw=ps?.colors?.[p.series]||'transparent';return `<strong>${h(p.plant)}${p.unit?` · ${h(p.unit)}`:''}</strong>`+[...(where(p)?[['Location',where(p)]]:[]),['Capacity',`${formatValue(p.mw)} MW`],['Start year',`${p.x} (${p.age} years)`],...(p.row==='Other / unknown'?[['Technology',capitalizeWord(p.tech)]]:[]),['Planned retirement',p.plan??'None'],...(p.status==='mothballed'?[['Status','Mothballed']]:[])].map(([k,v])=>`<div class="tip-row"><i style="background:${k==='Planned retirement'?sw:'transparent'};${k==='Planned retirement'?'':'outline:0'}"></i><span>${k}</span><b>${h(v)}</b></div>`).join('');}};
 }
 function profileSpecs(data){
   const P=data.profile,c=P.country,u=P.unit,rel=releaseLabel(P.release),slug=c.toLowerCase().replace(/[^a-z0-9]+/g,'-');
