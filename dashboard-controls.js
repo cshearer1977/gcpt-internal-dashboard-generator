@@ -11,7 +11,11 @@ const COMPARE_VIEWS = ['half_totals', 'status_changes'];
 // draw as stacked bars).
 const PICKER_VIEWS = [...COMPARE_VIEWS, 'status_rank'];
 const MAX_STATUSES = 9; // matches MAX_REGIONS in charts.js: a full 3 × 3 grid
-const compareState = {}; // view -> { mode: 'regions' | 'statuses', statuses: [raw status values] }
+const compareState = {}; // view -> { mode: 'regions' | 'statuses', statuses: [raw status values], ordered: dragged into a custom order }
+// The charts' pipeline order (charts.js schemeRank), handed over by the app so this file needs no imports.
+let statusRank = () => 0;
+export function setStatusRank(fn) { statusRank = fn; }
+const pipelineOrder = (values) => values.map((v, i) => [v, i]).sort((a, b) => statusRank(compareView === 'status_changes' ? 'changes' : 'statuses', compareStatusName(a[0])) - statusRank(compareView === 'status_changes' ? 'changes' : 'statuses', compareStatusName(b[0])) || a[1] - b[1]).map(([v]) => v);
 let compareRerender = null;
 // Country rankings: the table ranks one status (the Status select); Bars can stack several (the picker).
 let rankBarsMode = false;
@@ -99,7 +103,8 @@ function ensureCompareControls() {
     const chosen = [...picker.querySelectorAll('.status-list input:checked')].map((x) => x.value);
     if (chosen.length > MAX_STATUSES) { input.checked = false; alert(`Choose up to ${MAX_STATUSES} statuses.`); return; }
     if (!chosen.length) { input.checked = true; return; }
-    state.statuses = chosen;
+    state.statuses = state.ordered ? keepOrder(state.statuses, chosen) : pipelineOrder(chosen);
+    renderStatusChips();
     updateStatusSummary();
     syncStatusFilter();
     compareRerender?.();
@@ -123,6 +128,48 @@ function wirePickerClose(wrap) {
 
 const plainName = (text) => String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const htmlText = (text) => String(text ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+// Any multi-choice picker (statuses, changes, activity changes): the chosen items as chips above
+// the list, in the order the chart shows them. Drag a chip to reorder, × to remove.
+export function keepOrder(previous, chosen) {
+  const prev = (previous || []).filter((n) => chosen.includes(n));
+  return [...prev, ...chosen.filter((n) => !prev.includes(n))];
+}
+export function orderChips(holder, names, { label = (n) => n, onOrder, onRemove } = {}) {
+  if (!holder) return;
+  let dragging = null;
+  const several = names.length > 1;
+  const clear = () => holder.querySelectorAll('.drop-before,.drop-after').forEach((c) => c.classList.remove('drop-before', 'drop-after'));
+  holder.replaceChildren(...names.map((name) => {
+    const chip = document.createElement('span'), text = label(name);
+    chip.className = `region-chip${several ? ' draggable' : ''}`;
+    chip.draggable = several;
+    chip.title = several ? 'Drag to reorder' : text;
+    chip.innerHTML = `${htmlText(text)}${onRemove ? ` <button type="button" class="region-chip-remove" title="Remove ${htmlText(text)}" aria-label="Remove ${htmlText(text)}">×</button>` : ''}`;
+    chip.querySelector('button')?.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); onRemove(name); });
+    chip.addEventListener('dragstart', (e) => { dragging = name; chip.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', name); });
+    chip.addEventListener('dragend', () => { chip.classList.remove('dragging'); clear(); });
+    chip.addEventListener('dragover', (e) => {
+      if (!dragging || dragging === name) return;
+      e.preventDefault();
+      const r = chip.getBoundingClientRect();
+      clear(); chip.classList.add(e.clientX > r.left + r.width / 2 ? 'drop-after' : 'drop-before');
+    });
+    chip.addEventListener('drop', (e) => {
+      e.preventDefault();
+      if (!dragging || dragging === name) return;
+      const r = chip.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+      const list = names.filter((n) => n !== dragging);
+      list.splice(list.indexOf(name) + (after ? 1 : 0), 0, dragging);
+      dragging = null;
+      onOrder?.(list);
+    });
+    return chip;
+  }));
+  if (several) { const hint = document.createElement('span'); hint.className = 'chip-hint'; hint.textContent = 'Drag to reorder'; holder.append(hint); }
+  holder.hidden = !names.length;
+}
+
 
 // Same grouping as the regions picker: regions and groups (Global first, then A–Z), countries
 // and areas, then provinces and states.
@@ -204,11 +251,12 @@ function buildStatusOptions(view, metadata) {
       : [['Combined statuses', items.filter((s) => /[A-Z]/.test(s.charAt(0)))], ['Statuses', items.filter((s) => !/[A-Z]/.test(s.charAt(0)))]];
     const singles = view === 'status_changes' ? [] : singleStatuses(items);
     const all = singles.length > 1 && singles.length <= MAX_STATUSES ? '<button type="button" class="region-reset status-all" title="Choose every status (not the combined ones)">All statuses</button>' : '';
-    const head = `<div class="region-picker-head">${all}<button type="button" class="region-reset status-reset" title="Clear the selection">Reset</button></div>`;
+    const head = `<div class="region-picker-head">${all}<button type="button" class="region-reset status-reset" title="Clear the selection">Reset</button><div class="region-chips" hidden></div></div>`;
     box.innerHTML = head + `<div class="status-list">${groups.filter(([, list]) => list.length).map(([title, list]) =>
       `<div class="region-group"><div class="region-group-title">${title}</div>${list.map((s) => `<label><input type="checkbox" value="${String(s).replace(/"/g, '&quot;')}"> ${compareStatusName(s)}</label>`).join('')}</div>`).join('')}</div>`;
     box.querySelector('.status-all')?.addEventListener('click', () => {
-      compareState[compareView].statuses = [...singles];
+      compareState[compareView].statuses = pipelineOrder(singles);
+      compareState[compareView].ordered = false;
       syncStatusChecks();
       updateStatusSummary();
       syncStatusFilter();
@@ -218,6 +266,7 @@ function buildStatusOptions(view, metadata) {
       const state = compareState[compareView];
       const fallback = controlsEl('filter-status')?.value || items[0];
       state.statuses = [fallback];
+      state.ordered = false;
       syncStatusChecks();
       updateStatusSummary();
       syncStatusFilter();
@@ -231,6 +280,18 @@ function buildStatusOptions(view, metadata) {
 function syncStatusChecks() {
   const state = compareState[compareView];
   document.querySelectorAll('#multi-status-options .status-list input').forEach((input) => { input.checked = state.statuses.includes(input.value); });
+  renderStatusChips();
+}
+
+// The chosen statuses (or changes) in chart order: drag to reorder legends, stacks and panels.
+function renderStatusChips() {
+  const state = compareState[compareView], holder = document.querySelector('#multi-status-options .region-chips');
+  if (!state || !holder) return;
+  orderChips(holder, state.statuses, {
+    label: compareStatusName,
+    onOrder: (list) => { state.statuses = list; state.ordered = true; renderStatusChips(); updateStatusSummary(); syncStatusFilter(); compareRerender?.(); },
+    onRemove: state.statuses.length > 1 ? (name) => { state.statuses = state.statuses.filter((s) => s !== name); syncStatusChecks(); updateStatusSummary(); syncStatusFilter(); compareRerender?.(); } : null,
+  });
 }
 
 function updateStatusSummary() {
@@ -288,6 +349,9 @@ export function syncCompareControls(view, metadata, rerender) {
     }
     compareState[view].statuses = compareState[view].statuses.filter((s) => valid.includes(s));
     if (!compareState[view].statuses.length && valid.length) compareState[view].statuses = [valid[0]];
+    // Before someone drags, chips and charts both use the same pipeline order. This also upgrades
+    // older shared links, which have no `ordered` flag.
+    if (!compareState[view].ordered) compareState[view].statuses = pipelineOrder(compareState[view].statuses);
     buildStatusOptions(view, metadata);
     buildSingleRegionOptions(metadata);
     syncStatusFilter();
@@ -320,6 +384,12 @@ function syncPlantSplit(allowed, available) {
 }
 
 export async function compareQuery(params, query) {
+  const out = await compareQueryInner(params, query);
+  // A dragged picker order wins over the charts' pipeline order.
+  if (out && typeof out === 'object') out.seriesOrdered = !!compareState[params.view]?.ordered;
+  return out;
+}
+async function compareQueryInner(params, query) {
   const state = compareState[params.view];
   if (params.view === 'status_rank' && state) {
     if (!rankBarsMode) return query(params);

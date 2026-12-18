@@ -1442,9 +1442,12 @@ const SCHEME_ORDER = {
   tech: ['subcritical', 'supercritical', 'ultra-supercritical', 'IGCC', 'unknown'],
   changes: ['Started operating', 'Resumed operating', 'Started construction', 'Resumed construction', 'Proposal advanced', 'Permitted', 'Re-proposed', 'Proposed (new or revived)', 'Newly proposed', 'Suspended construction', 'Mothballed', 'Shelved', 'Proposal moved back', 'Cancelled', 'Retired'],
 };
+// Pipeline rank of a status or change name (pickers list chosen items in the order charts use).
+export function schemeRank(scheme, name) { const order = SCHEME_ORDER[scheme] || [], i = order.indexOf(name); return i < 0 ? order.length : i; }
 function orderByScheme(spec) {
   const order = SCHEME_ORDER[spec.colorScheme];
-  if (!order || !spec.series?.length) return spec;
+  // Once someone drags the picker's chips, the chart keeps their order.
+  if (!order || !spec.series?.length || spec.keepSeriesOrder) return spec;
   // A split status ("Active pipeline excluding Announced") ranks with the status it came from.
   const rank = (x) => { const i = order.indexOf(spec.seriesBase?.[x] ?? x); return i < 0 ? order.length : i; };
   const out = { ...spec, series: [...spec.series].sort((a, b) => rank(a) - rank(b)) };

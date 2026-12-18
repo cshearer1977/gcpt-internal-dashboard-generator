@@ -314,3 +314,4 @@ button.region-group-title[aria-expanded="true"]::before { content: "▾ "; }
 .pub-error { color: #a93f45; font-weight: 600; }
 
 .overview-movers-note { margin: -4px 0 10px; color: #3a4a50; font-size: .86rem; line-height: 1.45; }
+.chip-hint { align-self: center; color: #607482; font-size: .75rem; font-weight: 600; }
