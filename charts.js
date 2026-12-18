@@ -310,7 +310,7 @@ function linePlot(spec, x0, y0, w) {
     // Hollow points (spec.hollow[s] = row indexes): values to read with care, e.g. partial coverage.
     (spec.hollow?.[s] || []).filter((i) => has(i, s) && i < n).forEach((i) => { svg += `<circle cx="${x(i)}" cy="${r1(y(topOf(i, s)))}" r="4.5" fill="#fff" stroke="${stroke}" stroke-width="2"/>`; });
   });
-  if (spec.highlightLatest && n > 1) drawn.forEach((s) => { svg += `<circle cx="${x(n - 1)}" cy="${r1(y(topOf(n - 1, s)))}" r="7" fill="${series.length === 1 ? '#FE4F2D' : String(colors[s]).replace('hatch:', '')}" stroke="#fff" stroke-width="2"/>`; });
+  if (spec.highlightLatest && n > 1) drawn.forEach((s) => { svg += `<circle cx="${x(n - 1)}" cy="${r1(y(topOf(n - 1, s)))}" r="7" fill="${series.length === 1 && !spec.inPanel ? '#FE4F2D' : String(colors[s]).replace('hatch:', '')}" stroke="#fff" stroke-width="2"/>`; });
   if (ref && n > 1) svg += `<polyline fill="none" stroke="${String(ref.color).replace('hatch:', '')}" stroke-width="2" stroke-dasharray="6 4" points="${rows.map((r, i) => `${x(i)},${r1(y(refOf(r)))}`).join(' ')}"/>`;
   // Year markers (a coal phaseout pledge, a net-zero target), as on column charts: dashed lines
   // with their labels at the top, drawn over the lines so they stay readable.
@@ -381,7 +381,10 @@ function columnPlot(spec, x0, y0, w) {
   const shade = (i, color) => {
     if (spec.partialLatest && !bandHighlight && i === n - 1) return lighten(color);
     if (spec.highlightLatest && n > 1) {
-      if (oneSeries) return i === n - 1 ? (String(color).toUpperCase() === POP ? '#002430' : POP) : color;
+      // One series on its own: the latest period pops in orange. In panels, each panel has its own
+      // colour, so a swapped-in colour would differ from panel to panel; there the earlier periods
+      // fade instead and the latest keeps the panel's colour.
+      if (oneSeries && !spec.inPanel) return i === n - 1 ? (String(color).toUpperCase() === POP ? '#002430' : POP) : color;
       return i === n - 1 ? color : lighten(color, 0.6);
     }
     return color;
@@ -820,7 +823,7 @@ function gridPlot(spec, x0, y0, w) {
       const line = (!spec.panels || spec.panelArea || spec.panelGrouped) && spec.gridChart === 'line';
       const seriesLabels = spec.measureOf ? { ...Object.fromEntries(members.map((m) => [m, spec.measureOf[m].measure])), ...(spec.seriesLabels || {}) } : spec.seriesLabels;
       const sub = {
-        ...spec, kind: line ? 'lines' : spec.panelGrouped ? 'grouped' : 'stacked-v', series: members, activeSeries: members, markers: [], seriesLabels, rows: rowsOf || spec.rows,
+        ...spec, inPanel: true, kind: line ? 'lines' : spec.panelGrouped ? 'grouped' : 'stacked-v', series: members, activeSeries: members, markers: [], seriesLabels, rows: rowsOf || spec.rows,
         area: line && spec.area ? (members.length > 1 ? (spec.area === 'stacked' ? 'stacked' : 'overlap') : true) : false,
         overlaySeries: line || !spec.measureOf ? [] : members.filter((m) => spec.measureOf[m].measure === 'Net change'),
         // Show values applies to each region's panel (stack totals or segments, per Label and Stacks).
@@ -838,7 +841,7 @@ function gridPlot(spec, x0, y0, w) {
     if (spec._editable) svg += `<rect class="legend-rename" data-field="legend" data-series="${esc(s)}" x="${r1(cx - 3)}" y="${y - 2}" width="${r1(textWidth(title, 16, 700, HEAD) + 8)}" height="24"><title>Click to rename</title></rect>`;
     const line = spec.gridChart === 'line';
     const sub = {
-      ...spec, kind: line ? 'lines' : 'bar', series: [s], activeSeries: [s], markers: [],
+      ...spec, inPanel: true, kind: line ? 'lines' : 'bar', series: [s], activeSeries: [s], markers: [],
       rows: line ? spec.rows : spec.rows.map((r) => ({ ...r, value: value(r, s) })),
       signed: true, barColor: spec.colors[s], plotHeight: spec.cellPlotHeight || (cols === 3 ? 150 : 180),
       yDomain: domain, hideYTitle: true, tickCount: 4,
