@@ -641,7 +641,7 @@ function hbarPlot(spec, x0, y0, w) {
         }
         else { svg += `<rect x="${r1(nx - ww)}" y="${r1(cy - barH / 2)}" width="${r1(ww)}" height="${barH}" fill="${colors[s]}"/>` + (nx < zero ? sepV(nx) : ''); nx -= ww; }
       });
-      if (negs[i] < 0) svg += `<text class="t-label" data-v="1" x="${r1(nx - 6)}" y="${r1(cy + 5)}" text-anchor="end">${esc(valueText(negs[i]))}</text>`;
+      if (negs[i] < 0 && !spec.noTotals) svg += `<text class="t-label" data-v="1" x="${r1(nx - 6)}" y="${r1(cy + 5)}" text-anchor="end">${esc(valueText(negs[i]))}</text>`;
       if (diverging && !(totals[i] > 0)) return; // nothing on the positive side to label
     } else {
       const ww = (totals[i] / max) * pw;
@@ -1407,7 +1407,8 @@ function figureControls(spec, prepared, figSvg = '') {
   items.push(['hideTitle', 'Hide title', !!o.hideTitle], ['hideSubtitle', 'Hide subtitle', !!o.hideSubtitle]);
   if (prepared.hasLegend || o.hideLegend) items.push(['hideLegend', 'Hide legend', !!o.hideLegend]);
   // Horizontal stacks (Closure commitments, ranking bars) can drop the total at the end of each bar.
-  if (prepared.kind === 'stacked-h' && (!spec.noTotals || o.hideTotals)) items.push(['hideTotals', 'Hide totals', !!o.hideTotals]);
+  // Plain horizontal bars (status bars, rankings, country profile) can drop their value labels the same way.
+  if (['stacked-h', 'hbar'].includes(prepared.kind) && (!spec.noTotals || o.hideTotals)) items.push(['hideTotals', prepared.kind === 'hbar' ? 'Hide values' : 'Hide totals', !!o.hideTotals]);
   // Paris Agreement marker on charts whose years include 2015.
   if (prepared.parisAvailable) items.push(['paris', 'Show Paris Agreement', !!prepared.paris]);
   // Hollow points (e.g. partial coverage): can be hidden, with the footnote naming those years.

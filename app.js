@@ -1,5 +1,5 @@
-import {schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261218.7';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank} from './dashboard-controls.js?v=20261218.7';
+import {schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261218.8';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank} from './dashboard-controls.js?v=20261218.8';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -99,7 +99,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261218.7',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261218.8',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -453,7 +453,7 @@ function chartSpec(data){
     // the figure. This display choice never changes the underlying table values.
     const retired=yearView?(!measureOf&&['Retired','Planned retirement'].includes(measure)?'all':null):byStatus?series.filter(s=>s==='Retired'):($('#filter-status').value===(isChange?'Retired':'retired')?'all':null);
     // Status trends and Status changes comparing statuses (or changes) open as stacked bars.
-    spec={...base,kind:'lines',timeSeries:true,retirementSeries:retired,keepSeriesOrder:!!data.seriesOrdered,colorScheme:byStatus?(isChange?'changes':'statuses'):null,displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:byStatus?(isChange?'Changes':'Statuses'):'Regions',defaultMode:byStatus?'stacked':'line',editKey:`${view}:${byStatus?'statuses':'regions'}`,
+    spec={...base,kind:'lines',timeSeries:true,parisOption:true,retirementSeries:retired,keepSeriesOrder:!!data.seriesOrdered,colorScheme:byStatus?(isChange?'changes':'statuses'):null,displayModes:true,stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:byStatus?(isChange?'Changes':'Statuses'):'Regions',defaultMode:byStatus?'stacked':'line',editKey:`${view}:${byStatus?'statuses':'regions'}`,
       title:byStatus?(isChange?`Coal ${noun} by status change, by ${annual?'year':'half-year'}`:`Coal ${noun} by status`):(isChange?`${statusText} coal ${noun}, by ${annual?'year':'half-year'}`:`${statusText} coal ${noun}`),
       subtitle:[byStatus?data.compare.geography:'{series}',plantText,span,annual&&!isChange?'Annual (H2) values':''],
       tooltip:(i,p)=>{const summed=['stacked','combined','shares'].includes(p.displayMode),st=summed&&p.stackInfo,raw=p.rows?.[i]?.values||rows[i].values,names=(st?st.series:(p.series||series)).filter(s=>!p.activeSeries||p.activeSeries.includes(s));
@@ -538,7 +538,7 @@ function chartSpec(data){
         +names.filter(s=>r.values[s]==null&&!r.notes?.[s]).map(s=>`<div class="tip-note">${h(s)}: no Ember data</div>`).join('')
         +names.filter(s=>r.notes?.[s]).map(s=>`<div class="tip-note">${h(s)}: ${h(r.notes[s])}</div>`).join('');};
     const titles={capacity_factor:'Coal power capacity factor',emissions_mt:'CO₂ emissions from coal power',generation_twh:'Coal power generation',intensity_t_mwh:'Emissions intensity of coal power',capacity_avg_mw:'Average operating coal capacity'};
-    spec={...base,kind:'lines',timeSeries:true,gaps:true,hollow,unit:uu,seriesNoun:'Places',integer:false,colors:series.length===1?{[series[0]]:'#7F142A'}:undefined,
+    spec={...base,kind:'lines',timeSeries:true,parisOption:true,gaps:true,hollow,unit:uu,seriesNoun:'Places',integer:false,colors:series.length===1?{[series[0]]:'#7F142A'}:undefined,
       title:`${titles[show]||data.utilName}, ${span}`,subtitle:['{series}'],tooltip:tip};
     const capText='GEM’s average operating and mothballed capacity (the mean of the start and end of each year)';
     // Years per place as ranges ("2023–2025, 2019"), for the footnote when hollow points are hidden.
@@ -561,7 +561,7 @@ function chartSpec(data){
     // its phaseout and net-zero years; several places: a line each (as a share of today's to compare).
     const one=series.length===1,share=!!data.remainShare,tipUnit=share?'%':unit;
     const rowsR=one?rows.map(r=>({...r,ref:data.remainFleet?.[series[0]]})):rows;
-    spec={...base,kind:'lines',timeSeries:true,rows:rowsR,seriesNoun:'Places',markers:data.markers||[],
+    spec={...base,kind:'lines',timeSeries:true,parisOption:true,rows:rowsR,seriesNoun:'Places',markers:data.markers||[],
       title:`Coal capacity left after planned retirements, ${span}`,subtitle:['{series}','Operating and mothballed capacity',share?'Share of today’s fleet':''],
       tooltip:(i,p)=>tooltipTable(rowsR[i].label,(p.activeSeries||series).filter(s=>rowsR[i].values[s]!=null).map(s=>({name:s,value:rowsR[i].values[s],color:p.colors?.[s]||'#7F142A'})),tipUnit)};
     if(one)spec={...spec,colors:{[series[0]]:'#7F142A'},area:true,
@@ -583,7 +583,7 @@ function chartSpec(data){
       const tip=(r,p)=>{const all=(p.activeSeries||[tPlan,tPledge,tNz,tNone]).slice().reverse().filter(s=>r.values[s]!=null).reverse();const items=[tPlan,tPledge,tNz,tNone].filter(s=>all.includes(s)&&Number(r.values[s])).map(s=>({name:s,value:r.values[s],color:colors[s]}));
         return tooltipTable(r.label,items,cu)+`<div class="tip-total">Total <b>${formatValue(items.reduce((t,x)=>t+(Number(x.value)||0),0))} ${cu}</b></div>`+(r.ref!=null&&!p.refOff?`<div class="tip-total">Without phaseouts <b>${formatValue(r.ref-[tNone,tNz].filter(t=>p.activeSeries&&!p.activeSeries.includes(t)).reduce((a,t)=>a+(Number(r.values[t])||0),0))} ${cu}</b></div>`:'');};
       const present=[tNone,tNz,tPledge,tPlan].filter(t=>P.some(p=>p.tiers[t]>0)); // tiers no chosen place has are left out
-      spec={...base,kind:'lines',timeSeries:true,area:'stacked',series:present,colors,unit:cu,rows:P.length?rowsOf(P[0]):[],
+      spec={...base,kind:'lines',timeSeries:true,parisOption:true,area:'stacked',series:present,colors,unit:cu,rows:P.length?rowsOf(P[0]):[],
         refLine:{label:'Without phaseouts',color:'#016B83',exclude:[tNone,tNz],note:'The dashed line leaves out country phaseouts.'},endLabelSize:13,keepLegend:true,
         title:`Coal ${noun} still online if closure plans and pledges hold`,subtitle:[where,fleet,cu],tooltip:(i,p)=>tip(p.rows[i],p)};
       // Several places: a panel each, on its own scale so smaller fleets still show their commitments.
@@ -606,7 +606,7 @@ function chartSpec(data){
     const tip=(r,p)=>{const all=p.activeSeries||series,items=all.filter(s=>Number(r.values[s])).map(s=>({name:s,value:r.values[s],color:p.colors?.[s]||'#7F142A'}));
       const total=Number.isFinite(r.total)&&all.length===series.length?r.total:items.reduce((t,x)=>t+(Number(x.value)||0),0);
       return tooltipTable(r.label,items,unit)+(items.length>1?`<div class="tip-total">Total <b>${formatValue(total)} ${unit}</b></div>`:'');};
-    spec={...base,kind:'lines',timeSeries:true,rows:panels[0]?.rows||rows,series,colorScheme:'statuses',displayModes:true,defaultMode:'stacked',seriesNoun:'Statuses',toggle:true,toggleKey:`${view}:${names.length>1?'grid':'single'}`,
+    spec={...base,kind:'lines',timeSeries:true,parisOption:true,rows:panels[0]?.rows||rows,series,colorScheme:'statuses',displayModes:true,defaultMode:'stacked',seriesNoun:'Statuses',toggle:true,toggleKey:`${view}:${names.length>1?'grid':'single'}`,
       title:`${sentence(change)} coal ${noun}, by status today`,
       subtitle:[names.length<=4?names.join(', '):`${names.length} regions`,plantText,tspan,annual?'Annual (H2 to H2)':'Half-yearly'],tooltip:(i,p)=>tip(p.rows[i],p)};
     if(names.length>1)spec={...spec,panels,forceGrid:true,noLegend:true};
@@ -625,7 +625,7 @@ function chartSpec(data){
       // Provinces or states over time: the largest each as a series and the rest together (grey);
       // by status today, one panel per province or state.
       const other=`Other ${plural}`,where=`in ${data.permitCountry}`;
-      spec={...base,kind:'lines',timeSeries:true,displayModes:true,defaultMode:'stacked',seriesNoun:sentence(plural),toggle:true,toggleKey:`${view}:${data.permitScope}:time`,
+      spec={...base,kind:'lines',timeSeries:true,parisOption:true,displayModes:true,defaultMode:'stacked',seriesNoun:sentence(plural),toggle:true,toggleKey:`${view}:${data.permitScope}:time`,
         colors:status?undefined:{[other]:'#BECCCF'},colorScheme:status?'statuses':null,
         title:status?`${what} ${where} by ${singular} and status today, ${pspan}`:`${what} ${where}, by ${singular}, ${pspan}`,
         subtitle:[status?`Top ${(data.panels||[]).length} ${plural}`:'{series}',plantText,'By permit year'],tooltip:(i,p)=>tip(p.rows[i].label,p.rows[i],p)};
@@ -635,13 +635,13 @@ function chartSpec(data){
     }else if(!byPlace){
       if(status){
         const names=(data.panels||[]).map(p=>p.title);
-        spec={...base,kind:'lines',timeSeries:true,rows:data.panels?.[0]?.rows||rows,series,colorScheme:'statuses',displayModes:true,defaultMode:'stacked',toggle:true,toggleKey:`${view}:status`,
+        spec={...base,kind:'lines',timeSeries:true,parisOption:true,rows:data.panels?.[0]?.rows||rows,series,colorScheme:'statuses',displayModes:true,defaultMode:'stacked',toggle:true,toggleKey:`${view}:status`,
           title:`${what} by status today, ${pspan}`,subtitle:[names.length<=4?names.join(', '):`${names.length} regions`,plantText,'By permit year'],
           tooltip:(i,p)=>tip(p.rows[i].label,p.rows[i],p)};
         if(names.length>1)spec={...spec,panels:data.panels,forceGrid:true,noLegend:true};
       }else{
         const structure=regionStructure(series,rows);
-        spec={...base,kind:'lines',timeSeries:true,displayModes:true,defaultMode:'stacked',stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:'Regions',
+        spec={...base,kind:'lines',timeSeries:true,parisOption:true,displayModes:true,defaultMode:'stacked',stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:'Regions',
           title:`${what}, ${pspan}`,subtitle:['{series}',plantText,'By permit year'],tooltip:(i,p)=>tip(rows[i].label,rows[i],p)};
       }
       note='';
@@ -658,7 +658,7 @@ function chartSpec(data){
     // the dashboard's fixed category colours (distinct hues), not the status scheme's shades.
     const names=data.series||[],change=view==='changes_all',lineRows=rows.map(r=>({label:r.label,values:r.values}));
     const one=names.length===1;
-    spec={...base,kind:'lines',timeSeries:true,rows:lineRows,series:names,unit:'countries',yTitle:'Countries',integer:true,keepLegend:true,
+    spec={...base,kind:'lines',timeSeries:true,parisOption:true,rows:lineRows,series:names,unit:'countries',yTitle:'Countries',integer:true,keepLegend:true,
       colors:one?{[names[0]]:'#016B83'}:undefined,
       title:one?(change?`Countries recording a change to “${names[0].toLowerCase()}”`:`Countries with ${names[0].toLowerCase()} coal plants`):(change?'Countries recording each status change':'Countries with coal plants, by status'),
       subtitle:[plantText,span,annual?'Annual':'Half-yearly'],
@@ -666,7 +666,7 @@ function chartSpec(data){
     note=change?'A country is counted when any of its units records the change in that period.':'A country is counted when it has any capacity in that status.';
   }else if(type==='line-zero'){
     const lineRows=rows.map(r=>({label:r.label,values:{Countries:r.value}}));
-    spec={...base,kind:'lines',timeSeries:true,rows:lineRows,series:['Countries'],colors:{Countries:'#016B83'},unit:'countries',yTitle:'Countries',integer:true,
+    spec={...base,kind:'lines',timeSeries:true,parisOption:true,rows:lineRows,series:['Countries'],colors:{Countries:'#016B83'},unit:'countries',yTitle:'Countries',integer:true,
       title:view==='status_all'?`Countries with ${statusText.toLowerCase()} coal plants`:`Countries recording a change to “${statusText.toLowerCase()}”`,
       subtitle:[plantText,span,annual?'Annual':'Half-yearly'],tooltip:i=>tooltipTable(rows[i].label,[{name:'Countries',value:rows[i].value,color:'#016B83'}],'')};
   }else if(type==='mixed'){
