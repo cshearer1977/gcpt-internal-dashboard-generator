@@ -651,3 +651,58 @@ function recordPublicStep(id, props) {
   if (Object.keys(out).length) setReleaseProperties_(id, out);
   return true;
 }
+
+// Shared figure links: a snapshot of one figure (its settings and the data behind it), so the link
+// opens the figure in seconds without loading the whole release. Anyone who can open the dashboard
+// can make and open one. Snapshots are kept, gzipped, in a "Shared figure links" folder inside the
+// release folder (created on first use; Script Property GCPT_FIGURE_FOLDER_ID remembers it).
+const FIGURE_LIMIT = 6 * 1024 * 1024;
+
+function figureFolder_(properties) {
+  const known = properties.getProperty('GCPT_FIGURE_FOLDER_ID');
+  if (known) return known;
+  const parent = properties.getProperty('GCPT_RELEASE_FOLDER_ID');
+  if (!parent) throw new Error('The release folder has not been configured.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const again = properties.getProperty('GCPT_FIGURE_FOLDER_ID');
+    if (again) return again;
+    const folder = Drive.Files.create({name: 'Shared figure links', mimeType: 'application/vnd.google-apps.folder', parents: [parent]},
+      null, {supportsAllDrives: true, fields: 'id'});
+    properties.setProperty('GCPT_FIGURE_FOLDER_ID', folder.id);
+    return folder.id;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function saveFigureSnapshot(text) {
+  if (typeof text !== 'string' || !text.length || text.length > FIGURE_LIMIT) throw new Error('This figure is too large to share as a snapshot.');
+  let snapshot;
+  try { snapshot = JSON.parse(text); } catch (_) { snapshot = null; }
+  if (!snapshot || snapshot.v !== 1 || typeof snapshot.code !== 'string' || typeof snapshot.view !== 'string' || !snapshot.data) {
+    throw new Error('Not a figure snapshot.');
+  }
+  const properties = PropertiesService.getScriptProperties(), folder = figureFolder_(properties);
+  const name = 'Figure ' + snapshot.view + ' ' + new Date().toISOString().replace(/:/g, '-') + '.json.gz';
+  const blob = Utilities.gzip(Utilities.newBlob(text, 'application/json'), name);
+  const file = Drive.Files.create({name, parents: [folder], appProperties: {figure: '1', view: snapshot.view.slice(0, 40), by: userEmail_()}},
+    blob, {supportsAllDrives: true, fields: 'id'});
+  return file.id;
+}
+
+function getFigureSnapshot(id) {
+  if (!/^[A-Za-z0-9_-]{20,}$/.test(String(id || ''))) throw new Error('This shared figure link is not valid.');
+  const properties = PropertiesService.getScriptProperties(), folder = properties.getProperty('GCPT_FIGURE_FOLDER_ID');
+  let meta;
+  try { meta = Drive.Files.get(id, {fields: 'parents, appProperties, trashed', supportsAllDrives: true}); } catch (_) { meta = null; }
+  // Only snapshots in the figure folder can be opened this way.
+  if (!meta || meta.trashed || !folder || (meta.parents || []).indexOf(folder) < 0 || !(meta.appProperties && meta.appProperties.figure)) {
+    throw new Error('This shared figure is no longer available. Open the dashboard and share the figure again.');
+  }
+  const bytes = downloadDriveFile_(id);
+  if (bytes.length > FIGURE_LIMIT) throw new Error('This shared figure is too large to open.');
+  const text = Utilities.ungzip(Utilities.newBlob(bytes, 'application/x-gzip')).getDataAsString('UTF-8');
+  return {canPublish: canPublish_(properties), snapshot: text};
+}

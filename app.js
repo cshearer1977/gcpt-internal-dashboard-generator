@@ -1,5 +1,5 @@
-import {schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261221.2';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank} from './dashboard-controls.js?v=20261221.2';
+import {schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261221.3';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank} from './dashboard-controls.js?v=20261221.3';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -99,7 +99,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261221.2',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261221.3',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -260,6 +260,8 @@ $('#multi-geography-options').addEventListener('change',event=>{const selected=s
 // change category can be added (the combined "Proposed (new or revived)" is left out so nothing counts twice).
 const ACTIVITY_DEFAULT=['Newly proposed','Re-proposed','Permitted','Started construction','Resumed construction','Started operating','Retired','Cancelled'];
 let activityCats=null; // null = the default eight
+// A shared figure opened from a snapshot link (internal site), and the data behind the last figure drawn.
+let figureSnapshot=null,lastDraw=null;
 let activityOrdered=false; // the changes were dragged into a custom order (the chart keeps it)
 setStatusRank(schemeRank);
 const escText=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -336,8 +338,15 @@ async function renderView(){
   if(COUNTRY_VIEWS.includes(activeView)&&!(countryPicks[activeView]||[]).length){++latestRender;lastViewData=null;$('#download-view').disabled=true;$('#summary-cards').replaceChildren();$('#table-panel').replaceChildren();$('#chart-panel').hidden=false;$('#chart-panel').innerHTML=`<div class="empty-state">Choose at least one ${activeView==='changes_all'?'change':'status'}.</div>`;return;}
   if(activeView==='activity'&&activityCats&&!activityCats.length){++latestRender;lastViewData=null;$('#download-view').disabled=true;$('#summary-cards').replaceChildren();$('#table-panel').replaceChildren();$('#chart-panel').hidden=false;$('#chart-panel').innerHTML='<div class="empty-state">Choose at least one change in Changes.</div>';return;}
   const token=++latestRender;const params={...(activeView==='summary'?summaryParams():{}),...(activeView==='public'?publicParams():{}),view:activeView,geography:['additions_retirements','operating_history','planned_retirements','age'].includes(activeView)?selectedGeographies()[0]:$('#filter-geography').value,geographies:['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],util_show:$('#filter-util-show').value,retire_show:$('#filter-retire-show').value,age_split:$('#filter-age-split').value,country:$('#filter-country').value,permit_scope:$('#filter-permit-scope').value,permit_show:$('#filter-permit-show').value,permit_layout:$('#filter-permit-layout').value,activity_categories:activityCats||undefined,statuses:COUNTRY_VIEWS.includes(activeView)?countryPicks[activeView]:undefined,commit_show:$('#filter-commit-show').value,count_us_phaseout:$('#filter-commit-us').checked,include_construction:$('#filter-commit-construction').checked,commit_other:!$('#commit-other-filter-wrap').hidden&&$('#filter-commit-other').checked,measures:['Added','Retired','Net change'],metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,within:$('#filter-within').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
+  // Shared figure (snapshot link): the figure's own data, saved with the link, draws it without the
+  // calculation engine. Any change that needs new numbers loads the full dashboard instead.
+  if(figureSnapshot){if(!figureSnapshot.ready)return;const key=JSON.stringify(params);
+    if(activeView===figureSnapshot.view&&(figureSnapshot.first||key===figureSnapshot.key)){figureSnapshot.first=false;figureSnapshot.key=key;lastDraw={view:activeView,params,data:figureSnapshot.data};draw(JSON.parse(JSON.stringify(figureSnapshot.data)));return;}
+    lastViewData=null;$('#download-view').disabled=true;$('#summary-cards').replaceChildren();$('#table-panel').replaceChildren();$('#chart-panel').hidden=false;
+    $('#chart-panel').innerHTML='<div class="empty-state">This is a shared figure: its text, colours and options can be edited here, but changing the data needs the full dashboard. <button type="button" class="units-more snapshot-full">Load the full dashboard</button></div>';
+    $('#chart-panel .snapshot-full').onclick=()=>openFullFromSnapshot();return;}
   $('#chart-panel').innerHTML='<div class="empty-state">Calculating view…</div>';$('#table-panel').innerHTML='';
-  const data=await compareQuery(params,query);if(token!==latestRender||!data)return;draw(data);
+  const data=await compareQuery(params,query);if(token!==latestRender||!data)return;lastDraw={view:activeView,params,data};draw(data);
 }
 
 function draw(data){
