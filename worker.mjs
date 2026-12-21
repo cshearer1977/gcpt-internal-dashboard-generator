@@ -364,8 +364,8 @@ elif view=='permits':
         stations_split=metric=='power_stations' and show=='status'
         if scope not in ('china_provinces','india_states'):
             # Permit dates are recorded for China and India (a handful of units elsewhere), so the
-            # country view is those two.
-            geos=['China','India']
+            # country view is those two, together or one at a time.
+            geos={'china':['China'],'india':['India']}.get(scope,['China','India'])
             d=u[u.geography.isin(geos)]
             tot=measure(d,['year','geography']).unstack(fill_value=0).reindex(index=years,columns=geos,fill_value=0)
             by_geo=measure(d,['geography']).reindex(geos,fill_value=0)
