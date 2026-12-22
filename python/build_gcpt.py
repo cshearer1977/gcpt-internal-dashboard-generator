@@ -46,6 +46,17 @@ EMISSION_FACTOR = {
     "subbituminous, bituminous": 95300, "bituminous, subbituminous": 95300,
 }
 
+# Carbon capture removes 90% of the CO2: a coal type "with CCS" without its own entry above takes
+# a tenth of that coal type's factor (anthracite with CCS = 9,830), so new CCS combinations in the
+# database don't stop the build. Coal types that are new altogether still do.
+def emission_factor(coal_type):
+    if coal_type in EMISSION_FACTOR:
+        return EMISSION_FACTOR[coal_type]
+    if isinstance(coal_type, str) and coal_type.endswith(" with CCS") and coal_type[:-len(" with CCS")] in EMISSION_FACTOR:
+        return EMISSION_FACTOR[coal_type[:-len(" with CCS")]] / 10
+    return None
+
+
 HEAT_RATE = {
     "subcritical": 8702, "supercritical": 8409, "ultra-supercritical": 8272,
     "IGCC": 7528, "unknown": 8605, "IGCC/CCS": 10505,
@@ -198,7 +209,7 @@ def build(source: str, ember_path: str, commitments_path: str, year: int, output
     tech = tech.mask(ccs, tech + "/CCS")
     coal_type = coal_type.mask(ccs, coal_type + " with CCS")
     unknown_tech = sorted(set(tech.dropna()) - set(HEAT_RATE))
-    unknown_coal = sorted(set(coal_type.dropna()) - set(EMISSION_FACTOR))
+    unknown_coal = sorted(c for c in set(coal_type.dropna()) if emission_factor(c) is None)
     if unknown_tech or unknown_coal:
         parts = []
         if unknown_tech: parts.append("combustion technologies: " + ", ".join(unknown_tech))
@@ -215,7 +226,7 @@ def build(source: str, ember_path: str, commitments_path: str, year: int, output
     penalty = np.where(capacity < 300, .1, 0) + np.where(capacity < 450, .1, 0)
     penalty += np.where(age > 29, .05, 0) + np.where(age > 19, .1, 0) + np.where(age > 9, 1.1, 1)
     df["Heat rate (Btu per kWh)"] = tech.map(HEAT_RATE) * penalty
-    df["Emission factor (kg of CO2 per TJ)"] = coal_type.map(EMISSION_FACTOR)
+    df["Emission factor (kg of CO2 per TJ)"] = coal_type.map(emission_factor)
     df["Emissions intensity (t CO₂/MWh)"] = df["Heat rate (Btu per kWh)"] * df["Emission factor (kg of CO2 per TJ)"] * 1.055056e-9
     df["Annual CO2 (million tonnes / annum)"] = capacity * df["Heat rate (Btu per kWh)"] * df["Emission factor (kg of CO2 per TJ)"] * df["Capacity factor"] * 9.2427e-12
     planned = pd.to_numeric(df.get("Planned retirement"), errors="coerce")
