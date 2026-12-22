@@ -320,7 +320,7 @@ function linePlot(spec, x0, y0, w) {
     // Hollow points (spec.hollow[s] = row indexes): values to read with care, e.g. partial coverage.
     (spec.hollow?.[s] || []).filter((i) => has(i, s) && i < n).forEach((i) => { svg += `<circle cx="${x(i)}" cy="${r1(y(topOf(i, s)))}" r="4.5" fill="#fff" stroke="${stroke}" stroke-width="2"/>`; });
   });
-  if (spec.highlightLatest && n > 1) drawn.forEach((s) => { svg += `<circle cx="${x(n - 1)}" cy="${r1(y(topOf(n - 1, s)))}" r="7" fill="${series.length === 1 && !spec.inPanel ? '#FE4F2D' : String(colors[s]).replace('hatch:', '')}" stroke="#fff" stroke-width="2"/>`; });
+  if (spec.highlightLatest && n > 1) drawn.forEach((s) => { svg += `<circle cx="${x(n - 1)}" cy="${r1(y(topOf(n - 1, s)))}" r="7" fill="${series.length === 1 && !spec.inPanel && !spec.highlightKeepsColour ? '#FE4F2D' : String(colors[s]).replace('hatch:', '')}" stroke="#fff" stroke-width="2"/>`; });
   if (ref && n > 1) svg += `<polyline fill="none" stroke="${String(ref.color).replace('hatch:', '')}" stroke-width="2" stroke-dasharray="6 4" points="${rows.map((r, i) => `${x(i)},${r1(y(refOf(r)))}`).join(' ')}"/>`;
   // Year markers (a coal phaseout pledge, a net-zero target), as on column charts: dashed lines
   // with their labels at the top, drawn over the lines so they stay readable.
@@ -394,7 +394,7 @@ function columnPlot(spec, x0, y0, w) {
       // One series on its own: the latest period pops in orange. In panels, each panel has its own
       // colour, so a swapped-in colour would differ from panel to panel; there the earlier periods
       // fade instead and the latest keeps the panel's colour.
-      if (oneSeries && !spec.inPanel) return i === n - 1 ? (String(color).toUpperCase() === POP ? '#002430' : POP) : color;
+      if (oneSeries && !spec.inPanel && !spec.highlightKeepsColour) return i === n - 1 ? (String(color).toUpperCase() === POP ? '#002430' : POP) : color;
       return i === n - 1 ? color : lighten(color, 0.6);
     }
     return color;

@@ -1,5 +1,5 @@
-import {schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261221.3';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank} from './dashboard-controls.js?v=20261221.3';
+import {schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261222.1';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank} from './dashboard-controls.js?v=20261222.1';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -99,7 +99,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261221.3',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261222.1',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -349,6 +349,8 @@ async function renderView(){
   const data=await compareQuery(params,query);if(token!==latestRender||!data)return;lastDraw={view:activeView,params,data};draw(data);
 }
 
+// Permits: China and India in fixed colours on every view (together, alone, cards).
+function permitColours(names){const fixed={China:'#016B83',India:'#FE4F2D'},base=seriesColors(names);return Object.fromEntries(names.map(n=>[n,fixed[n]||base[n]]));}
 function draw(data){
   lastViewData=data;
   document.getElementById('overview-head')?.remove();document.getElementById('overview-extra')?.remove();
@@ -393,7 +395,7 @@ function drawCards(data){
     }
   }else{
     // Permits by region: swatches in the regions' chart colours.
-    const colors=data.chartType==='permits'&&!['china_provinces','india_states'].includes(data.permitScope)&&data.permitShow!=='status'?seriesColors(series):{};
+    const colors=data.chartType==='permits'&&!['china_provinces','india_states'].includes(data.permitScope)&&data.permitShow!=='status'?permitColours(series):{};
     cards=(data.cards||[]).map(c=>{const [head,...rest]=String(c.label).split(' · ');return {label:head,series:colors[head]?head:undefined,color:colors[head],value:c.value,detail:rest.length?capFirst(rest.join(' · ')):''};});
   }
   cards.forEach(c=>{const d=document.createElement('div');d.className='summary-card';const small=document.createElement('small');
@@ -653,7 +655,10 @@ function chartSpec(data){
       }else{
         const structure=regionStructure(series,rows);
         spec={...base,kind:'lines',timeSeries:true,parisOption:true,displayModes:true,defaultMode:'stacked',stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:'Regions',
-          title:`${what}${inOnly}, ${pspan}`,subtitle:[only?'':'{series}',plantText,'By permit year'],tooltip:(i,p)=>tip(rows[i].label,rows[i],p)};
+          title:`${what}${inOnly}, ${pspan}`,subtitle:[only?'':'{series}',plantText,'By permit year'],tooltip:(i,p)=>tip(rows[i].label,rows[i],p),
+          // China and India keep their colours whether shown together or alone, so Highlight latest
+          // fades the earlier years rather than switching the latest to orange (India's colour).
+          colors:permitColours(series),highlightKeepsColour:!!only};
       }
       note='';
     }else{
