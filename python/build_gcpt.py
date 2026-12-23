@@ -334,6 +334,16 @@ def write_qa(units: pd.DataFrame, issues: list, release: str, status_changes_pat
             changes = pd.DataFrame(columns=["Change"] + list(history.columns) + ["Note"])
         changes.to_csv(out / "gcpt_added_removed.csv", index=False)
 
+    # The same findings as a workbook for review, beside the files they came from.
+    try:
+        from release_workbook import write_qa_workbook
+        planned = read_any(planned_path) if planned_path else None
+        if planned is not None and ID in planned.columns:
+            planned[ID] = planned[ID].astype(str).str.strip()
+        write_qa_workbook(qa, units, history, planned, changes, release, str(out / "gcpt_qa.xlsx"))
+    except Exception as error:  # the CSV above still holds every finding
+        print(f"QA workbook not written: {error}")
+
     counts = qa["Check"].value_counts().to_dict()
     high_by_check = qa.loc[qa["Severity"].eq("High"), "Check"].value_counts().to_dict()
     summary = {"rows": len(units), "release": release, "period": period, "qa_count": len(qa), "qa_by_check": counts,

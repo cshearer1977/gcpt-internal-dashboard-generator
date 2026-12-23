@@ -404,3 +404,229 @@ def finalize(units: pd.DataFrame, output: str, about_path: str, release: str, ac
         pr = (frame, cols)
     write_release(units, output, about_path, ctx, sc, pr)
     return units
+
+
+# ---------- Step-1 QA workbook ----------
+# The QA findings laid out for review: each flagged unit's values in the GCPT export beside its row
+# in the status-history or planned-retirement file, with the cells that disagree shaded red.
+
+def write_qa_workbook(qa: pd.DataFrame, units: pd.DataFrame, history, planned, changes, release: str, path: str):
+    import re
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    FONT = "Arial"
+    HEAD_G, HEAD_X, HEAD_I = (PatternFill("solid", fgColor=c) for c in ("FF004A63", "FF016B83", "FF3A4A50"))
+    BAD, HIGH = PatternFill("solid", fgColor="FFF8C9C0"), PatternFill("solid", fgColor="FFFE4F2D")
+    BADF = Font(name=FONT, size=10, bold=True, color="FFA93F45")
+    line = Side(style="thin", color="FFD9D9D9")
+    G = units.assign(**{ID: units[ID].astype(str)}).drop_duplicates(ID).set_index(ID)
+    H = history.assign(**{ID: history[ID].astype(str).str.strip()}).drop_duplicates(ID).set_index(ID) if history is not None else None
+    P = planned.assign(**{ID: planned[ID].astype(str).str.strip()}).drop_duplicates(ID).set_index(ID) if planned is not None else None
+    periods = [c for c in (H.columns if H is not None else []) if re.fullmatch(r"H[12] \d{4}", str(c))]
+    pr_cols = [c for c in (P.columns if P is not None else []) if str(c).startswith("Year of first announcement") or re.fullmatch(r"Planned retirement \d{4}", str(c))]
+
+    def year(v):
+        v = pd.to_numeric(v, errors="coerce")
+        return None if pd.isna(v) else int(v)
+    def clean(v):
+        if v is None:
+            return None
+        try:
+            if pd.isna(v):
+                return None
+        except (TypeError, ValueError):
+            pass
+        return v.item() if hasattr(v, "item") else v
+    def get(frame, uid, col):
+        return frame[col].get(uid) if frame is not None and col in frame.columns and uid in frame.index else None
+
+    unit_cols = [ID, "Plant name", "Unit name", "Country/Area", "Capacity (MW)", "Wiki URL"]
+    def unit(uid):
+        return [uid] + [get(G, uid, c) for c in unit_cols[1:]]
+
+    wb = Workbook()
+    wb.remove(wb.active)
+
+    def sheet(title, groups, rows, marks, widths, note):
+        ws = wb.create_sheet(title)
+        ws.cell(1, 1, note).font = Font(name=FONT, size=10, italic=True, color="FF3A4A50")
+        r0, c = 3, 1
+        for label, cols, fill in groups:
+            if len(cols) > 1:
+                ws.merge_cells(start_row=r0, start_column=c, end_row=r0, end_column=c + len(cols) - 1)
+            for k, name in enumerate(cols):
+                for rr, text in ((r0, label if k == 0 else None), (r0 + 1, name)):
+                    cell = ws.cell(rr, c + k)
+                    if text is not None:
+                        cell.value = text
+                    cell.fill, cell.font = fill, Font(name=FONT, size=10, bold=True, color="FFFFFFFF")
+                    cell.alignment = Alignment(wrap_text=True, vertical="bottom")
+            c += len(cols)
+        for i, (row, mk) in enumerate(zip(rows, marks)):
+            for j, v in enumerate(row):
+                cell = ws.cell(r0 + 2 + i, j + 1, clean(v))
+                cell.font, cell.border = Font(name=FONT, size=10), Border(bottom=line)
+                if isinstance(v, str) and v.startswith("http"):
+                    cell.hyperlink, cell.value = v, "wiki"
+                    cell.font = Font(name=FONT, size=10, color="FF016B83", underline="single")
+                if j in mk:
+                    cell.fill, cell.font = BAD, BADF
+                if v == "High":
+                    cell.fill, cell.font = HIGH, Font(name=FONT, size=10, bold=True, color="FFFFFFFF")
+        ncol = sum(len(cols) for _, cols, _ in groups)
+        ws.freeze_panes = ws.cell(r0 + 2, 4)
+        for j in range(1, ncol + 1):
+            ws.column_dimensions[get_column_letter(j)].width = widths.get(j, 10)
+        ws.row_dimensions[r0 + 1].height = 42
+        if rows:
+            ws.auto_filter.ref = f"A{r0 + 1}:{get_column_letter(ncol)}{r0 + 1 + len(rows)}"
+        return ws
+
+    qa = qa.fillna("")
+    has_unit = qa[ID].astype(str).str.strip().ne("") & qa[ID].astype(str).isin(G.index)
+    W = {1: 48, 2: 9, 3: 15, 4: 30, 5: 16, 6: 12, 7: 9, 8: 6}
+    lead = [("QA finding", ["Issue", "Severity"], HEAD_I), ("Unit", unit_cols, HEAD_G)]
+    base = 2 + len(unit_cols)
+    counts = {}
+
+    # Status history: the GCPT status beside the half-year statuses.
+    sq = qa[qa["Check"].isin(["Status Changes sheet", "Status history"]) & has_unit]
+    # Start and Retired year are shown from the history file only while its export still carries them.
+    hy = [c for c in ["Start year", "Retired year"] if H is not None and c in H.columns]
+    rows, marks = [], []
+    for _, q in sq.iterrows():
+        uid, text = str(q[ID]), str(q["Issue"])
+        hist = [get(H, uid, p) for p in periods]
+        rows.append([text, q["Severity"]] + unit(uid) + [get(G, uid, "Status"), year(get(G, uid, "Start year")), year(get(G, uid, "Retired year"))]
+                    + [year(get(H, uid, c)) for c in hy] + hist)
+        h0, mk = base + 3 + len(hy), set()
+        m = re.search(r"(H[12] \d{4}) was '", text)
+        if m and m.group(1) in periods:
+            mk |= {base, h0 + periods.index(m.group(1))}
+        elif "to retired" in text:
+            mk |= {base} | {h0 + k for k, v in enumerate(hist) if str(v).strip().lower() == "retired"}
+            if "Retired year" in text:
+                mk |= {base + 2}
+        elif "to operating" in text:
+            mk |= {base, base + 1} | {h0 + k for k, v in enumerate(hist) if str(v).strip().lower() == "operating"}
+        else:
+            mk |= {base}
+        marks.append(mk)
+    counts["Status history"] = len(rows)
+    if H is not None or rows:
+        sheet("Status history", lead + [("GCPT export", ["Status", "Start year", "Retired year"], HEAD_G),
+              ("Status history file", hy + periods, HEAD_X)], rows, marks, W,
+              "Each finding: the unit in the GCPT export (dark blue) beside its row in the status history file (teal). Red cells disagree.")
+
+    # Planned retirements: the GCPT Planned retirement beside the planned-retirement history.
+    pq = qa[qa["Check"].eq("Planned Retirements sheet") & has_unit]
+    rows, marks = [], []
+    for _, q in pq.iterrows():
+        uid, text = str(q[ID]), str(q["Issue"])
+        vals = [year(get(P, uid, c)) for c in pr_cols]
+        rows.append([text, q["Severity"]] + unit(uid) + [get(G, uid, "Status"), year(get(G, uid, "Start year")), year(get(G, uid, "Retired year")),
+                     year(get(G, uid, "Planned retirement"))] + vals)
+        m = re.search(r"'(Planned retirement \d{4})'", text)
+        col = m.group(1) if m and m.group(1) in pr_cols else (pr_cols[-1] if pr_cols else None)
+        marks.append({base + 3} | ({base + 4 + pr_cols.index(col)} if col else set()))
+    counts["Planned retirements"] = len(rows)
+    if P is not None or rows:
+        sheet("Planned retirements", lead + [("GCPT export", ["Status", "Start year", "Retired year", "Planned retirement"], HEAD_G),
+              ("Planned-retirement file", pr_cols, HEAD_X)], rows, marks, W,
+              "Each finding: the GCPT export's Planned retirement (dark blue) beside the planned-retirement history (teal). Red cells disagree.")
+
+    # Retired year: where a history file's Retired year differs from the GCPT, unit by unit (only
+    # while a history export still carries the column).
+    if any(f is not None and "Retired year" in f.columns for f in (H, P)):
+        gy = pd.to_numeric(G["Retired year"], errors="coerce") if "Retired year" in G.columns else pd.Series(dtype=float)
+        gp = pd.to_numeric(G["Planned retirement"], errors="coerce") if "Planned retirement" in G.columns else pd.Series(dtype=float)
+        # Only the history files that still carry Retired year get a column; a cell is red only where
+        # that file's year differs from the GCPT's.
+        files = [(label, f) for label, f in [("Retired year (status history)", H), ("Retired year (planned retirement)", P)]
+                 if f is not None and "Retired year" in f.columns]
+        def fy(frame, uid):
+            return pd.to_numeric(pd.Series([get(frame, uid, "Retired year")]), errors="coerce").iloc[0]
+        def differs(frame):
+            v = pd.to_numeric(frame["Retired year"], errors="coerce").reindex(G.index)
+            return set(G.index[~((v == gy) | (v.isna() & gy.isna())) & G.index.isin(frame.index)])
+        ids = sorted(set().union(*(differs(f) for _, f in files)), key=lambda u: (str(get(G, u, "Country/Area")), str(get(G, u, "Plant name")), str(get(G, u, "Unit name"))))
+        rows, marks = [], []
+        planned_like = 0
+        for uid in ids:
+            g_ret, g_plan = gy.get(uid), gp.get(uid)
+            vals, mk = [], set()
+            for k, (_, f) in enumerate(files):
+                v = fy(f, uid)
+                vals.append(year(v))
+                # A unit with no row in this file is left blank and unmarked: absent is not a blank year.
+                if uid in f.index and not ((pd.isna(v) and pd.isna(g_ret)) or v == g_ret):
+                    mk.add(len(unit_cols) + 3 + k)
+            rows.append(unit(uid) + [get(G, uid, "Status"), year(g_ret), year(g_plan)] + vals)
+            marks.append(mk)
+            if pd.isna(g_ret) and pd.notna(g_plan) and any(uid in f.index and fy(f, uid) == g_plan for _, f in files):
+                planned_like += 1
+        note = (f"{len(rows):,} units whose Retired year in a history file differs from the GCPT; the release sheets use the GCPT's."
+                + (f" {planned_like:,} of them have not retired and carry their Planned retirement as Retired year, which points to the export, not the units." if planned_like else ""))
+        counts["Retired year in history files"] = len(rows)
+        sheet("Retired year in history files", [("Unit", unit_cols, HEAD_G), ("GCPT export", ["Status", "Retired year", "Planned retirement"], HEAD_G),
+              ("History files", [label for label, _ in files], HEAD_X)], rows, marks,
+              {1: 15, 2: 30, 3: 16, 4: 12, 5: 9, 6: 6, 7: 11, 8: 9, 9: 11, 10: 13, 11: 13}, note)
+
+    # Everything else: GCPT export checks, notes on Ember data, release layout.
+    oq = qa[~qa["Check"].isin(["Status Changes sheet", "Status history", "Planned Retirements sheet"]) | ~has_unit]
+    oq = oq[~oq["Issue"].astype(str).str.contains("Retired year differs from the GCPT", regex=False)]
+    rows, marks = [], []
+    extra = ["Status", "Start year", "Combustion technology", "Coal type", "Latitude", "Longitude"]
+    for _, q in oq.iterrows():
+        uid, text = str(q[ID]), str(q["Issue"])
+        if uid in G.index:
+            rows.append([text, q["Severity"], q["Check"]] + unit(uid) + [get(G, uid, c) for c in extra])
+            m = re.match(r"Missing (.+)$", text)
+            marks.append({3 + len(unit_cols) + extra.index(m.group(1))} if m and m.group(1) in extra else set())
+        else:
+            rows.append([text, q["Severity"], q["Check"]] + [None] * (len(unit_cols) + len(extra)))
+            marks.append(set())
+    counts["Other findings"] = len(rows)
+    sheet("Other findings", [("QA finding", ["Issue", "Severity", "Check"], HEAD_I), ("Unit", unit_cols, HEAD_G), ("GCPT export", extra, HEAD_G)], rows, marks,
+          {1: 60, 2: 9, 3: 18, 4: 15, 5: 30, 6: 16, 7: 12, 8: 9, 9: 6}, "Checks of the GCPT export itself, notes on Ember data and the release layout. Red: the missing value.")
+
+    # Units added to or removed from the GCPT since the last public release.
+    if changes is not None and len(changes):
+        ws = wb.create_sheet("Added and removed units")
+        ws.cell(1, 1, "Units in the new GCPT but not the last public release (Added), and the reverse (Removed), with their status-history rows.").font = Font(name=FONT, size=10, italic=True, color="FF3A4A50")
+        cols = list(changes.columns)
+        for j, name in enumerate(cols, 1):
+            cell = ws.cell(3, j, name)
+            cell.fill, cell.font = HEAD_X, Font(name=FONT, size=10, bold=True, color="FFFFFFFF")
+            cell.alignment = Alignment(wrap_text=True, vertical="bottom")
+        for i, r in enumerate(changes.itertuples(index=False), 4):
+            for j, v in enumerate(r, 1):
+                ws.cell(i, j, clean(v)).font = Font(name=FONT, size=10)
+        ws.freeze_panes = "B4"
+        ws.auto_filter.ref = f"A3:{get_column_letter(len(cols))}{3 + len(changes)}"
+        counts["Added and removed units"] = len(changes)
+
+    # Summary first.
+    ws = wb.create_sheet("Summary", 0)
+    ws["A1"] = f"GCPT QA findings, {release}"
+    ws["A1"].font = Font(name=FONT, size=14, bold=True, color="FF002430")
+    ws["A2"] = "Built by step 1 of the GCPT internal dashboard. Each sheet sets the GCPT export (dark blue headers) beside the uploaded history files (teal headers); red cells are the values that disagree, and Severity High is in orange."
+    ws["A2"].font = Font(name=FONT, size=10, italic=True, color="FF3A4A50")
+    ws["A2"].alignment = Alignment(wrap_text=True)
+    ws.merge_cells("A2:C2")
+    ws.row_dimensions[2].height = 30
+    for j, name in enumerate(["Sheet", "Rows", "High"], 1):
+        cell = ws.cell(4, j, name)
+        cell.fill, cell.font = HEAD_G, Font(name=FONT, size=10, bold=True, color="FFFFFFFF")
+    high = {
+        "Status history": int(sq["Severity"].eq("High").sum()), "Planned retirements": int(pq["Severity"].eq("High").sum()),
+        "Other findings": int(oq["Severity"].eq("High").sum()),
+    }
+    for i, (name, n) in enumerate(counts.items(), 5):
+        ws.cell(i, 1, name).font = Font(name=FONT, size=10, bold=True)
+        ws.cell(i, 2, n).font = Font(name=FONT, size=10)
+        ws.cell(i, 3, high.get(name, 0) or None).font = Font(name=FONT, size=10)
+    ws.column_dimensions["A"].width, ws.column_dimensions["B"].width, ws.column_dimensions["C"].width = 32, 10, 80
+    wb.save(path)

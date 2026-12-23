@@ -47,7 +47,8 @@ runpy.run_path('/work/python/build_gcpt.py',run_name='__main__')
     const data=FS.readFile('/work/GCPT.xlsx').slice().buffer;
     const qa=JSON.parse(FS.readFile('/work/gcpt_qa.json',{encoding:'utf8'}));
     const text=path=>{try{return FS.readFile(path,{encoding:'utf8'});}catch{return '';}};
-    self.postMessage({type:'gcptBuilt',data,qa,qaCsv:text('/work/gcpt_qa.csv'),changesCsv:text('/work/gcpt_added_removed.csv')},[data]);
+    let qaXlsx=null;try{qaXlsx=FS.readFile('/work/gcpt_qa.xlsx').slice().buffer;}catch{}
+    self.postMessage({type:'gcptBuilt',data,qa,qaCsv:text('/work/gcpt_qa.csv'),qaXlsx,changesCsv:text('/work/gcpt_added_removed.csv')},qaXlsx?[data,qaXlsx]:[data]);
   }catch(error){self.postMessage({type:'gcptError',message:cleanError(error)});}
 }
 

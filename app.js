@@ -1,5 +1,5 @@
-import {schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261222.2';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank} from './dashboard-controls.js?v=20261222.2';
+import {schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261223.1';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank} from './dashboard-controls.js?v=20261223.1';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -57,10 +57,11 @@ $('#prev-release-file').addEventListener('change', e => setFileName(e.target,'#p
 // The release name follows the data year (2026 data -> January 2027) until it is edited by hand.
 $('#gcpt-release').addEventListener('input',e=>{e.target.dataset.edited='1';});
 $('#gcpt-data-year').addEventListener('input',e=>{const y=Number(e.target.value),r=$('#gcpt-release');if(!r.dataset.edited&&Number.isInteger(y))r.value=`January ${y+1}`;});
-let gcptQa=null,gcptQaCsv='',gcptChangesCsv='';
+let gcptQa=null,gcptQaCsv='',gcptQaXlsx=null,gcptChangesCsv='';
 const saveText=(text,name)=>{const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));link.download=name;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),1000);};
 const releaseSlug=()=>String(gcptQa?.release||'release').replaceAll(' ','-').toLowerCase();
-$('#download-gcpt-qa').addEventListener('click',()=>{if(gcptQaCsv)saveText(gcptQaCsv,`gcpt-qa-${releaseSlug()}.csv`);});
+// The QA findings as a workbook (each unit beside its history rows), or the CSV if the workbook could not be made.
+$('#download-gcpt-qa').addEventListener('click',()=>{if(gcptQaXlsx){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([gcptQaXlsx],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));a.download=`gcpt-qa-${releaseSlug()}.xlsx`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}else if(gcptQaCsv)saveText(gcptQaCsv,`gcpt-qa-${releaseSlug()}.csv`);});
 $('#download-gcpt-changes').addEventListener('click',()=>{if(gcptChangesCsv)saveText(gcptChangesCsv,`gcpt-added-removed-units-${releaseSlug()}.csv`);});
 // Release ready: one line per check with what it found, and the added/removed count.
 function showGcptChecks(qa){
@@ -99,7 +100,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261222.2',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261223.1',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -107,7 +108,7 @@ function ensureWorker(){
     if(msg.type==='gcptBuilt'){
       gcptQa=msg.qa;builtGcptFile=new File([msg.data],`Global-Coal-Plant-Tracker-${String(msg.qa?.release||$('#gcpt-release').value).replaceAll(' ','-')}.xlsx`,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
       progress.hidden=true;setup.hidden=false;showWorkflow('gcpt-result');
-      gcptQaCsv=msg.qaCsv||'';gcptChangesCsv=msg.changesCsv||'';const count=msg.qa?.qa_count||0;$('#gcpt-result-summary').textContent=`${Number(msg.qa?.rows||0).toLocaleString()} units processed. ${count?`${count.toLocaleString()} findings to review across the checks below; they are in the QA download, not the release.`:'The export and the status history passed every check.'}`;showGcptChecks(msg.qa);$('#download-gcpt-qa').hidden=!count;$('#download-gcpt-changes').hidden=!gcptChangesCsv;
+      gcptQaCsv=msg.qaCsv||'';gcptQaXlsx=msg.qaXlsx||null;$('#download-gcpt-qa').textContent=gcptQaXlsx?'QA findings (Excel)':'QA findings (CSV)';gcptChangesCsv=msg.changesCsv||'';const count=msg.qa?.qa_count||0;$('#gcpt-result-summary').textContent=`${Number(msg.qa?.rows||0).toLocaleString()} units processed. ${count?`${count.toLocaleString()} findings to review across the checks below; they are in the QA download, not the release.`:'The export and the status history passed every check.'}`;showGcptChecks(msg.qa);$('#download-gcpt-qa').hidden=!count;$('#download-gcpt-changes').hidden=!gcptChangesCsv;
       return;
     }
     if(msg.type==='gcptError'){showWorkflow('gcpt-builder-form');showError(msg.message);return;}
