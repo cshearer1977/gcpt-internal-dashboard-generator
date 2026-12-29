@@ -1,5 +1,5 @@
-import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.5';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.5';
+import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.6';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.6';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -100,7 +100,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261229.5',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261229.6',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -734,7 +734,9 @@ function chartSpec(data){
     const isAge=view==='age';
     // Colours: the GEM red ramp, by efficiency for technologies and by pipeline stage for activity
     // (the same colours as Status changes).
+    const actPlace=String(data.columns?.[1]?.label||'Country').toLowerCase(),actPlural={country:'countries',province:'provinces',state:'states',region:'regions'}[actPlace]||'places';
     spec={...base,kind:isAge?'stacked-v':'stacked-h',rows,toggle:true,toggleKey:view,colorScheme:isAge?'tech':'changes',keepSeriesOrder:!isAge&&activityOrdered,
+      ...(isAge?{}:{optionSelects:outlierSelects(['stacked-h']),placePlural:actPlural}),
       tooltip:(i,p)=>{const r=p.rows[i],items=p.activeSeries.filter(s=>Number(r.values[s])).map(s=>({name:s,value:r.values[s],color:p.colors[s]}));const total=items.reduce((t,x)=>t+(Number(x.value)||0),0);
         // With retirements drawn as negative there is no single total: each category is listed on its own.
         return tooltipTable(`${r.label}${isAge?' years':''}`,items,unit)+(items.some(x=>Number(x.value)<0)?'':`<div class="tip-total">Total <b>${formatValue(total)} ${unit}</b></div>`);}};
@@ -791,7 +793,7 @@ function chartSpec(data){
       data.rows=[...byC.values()].map(r=>({rank:lastRank.get(r.country)??'',...r})).sort((x,y)=>(Number(y[`p${rankP.length-1}|total`])||0)-(Number(x[`p${rankP.length-1}|total`])||0));
       data.columns=[{key:'rank',label:`${last.label} rank`,numeric:true},{key:'country',label:sentence((data.rankPlace||['country'])[0])},...rankP.flatMap((p,i)=>[...names.map(n=>({key:`p${i}|${n}`,label:`${p.label} ${n}`,numeric:true})),{key:`p${i}|total`,label:`${p.label} total`,numeric:true},{key:`p${i}|share`,label:`${p.label} ${within==='Global'?'global':within} share`}])];
     }
-    spec={...base,kind:'rank-table',rows:[],unit:valueUnit,valueLabel:metric==='capacity_mw'?`Capacity (${valueUnit})`:sentence(noun),
+    spec={...base,kind:'rank-table',rows:[],unit:valueUnit,optionSelects:outlierSelects(['rank-grid','stacked-h','hbar']),valueLabel:metric==='capacity_mw'?`Capacity (${valueUnit})`:sentence(noun),
       // Periods are named by GCPT release (H1 2026 = July 2026, H2 2026 = January 2027).
       ranking:{periods:rankP,subtitleTail:plantText},topOptions:[5,10,15,20,25],defaultTop:10,
       hint:`Choose how many ${(data.rankPlace||['country','countries'])[1]} and which periods to show; the table below lists all of them`,
@@ -1256,6 +1258,10 @@ function drawOverview(data){
   if(showBuild&&data.qa?.length){const fails=data.qa.filter(q=>q.status==='FAIL').length;
     ex.insertAdjacentHTML('beforeend',`<details class="overview-build"${fails?' open':''}><summary>Build checks: ${fails?`${fails} failed, so this can’t be published`:'all passed'} <span class="muted">(shown while building only)</span></summary><table><thead><tr><th>Check</th><th>Actual</th><th>Expected</th><th>Status</th></tr></thead><tbody>${data.qa.map(q=>`<tr><td>${h(q.test)}</td><td>${h(q.actual)}</td><td>${h(q.expected)}</td><td>${h(q.status)}</td></tr>`).join('')}</tbody></table></details>`);}
 }
+// Bar charts where China (and often India) dwarf the rest: Options can break their bars or give them
+// a panel of their own (charts.js hbarPlot); which countries count is automatic or a fixed top 1–3.
+function outlierSelects(kinds){return [{key:'outliers',label:'Outliers',choices:[['full','Show in full'],['break','Break long bars'],['split','Separate panel']],value:'full',kinds},
+  {key:'outlierCount',label:'Outliers to treat',choices:[['auto','Automatic'],['1','Top 1'],['2','Top 2'],['3','Top 3']],value:'auto',kinds}];}
 // Additions & retirements titles from the measures shown: what is added and/or retired, and net
 // change named only when it is shown beside one of them ("added, and net change"); all three read
 // "added and retired", as the net change line is their difference.

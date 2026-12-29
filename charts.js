@@ -613,8 +613,49 @@ function columnPlot(spec, x0, y0, w) {
   return { height: 30 + (spec.topPad || 0) + h + 36 + xTitleH, svg, hover };
 }
 
+// Outliers in a bar chart (Options → Outliers): the largest bars, when they dwarf the rest. Automatic:
+// the largest k (up to three) where bar k is at least twice bar k + 1; or a fixed top 1–3.
+function barOutliers(spec, totals) {
+  const order = totals.map((t, i) => [t, i]).sort((a, b) => b[0] - a[0]), mode = spec.outlierCount || 'auto';
+  let k = 0;
+  if (mode === 'auto') { for (let j = 1; j <= Math.min(3, order.length - 1); j++) if (order[j - 1][0] > 0 && order[j - 1][0] >= 2 * order[j][0]) k = j; }
+  else k = Math.min(Number(mode) || 0, Math.max(0, order.length - 1));
+  return new Set(order.slice(0, k).map(([, i]) => i));
+}
+// Break long bars cuts only outliers that would run past the scale the other bars set (their
+// largest × 1.18); a tied or modest "outlier" is drawn to scale. Returns the rows to cut and that scale.
+function barCuts(spec, totals) {
+  const out = barOutliers(spec, totals), restMax = Math.max(0, ...totals.filter((_, i) => !out.has(i))), cap = restMax * 1.18;
+  const cut = new Set([...out].filter((i) => restMax > 0 && totals[i] > cap));
+  return { cut, cap };
+}
 function hbarPlot(spec, x0, y0, w) {
   const { rows, colors, unit } = spec;
+  // Separate panel: the outliers on their own scale, then the rest on a smaller one. Only when the
+  // outliers are the first rows, so hover and tooltips keep the rows' order.
+  if (spec.outliers === 'split' && rows.length > 1) {
+    const ss = spec.activeSeries || spec.series || [], tot = rows.map((r) => (spec.kind === 'stacked-h' ? ss.reduce((t, x) => t + Math.max(Number(r.values[x]) || 0, 0), 0) : Math.abs(Number(r.value) || 0)));
+    const out = barOutliers(spec, tot);
+    if (out.size && out.size < rows.length) {
+      // The outliers keep their order in the first panel and the rest theirs in the second; hover
+      // regions are listed in the rows' original order, so tooltips still find the right row.
+      const topIdx = rows.map((_, i) => i).filter((i) => out.has(i)), restIdx = rows.map((_, i) => i).filter((i) => !out.has(i));
+      const names = topIdx.map((i) => rows[i].label), plural = spec.placePlural || spec.rankPlace?.[1] || 'countries';
+      // Both panels share the name and value columns, so their bars start and end in line.
+      const vt = labelFormatter(spec), labelWidth = Math.min(230, Math.max(120, w * 0.42), Math.max(...rows.map((r) => textWidth(r.label, 16))) + 14);
+      const valueWidth = spec.noTotals ? 12 : Math.max(...tot.map((t) => textWidth(vt(t), 16, 600))) + 12, same = { outliers: 'full', xMax: undefined, labelWidth, valueWidth };
+      const a = hbarPlot({ ...spec, ...same, rows: topIdx.map((i) => rows[i]) }, x0, y0, w);
+      const head = 34, yb = y0 + a.height + head;
+      const b = hbarPlot({ ...spec, ...same, rows: restIdx.map((i) => rows[i]) }, x0, yb, w);
+      const note = `Other ${plural} (excluding ${names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`}), on a smaller scale`;
+      const svg = a.svg + `<line x1="${x0}" x2="${r1(x0 + w)}" y1="${r1(y0 + a.height + 6)}" y2="${r1(y0 + a.height + 6)}" stroke="#D3DCDE" stroke-dasharray="4 4"/>`
+        + `<text class="t-axis" x="${x0}" y="${r1(y0 + a.height + 26)}" style="font-size:14px;font-weight:600;fill:#3A4A50">${esc(truncate(note, 14, 600, BODY, w))}</text>` + b.svg;
+      const regions = [], bands = [];
+      topIdx.forEach((orig, k) => { regions[orig] = a.hover.regions[k]; bands[orig] = a.hover.band(k); });
+      restIdx.forEach((orig, k) => { regions[orig] = b.hover.regions[k]; bands[orig] = b.hover.band(k); });
+      return { height: a.height + head + b.height, svg, hover: { regions, band: (i) => bands[i] }, unit };
+    }
+  }
   if (!rows.length) return { height: 40, svg: `<text class="t-axis" x="${x0}" y="${y0 + 24}">No activity in the categories shown.</text>`, hover: { regions: [], band: () => ({ x: 0, y: 0, w: 0, h: 0 }) } };
   const stackSeries = spec.activeSeries || spec.series || [];
   const stacked = spec.kind === 'stacked-h';
@@ -627,11 +668,14 @@ function hbarPlot(spec, x0, y0, w) {
   const maxNeg = Math.max(...negs.map(Math.abs), 0);
   const valueText = labelFormatter(spec);
   // Names give way (truncated) before the bars do in a narrow panel.
-  const labelW = Math.min(230, Math.max(120, w * 0.42), Math.max(...rows.map((r) => textWidth(r.label, 16))) + 14);
-  const valueW = spec.noTotals ? 12 : Math.max(...totals.map((t) => textWidth(valueText(t), 16, 600))) + 12;
+  const labelW = spec.labelWidth || Math.min(230, Math.max(120, w * 0.42), Math.max(...rows.map((r) => textWidth(r.label, 16))) + 14);
+  const valueW = spec.valueWidth || (spec.noTotals ? 12 : Math.max(...totals.map((t) => textWidth(valueText(t), 16, 600))) + 12);
   const negW = diverging ? Math.max(...negs.filter((v) => v < 0).map((v) => textWidth(valueText(v), 16, 600))) + 12 : 0;
   const left = x0 + labelW + negW, pw = Math.max(80, w - labelW - negW - valueW);
-  const max = spec.xMax || (Math.max(...totals, 0) + maxNeg) || 1, zero = left + (maxNeg / max) * pw; // zero = left when nothing is negative
+  // Break long bars: the other bars set the scale; outliers run to the end of the plot, cut with a
+  // break mark, their segments in proportion and their full value labelled.
+  const { cut, cap } = spec.outliers === 'break' && rows.length > 1 ? barCuts(spec, totals) : { cut: new Set(), cap: 0 };
+  const max = cut.size ? cap + maxNeg : spec.xMax || (Math.max(...totals, 0) + maxNeg) || 1, zero = left + (maxNeg / max) * pw; // zero = left when nothing is negative
   const rowH = spec.rowHeight || 30, barH = Math.min(20, rowH - 10), top = y0 + 4;
   let svg = '';
   rows.forEach((r, i) => {
@@ -642,8 +686,9 @@ function hbarPlot(spec, x0, y0, w) {
     const sepV = (px) => `<line class="seg-sep" x1="${r1(px)}" x2="${r1(px)}" y1="${r1(cy - barH / 2)}" y2="${r1(cy + barH / 2)}" stroke="#fff" stroke-width="1.5"/>`;
     if (stacked) {
       let nx = zero;
+      const squeeze = cut.has(i) ? (left + pw - zero) / ((totals[i] / max) * pw) : 1; // an outlier's positive side fills the plot
       stackSeries.forEach((s) => {
-        const v = Number(r.values[s]) || 0, ww = (Math.abs(v) / max) * pw;
+        const v = Number(r.values[s]) || 0, ww = (Math.abs(v) / max) * pw * (v > 0 ? squeeze : 1);
         if (!(ww > 0)) return;
         if (v > 0) {
           svg += `<rect x="${r1(xx)}" y="${r1(cy - barH / 2)}" width="${r1(ww)}" height="${barH}" fill="${colors[s]}"/>` + (xx > zero ? sepV(xx) : '');
@@ -659,10 +704,12 @@ function hbarPlot(spec, x0, y0, w) {
       if (negs[i] < 0 && !spec.noTotals) svg += `<text class="t-label" data-v="1" x="${r1(nx - 6)}" y="${r1(cy + 5)}" text-anchor="end">${esc(valueText(negs[i]))}</text>`;
       if (diverging && !(totals[i] > 0)) return; // nothing on the positive side to label
     } else {
-      const ww = (totals[i] / max) * pw;
+      const ww = cut.has(i) ? pw : (totals[i] / max) * pw;
       svg += `<rect x="${left}" y="${r1(cy - barH / 2)}" width="${r1(Math.max(ww, totals[i] ? 1 : 0))}" height="${barH}" fill="${r.color || colors.value || PALETTE[0]}"/>`;
-      xx += ww;
+      xx = left + ww;
     }
+    // The break mark: a white double slash across the bar near its end.
+    if (cut.has(i)) { const bx = r1(left + pw - 16); svg += `<path d="M${bx - 7},${r1(cy + barH / 2 + 3)} L${bx - 1},${r1(cy - barH / 2 - 3)} M${bx + 1},${r1(cy + barH / 2 + 3)} L${bx + 7},${r1(cy - barH / 2 - 3)}" stroke="#fff" stroke-width="3.5"/>`; }
     if (!spec.noTotals) svg += `<text class="t-label" data-v="1" x="${r1(xx + 6)}" y="${r1(cy + 5)}">${esc(valueText(totals[i]))}</text>`;
   });
   svg += `<line class="axis-zero" x1="${r1(zero)}" x2="${r1(zero)}" y1="${top}" y2="${top + rows.length * rowH}"/>`;
@@ -1545,6 +1592,9 @@ function applyFigureOptions(spec) {
   (spec.optionSelects || []).forEach((d) => { s[d.key] = o[d.key] ?? d.value; });
   // A source note that follows those choices, so a downloaded figure describes itself.
   if (spec.sourceWith) s.source = spec.sourceWith(s);
+  const cutAny = () => { if (!s.rows?.length || !['stacked-h', 'hbar'].includes(s.kind)) return true; const ss = s.activeSeries || s.series || [];
+    return barCuts(s, s.rows.map((r) => (s.kind === 'stacked-h' ? ss.reduce((t, x) => t + Math.max(Number(r.values?.[x]) || 0, 0), 0) : Math.abs(Number(r.value) || 0)))).cut.size > 0; };
+  if (s.outliers === 'break' && s.source && !/cut short/.test(s.source) && cutAny()) s.source = `${String(s.source).replace(/\.?\s*$/, '.')} Bars cut short (//) are not to scale; their labels give the full values.`;
   if (o.hideHollow) { s.hollow = undefined; if (spec.hollowSource) s.source = spec.hollowSource; }
   // Retirements are shown as positive by default whatever sign the data carries; the toggle
   // draws them below zero.
@@ -1604,7 +1654,7 @@ function figureControls(spec, prepared, figSvg = '') {
       + (cc.preset || Object.keys(cc.overrides || {}).length ? '<button type="button" class="chart-colour-reset">Reset colours</button>' : '') + '</div>';
   }
   const logoSel = `<label class="chart-check chart-select">Logo colour <select data-logo-colour>${LOGO_COLOURS.map(([c, t]) => `<option value="${c}"${c === logoColour ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`;
-  const ownSel = (spec.optionSelects || []).map((d) => select(d.key, esc(d.label), d.choices, String(o[d.key] ?? d.value))).join('');
+  const ownSel = (spec.optionSelects || []).filter((d) => !d.kinds || d.kinds.includes(prepared.kind)).map((d) => select(d.key, esc(d.label), d.choices, String(o[d.key] ?? d.value))).join('');
   return { menu: ownSel + remSel + ageSel + flagSel + html + colourHtml + logoSel, restore };
 }
 
