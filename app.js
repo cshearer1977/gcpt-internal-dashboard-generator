@@ -1,5 +1,5 @@
-import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.11';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.11';
+import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.14';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.14';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -103,7 +103,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261229.11',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261229.14',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -829,18 +829,21 @@ function chartSpec(data){
       return tooltipTable(r.label,[{name:pa,value:r.a,color:C.flat},{name:pb,value:r.b,color:ch>0?C.up:ch<0?C.down:C.flat}],cu)+`<div class="tip-total">Change <b>${ch>0?'+':ch<0?'−':''}${formatValue(Math.abs(ch),Math.abs(ch)>=1||!ch?undefined:Math.abs(ch)>=0.1?1:2)} ${cu} (${pct})</b></div>`;};
     const topN={key:'topN',label:cv==='bars'?'Countries per side':'Countries per panel',choices:[['10','10'],['15','15'],['20','20'],['30','30'],['all','All']],value:'15'};
     const rankBy={key:'rankBy',label:'Rank by',choices:[['change','Change'],['pct','Percentage change']],value:'change'};
-    const scale={key:'scale',label:'Scale',choices:[['log','Log'],['linear','Linear']],value:'log'};
+    // Scale: by default the change itself in capacity (arrows from zero; the scatter's change up and down);
+    // the levels of both periods remain an option.
+    const scale=cv==='scatter'?{key:'scale',label:'Show',choices:[['change','Change against size'],['levels','Both periods (log scales)']],value:'change'}
+      :{key:'scale',label:'Show',choices:[['levels','Both periods'],['change','Change only']],value:'levels'};
     const what=`${statusText.toLowerCase()} coal ${noun}`;
     spec={...base,kind:'country-change',changeRows:rows,changeView:cv,periods:[pa,pb],pctMin,unit:cu,tooltip:tip,
-      optionSelects:cv==='scatter'?[scale]:cv==='bars'?[topN,rankBy]:[topN,rankBy,scale],
+      optionSelects:cv==='scatter'?[scale]:cv==='bars'?[topN,rankBy]:[topN,rankBy,scale],...(cv==='bars'?{valuesDefault:'all'}:{}),
       legend:cv==='scatter'?[{name:'Increased',color:C.up},{name:'Decreased',color:C.down},{name:'No change',color:C.flat}]:undefined,
       title:cv==='scatter'?`${sentence(what)} by country, ${pa} and ${pb}`:`Change in ${what} by country, ${pa} to ${pb}`,
-      subtitle:[plantText,cv==='arrows'?`Arrows run from ${pa} to ${pb}`:cv==='bars'?'Net change':'Each dot is a country',cu]};
+      subtitle:[plantText,cv==='scatter'?'Each dot is a country':`Change from ${pa} to ${pb}`,cu]};
     // The note describes the figure as drawn (ranking and scale from Options), with no dashboard wording.
-    spec.sourceWith=x=>{const log=x.scale!=='linear',parts=cv==='scatter'
-        ?[log?'Log scales.':'',log?'Hollow dots are countries with none in one of the two periods.':'']
+    spec.sourceWith=x=>{const sc=x.scale||(cv==='scatter'?'change':'levels'),parts=cv==='scatter'
+        ?[sc==='levels'?'Log scales; countries above the diagonal increased.':`Each country's change from ${pa} to ${pb} against its size in ${pa} (log scale).`,sc==='levels'?`Hollow dots are countries with none in ${pa} or ${pb}.`:`Hollow dots are countries with none in ${pa}.`]
         :[x.rankBy==='pct'?`Countries ranked by percentage change, among those with at least ${formatValue(pctMin)} ${cu} in ${pa}.`:'Countries ranked by the size of the change.',
-          cv==='arrows'?(log?'Each panel has its own log scale, so arrow lengths reflect percentage change.':'Each panel has its own scale.'):''];
+          cv==='arrows'&&sc==='change'?'Arrow length is the change.':''];
       const t=parts.filter(Boolean).join(' ');return `Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${t?`. ${t}`:''}`;};
     note='';
   }else{
