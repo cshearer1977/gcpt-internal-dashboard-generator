@@ -198,7 +198,7 @@ const filterIds=['filter-geography','filter-metric','filter-plant-type','filter-
 function selectedGeographies(){return orderPlaces([...document.querySelectorAll('#multi-geography-options .region-list input:checked')].map(input=>input.value));}
 function updateGeographySummary(){const selected=selectedGeographies();$('#multi-geography-summary').textContent=selected.length===1?selected[0]:`${selected.length} places selected`;}
 function captureViewFilters(view){if(!metadata||!view)return;viewFilterState[view]=Object.fromEntries(filterIds.map(id=>[id,$(`#${id}`).value]));if(['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(view)){viewGeographyState[view]=selectedGeographies();viewPlaceDragged[view]=placeOrderDragged();}}
-function defaultViewFilters(view){return {'filter-geography':'Global','filter-metric':'capacity_mw','filter-plant-type':'All','filter-period':metadata.periods.at(-2)||metadata.latest_period,'filter-period2':metadata.latest_period,'filter-activity-year':(metadata.activity_periods||metadata.annual_periods).at(-1),'filter-activity-scope':'countries','filter-within':'Global','filter-permit-scope':'countries','filter-permit-show':'total','filter-permit-layout':'ranked','filter-permit-by':'year','filter-compare-view':'arrows','filter-status':view==='status_today'?(metadata.change_categories.includes('Proposed (new or revived)')?'Proposed (new or revived)':'Newly proposed'):['status_changes','changes_all'].includes(view)?'Retired':view==='status_all'?'Active pipeline':'operating','filter-frequency':'annual','filter-capacity-unit':'gw','filter-start-period':['status_changes','status_today','changes_all'].includes(view)&&metadata.periods.includes('H1 2015')?'H1 2015':metadata.periods[0],'filter-end-period':metadata.latest_period,'filter-start-year':view==='permits'?((metadata.permit_years||[]).includes('2005')?'2005':(metadata.permit_years||[])[0]):metadata.addition_years[0],'filter-end-year':view==='permits'?(metadata.permit_years||[]).at(-1):metadata.addition_years.at(-1)};}
+function defaultViewFilters(view){return {'filter-geography':'Global','filter-metric':'capacity_mw','filter-plant-type':'All','filter-period':metadata.periods.at(-2)||metadata.latest_period,'filter-period2':metadata.latest_period,'filter-activity-year':(metadata.activity_periods||metadata.annual_periods).at(-1),'filter-activity-scope':'countries','filter-within':'Global','filter-permit-scope':'countries','filter-permit-show':'total','filter-permit-layout':'ranked','filter-permit-by':'year','filter-compare-view':'arrows','filter-status':view==='status_today'?(metadata.change_categories.includes('Proposed (new or revived)')?'Proposed (new or revived)':'Newly proposed'):['status_changes','changes_all'].includes(view)?'Retired':view==='status_all'?'Active pipeline':'operating','filter-frequency':'annual','filter-capacity-unit':'gw','filter-start-period':['status_changes','status_today','changes_all'].includes(view)&&metadata.periods.includes('H1 2015')?'H1 2015':metadata.periods[0],'filter-end-period':metadata.latest_period,'filter-start-year':view==='changes_all'?String((metadata.annual_periods||[])[0]):view==='permits'?((metadata.permit_years||[]).includes('2005')?'2005':(metadata.permit_years||[])[0]):metadata.addition_years[0],'filter-end-year':view==='changes_all'?String((metadata.annual_periods||[]).at(String(metadata.latest_period).startsWith('H1')&&(metadata.annual_periods||[]).length>1?-2:-1)):view==='permits'?(metadata.permit_years||[]).at(-1):metadata.addition_years.at(-1)};}
 function restoreViewFilters(view){const state=viewFilterState[view]||defaultViewFilters(view);filterIds.forEach(id=>{const select=$(`#${id}`),value=state[id];if(select&&(select.options?[...select.options].some(option=>option.value===value):value!=null))select.value=value;});}
 function restoreGeographies(view){const saved=viewGeographyState[view]||(view==='permits'?['China','India']:['Global']);setPlaceOrder(saved,viewPlaceDragged[view]);const selected=new Set(saved);document.querySelectorAll('#multi-geography-options input').forEach(input=>input.checked=selected.has(input.value));updateGeographySummary();}
 
@@ -210,15 +210,18 @@ function setView(view){
   $('#status-filter-label').textContent=['status_changes','status_today','changes_all'].includes(view)?'Change':'Status';
   const selector=$('#filter-status'),mode=['status_changes','status_today','changes_all'].includes(view)?'changes':'statuses',items=mode==='changes'?changeItems():metadata.statuses;
   if(selector.dataset.mode!==mode){(mode==='statuses'?statusOptionList:optionList)(selector,items,mode==='changes'?'Retired':'operating');selector.dataset.mode=mode;}
-  $('#frequency-filter-wrap').hidden=!isTimeSeries;
-  $('#start-filter-wrap').hidden=!isTimeSeries;
-  $('#end-filter-wrap').hidden=!isTimeSeries;
-  const isYearView=['additions_retirements','operating_history','utilisation','planned_retirements','permits'].includes(view);
+  // Countries by changes is always annual and chosen by year (below), so it has no intervals or half-years.
+  $('#frequency-filter-wrap').hidden=!isTimeSeries||view==='changes_all';
+  $('#start-filter-wrap').hidden=!isTimeSeries||view==='changes_all';
+  $('#end-filter-wrap').hidden=!isTimeSeries||view==='changes_all';
+  const isYearView=['additions_retirements','operating_history','utilisation','planned_retirements','permits','changes_all'].includes(view);
   $('#start-year-filter-wrap').hidden=!isYearView;
   $('#end-year-filter-wrap').hidden=!isYearView;
   if(isYearView){
-    const yearMode=view==='planned_retirements'?'planned':view==='permits'?'permit':'actual',years=yearMode==='planned'?metadata.planned_years:yearMode==='permit'?(metadata.permit_years||[]):metadata.addition_years;
-    if($('#filter-start-year').dataset.mode!==yearMode){optionList($('#filter-start-year'),years,years[0]);optionList($('#filter-end-year'),years,years.at(-1));$('#filter-start-year').dataset.mode=yearMode;}
+    const yearMode=view==='planned_retirements'?'planned':view==='permits'?'permit':view==='changes_all'?'change':'actual',years=yearMode==='planned'?metadata.planned_years:yearMode==='permit'?(metadata.permit_years||[]):yearMode==='change'?(metadata.annual_periods||[]).map(String):metadata.addition_years;
+    if($('#filter-start-year').dataset.mode!==yearMode){optionList($('#filter-start-year'),years,years[0]);optionList($('#filter-end-year'),years,years.at(-1));$('#filter-start-year').dataset.mode=yearMode;
+      // Countries by changes on a mid-year release: the latest year holds only its first half.
+      if(yearMode==='change'&&String(metadata.latest_period).startsWith('H1'))[$('#filter-start-year'),$('#filter-end-year')].forEach(s=>{const o=[...s.options].find(x=>x.value===String(metadata.latest_period).slice(-4));if(o)o.textContent=`${o.value} (first half only)`;});}
   }
   $('#period2-filter-wrap').hidden=!['country_compare','status_rank'].includes(view);$('#compare-view-filter-wrap').hidden=view!=='country_compare';
   const isMultiRegion=['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','commitments'].includes(view);
@@ -707,9 +710,11 @@ function chartSpec(data){
     spec={...base,kind:'lines',timeSeries:true,parisOption:true,rows:lineRows,series:names,unit:'countries',yTitle:'Countries',integer:true,keepLegend:true,
       colors:one?{[names[0]]:'#016B83'}:undefined,
       title:one?(change?`Countries recording a change to “${names[0].toLowerCase()}”`:`Countries with ${names[0].toLowerCase()} coal plants`):(change?'Countries recording each status change':'Countries with coal plants, by status'),
-      subtitle:[plantText,span,annual?'Annual':'Half-yearly'],
-      tooltip:(i,p)=>tooltipTable(lineRows[i].label,(p.activeSeries||names).map(n=>({name:n,value:lineRows[i].values[n],color:p.colors?.[n]||'#016B83'})),'countries')};
-    note=change?'A country is counted when any of its units records the change in that period.':'A country is counted when it has any capacity in that status.';
+      subtitle:[plantText,span,change||annual?'Annual':'Half-yearly'],
+      // A mid-year release's latest year holds only its first half: a hollow point, named in the tooltip and note.
+      ...(change&&data.partialYear?{hollow:Object.fromEntries(names.map(n=>[n,[lineRows.length-1]]))}:{}),
+      tooltip:(i,p)=>tooltipTable(`${lineRows[i].label}${change&&data.partialYear===lineRows[i].label?' (first half only)':''}`,(p.activeSeries||names).map(n=>({name:n,value:lineRows[i].values[n],color:p.colors?.[n]||'#016B83'})),'countries')};
+    note=change?`A country is counted when any of its units records the change in that year (H2 to H2).${data.partialYear?` ${data.partialYear} covers only H2 ${Number(data.partialYear)-1} to H1 ${data.partialYear}, the latest update.`:''}`:'A country is counted when it has any capacity in that status.';
   }else if(type==='line-zero'){
     const lineRows=rows.map(r=>({label:r.label,values:{Countries:r.value}}));
     spec={...base,kind:'lines',timeSeries:true,parisOption:true,rows:lineRows,series:['Countries'],colors:{Countries:'#016B83'},unit:'countries',yTitle:'Countries',integer:true,

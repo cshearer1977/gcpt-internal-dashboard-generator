@@ -1080,6 +1080,14 @@ elif view in ['status_all','changes_all']:
     if view=='status_all':
         if frequency=='annual':visible_periods=[p for p in visible_periods if p.startswith('H2 ')]
         labels=[p[3:] if frequency=='annual' else p for p in visible_periods];analysis='status';keys=visible_periods
+    elif view=='changes_all':
+        # Always annual (H2 to H2), chosen by year. On a mid-year release the latest year is only its
+        # first half (H2 of the year before to H1), and is flagged as such.
+        frequency='annual';years_all=[str(y) for y in summary['annual_periods']]
+        ys=[y for y in (q.get('start_year'),q.get('end_year')) if str(y) in years_all]
+        lo_y,hi_y=sorted([str(ys[0]),str(ys[-1])]) if len(ys)==2 else (years_all[0],years_all[-1])
+        labels=[y for y in years_all if lo_y<=y<=hi_y];analysis='annual_change';keys=labels
+        if summary['latest_period'].startswith('H1') and labels and labels[-1]==summary['latest_period'][-4:]:result['partialYear']=labels[-1]
     elif frequency=='annual':
         labels=[]
         for period_name in visible_periods:
@@ -1105,11 +1113,16 @@ elif view in ['status_all','changes_all']:
     period_label='Year' if frequency=='annual' else 'Period'
     rows=records(t)+[{'country':'All countries','period':l,**{n:totals[s][i] for s,n in zip(picks,names)},'_summary':1} for i,l in enumerate(labels)]+[{'country':'Number of countries','period':l,**{n:counts[s][i] for s,n in zip(picks,names)},'_summary':1} for i,l in enumerate(labels)]
     result['columns']=[{'key':'country','label':'Country'},{'key':'period','label':period_label}]+[{'key':n,'label':f'{n} ({series_unit})','numeric':True} for n in names];result['rows']=rows
+    if view=='changes_all':
+        # What each year covers, beside the clean Year: a mid-year release's latest year is a half-year.
+        part=result.get('partialYear')
+        for r in rows:r['coverage']=f"H2 {int(part)-1} to H1 {part} (first half only)" if part and str(r.get('period'))==part else 'Full year (H2 to H2)'
+        result['columns'].insert(2,{'key':'coverage','label':'Coverage'})
     # Countries by changes with one change: each country's last period with that change, on every row.
     if view=='changes_all' and len(picks)==1:
         nz=t[t[names[0]].abs()>0];last=nz.assign(_o=nz['period'].map(order)).sort_values('_o').groupby('country')['period'].last()
         for r in rows:r['last_activity']='—' if r.get('_summary') else last.get(r['country'],'None')
-        result['columns'].append({'key':'last_activity','label':'Last period with activity'})
+        result['columns'].append({'key':'last_activity','label':'Last year with activity' if frequency=='annual' else 'Last period with activity'})
     first_label=labels[0] if labels else start;last_label=labels[-1] if labels else end
     if len(picks)==1:
         c=counts[picks[0]];first=c[0] if c else 0;latest=c[-1] if c else 0;percent=(latest-first)/first if first else 0
