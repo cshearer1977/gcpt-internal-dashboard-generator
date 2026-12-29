@@ -67,6 +67,9 @@
 
 #setup.builder fieldset { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
 #setup.builder fieldset.field-pair { grid-template-columns: 1fr 1fr; }
+/* Step 1's contact line for the About sheet: full width, a text box to review before each release. */
+#setup.builder fieldset.field-pair .contact-field { grid-column: 1 / -1; }
+.contact-field textarea { border: 0; border-bottom: 1px solid var(--line, #d8e2e8); padding: 8px 0 6px; background: transparent; font: inherit; font-weight: 600; color: var(--navy, #12344d); outline: 0; resize: vertical; line-height: 1.45; }
 #setup.builder legend { grid-column: 1 / -1; margin-bottom: 10px; padding: 0; color: var(--l-navy); font: 800 .78rem "Plus Jakarta Sans", sans-serif; letter-spacing: .12em; text-transform: uppercase; }
 #setup.builder legend em { margin-left: 8px; color: var(--l-muted); font-style: normal; font-weight: 600; letter-spacing: .04em; text-transform: none; }
 

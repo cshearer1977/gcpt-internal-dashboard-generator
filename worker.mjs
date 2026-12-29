@@ -32,7 +32,9 @@ async function buildGcpt(message){
     FS.writeFile('/work/commitments.csv',message.commitments);
     FS.writeFile('/work/python/build_gcpt.py',builder);
     FS.writeFile('/work/python/release_workbook.py',release);
-    FS.writeFile('/work/data/gcpt_about.json',about);
+    // The contact line as entered in step 1 (reviewed each release) replaces the stored one.
+    let aboutText=about;if(message.contact){try{const a=JSON.parse(about);a.contact=String(message.contact);aboutText=JSON.stringify(a,null,2);}catch{}}
+    FS.writeFile('/work/data/gcpt_about.json',aboutText);
     FS.writeFile('/work/python/build_gcpt_dashboard.py',dashboardBuilder);
     // Optional history sheets for the release: status changes and planned retirements.
     const extra=(file,stem)=>{if(!file)return '';const path=`/work/${safeName(file.name,stem)}`;FS.writeFile(path,new Uint8Array(file.data));return path;};

@@ -1,5 +1,5 @@
-import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.8';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.8';
+import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.9';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.9';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -62,6 +62,9 @@ const saveText=(text,name)=>{const link=document.createElement('a');link.href=UR
 const releaseSlug=()=>String(gcptQa?.release||'release').replaceAll(' ','-').toLowerCase();
 // The QA findings as a workbook (each unit beside its history rows), or the CSV if the workbook could not be made.
 $('#download-gcpt-qa').addEventListener('click',()=>{if(gcptQaXlsx){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([gcptQaXlsx],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));a.download=`gcpt-qa-${releaseSlug()}.xlsx`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}else if(gcptQaCsv)saveText(gcptQaCsv,`gcpt-qa-${releaseSlug()}.csv`);});
+// The About sheet's contact line: shown for review on every release, and remembered once edited.
+try{const saved=localStorage.getItem('gcpt-contact');if(saved)$('#gcpt-contact').value=saved;}catch{}
+$('#gcpt-contact').addEventListener('input',e=>{try{localStorage.setItem('gcpt-contact',e.target.value);}catch{}});
 $('#download-gcpt-changes').addEventListener('click',()=>{if(gcptChangesCsv)saveText(gcptChangesCsv,`gcpt-added-removed-units-${releaseSlug()}.csv`);});
 // Release ready: one line per check with what it found, and the added/removed count.
 function showGcptChecks(qa){
@@ -100,7 +103,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261229.8',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261229.9',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -108,7 +111,9 @@ function ensureWorker(){
     if(msg.type==='gcptBuilt'){
       gcptQa=msg.qa;builtGcptFile=new File([msg.data],`Global-Coal-Plant-Tracker-${String(msg.qa?.release||$('#gcpt-release').value).replaceAll(' ','-')}.xlsx`,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
       progress.hidden=true;setup.hidden=false;showWorkflow('gcpt-result');
-      gcptQaCsv=msg.qaCsv||'';gcptQaXlsx=msg.qaXlsx||null;$('#download-gcpt-qa').textContent=gcptQaXlsx?'QA findings (Excel)':'QA findings (CSV)';gcptChangesCsv=msg.changesCsv||'';const count=msg.qa?.qa_count||0;$('#gcpt-result-summary').textContent=`${Number(msg.qa?.rows||0).toLocaleString()} units processed. ${count?`${count.toLocaleString()} findings to review across the checks below; they are in the QA download, not the release.`:'The export and the status history passed every check.'}`;showGcptChecks(msg.qa);$('#download-gcpt-qa').hidden=!count;$('#download-gcpt-changes').hidden=!gcptChangesCsv;
+      gcptQaCsv=msg.qaCsv||'';gcptQaXlsx=msg.qaXlsx||null;$('#download-gcpt-qa').textContent=gcptQaXlsx?'QA findings (Excel)':'QA findings (CSV)';gcptChangesCsv=msg.changesCsv||'';const count=msg.qa?.qa_count||0;$('#gcpt-result-summary').textContent=`${Number(msg.qa?.rows||0).toLocaleString()} units processed. ${count?`${count.toLocaleString()} findings to review across the checks below; they are in the QA download, not the release.`:'The export and the status history passed every check.'}`;showGcptChecks(msg.qa);// The QA workbook carries the findings and the added and removed units, so it shows when either is there;
+      // without a workbook (CSV fallback), the unit list keeps its own CSV.
+      const unitChanges=gcptChangesCsv.trim().split('\n').length>1;$('#download-gcpt-qa').hidden=!(count||(gcptQaXlsx&&unitChanges));$('#download-gcpt-changes').hidden=!(unitChanges&&!gcptQaXlsx);
       return;
     }
     if(msg.type==='gcptError'){showWorkflow('gcpt-builder-form');showError(msg.message);return;}
@@ -138,7 +143,7 @@ $('#gcpt-builder-form').addEventListener('submit',async event=>{
     const [references,data,statusChanges,planned,previous]=await Promise.all([hostedCall('getGcptReferenceData'),source.arrayBuffer(),optionalFile('#sc-history-file'),optionalFile('#pr-history-file'),optionalFile('#prev-release-file')]);
     ensureWorker();
     builtEmber=emberBundle(references);
-    worker.postMessage({type:'buildGcpt',source:{name:source.name,data},year,release:$('#gcpt-release').value.trim(),statusChanges,planned,previous,ember:references.ember,commitments:references.commitments},[data,...[statusChanges,planned,previous].filter(Boolean).map(f=>f.data)]);
+    worker.postMessage({type:'buildGcpt',source:{name:source.name,data},year,release:$('#gcpt-release').value.trim(),contact:$('#gcpt-contact').value.trim(),statusChanges,planned,previous,ember:references.ember,commitments:references.commitments},[data,...[statusChanges,planned,previous].filter(Boolean).map(f=>f.data)]);
   }catch(error){showWorkflow('gcpt-builder-form');showError(error.message);}
 });
 
