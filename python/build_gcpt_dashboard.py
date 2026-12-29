@@ -75,7 +75,11 @@ STATUS_DERIVED = {
     "Active pipeline": {"announced", "pre-permit", "permitted", "construction"},
     "Shelved + Cancelled": {"shelved", "cancelled"},
 }
-CHANGE_DERIVED = {"Proposed (new or revived)": {"Newly proposed", "Re-proposed"}}
+CHANGE_DERIVED = {
+    "Proposed (new or revived)": {"Newly proposed", "Re-proposed"},
+    "Construction (started or resumed)": {"Started construction", "Resumed construction"},
+    "Shelved + Cancelled": {"Shelved", "Cancelled"},
+}
 
 # Database exports sometimes include inferred-status annotations. For dashboard
 # calculations, these are the same canonical statuses as their unannotated forms.

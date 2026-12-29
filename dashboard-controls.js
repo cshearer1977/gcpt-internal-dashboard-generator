@@ -10,6 +10,8 @@ const COMPARE_VIEWS = ['half_totals', 'status_changes'];
 // Views with the multi-status picker: the compare views, and Country rankings (several statuses
 // draw as stacked bars).
 const PICKER_VIEWS = [...COMPARE_VIEWS, 'status_rank'];
+// Change categories that combine others, listed first wherever changes are picked.
+export const COMBINED_CHANGES = ['Proposed (new or revived)', 'Construction (started or resumed)', 'Shelved + Cancelled'];
 const MAX_STATUSES = 9; // matches MAX_REGIONS in charts.js: a full 3 × 3 grid
 const compareState = {}; // view -> { mode: 'regions' | 'statuses', statuses: [raw status values], ordered: dragged into a custom order }
 // The charts' pipeline order (charts.js schemeRank), handed over by the app so this file needs no imports.
@@ -247,7 +249,7 @@ function buildStatusOptions(view, metadata) {
   if (box.dataset.key !== key) {
     box.dataset.key = key;
     const groups = view === 'status_changes'
-      ? [['Status changes', items]]
+      ? [['Combined changes', COMBINED_CHANGES.filter((c) => items.includes(c))], ['Status changes', items.filter((c) => !COMBINED_CHANGES.includes(c))]]
       : [['Combined statuses', items.filter((s) => /[A-Z]/.test(s.charAt(0)))], ['Statuses', items.filter((s) => !/[A-Z]/.test(s.charAt(0)))]];
     const singles = view === 'status_changes' ? [] : singleStatuses(items);
     const all = singles.length > 1 && singles.length <= MAX_STATUSES ? '<button type="button" class="region-reset status-all" title="Choose every status (not the combined ones)">All statuses</button>' : '';

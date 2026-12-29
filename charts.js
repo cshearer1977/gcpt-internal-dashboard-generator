@@ -56,10 +56,11 @@ const STATUS_COLORS = {
 // stalls in the neutral purple ramp.
 const CHANGE_COLORS = {
   'Started operating': '#5d0e1e', 'Resumed operating': '#7F142A',
-  'Started construction': '#a93841', 'Resumed construction': '#CA4A50',
+  'Started construction': '#a93841', 'Resumed construction': '#CA4A50', 'Construction (started or resumed)': '#a93841',
   'Proposal advanced': '#df8182', 'Permitted': '#df8182', 'Re-proposed': '#eaa5a3' /* between #df8182 and #f6c9c6, so it differs from Newly proposed */, 'Newly proposed': '#f6c9c6', 'Proposed (new or revived)': '#f6c9c6',
   'Retired': '#6e8c91', 'Cancelled': '#BECCCF', // GEM greys: retired darker, cancelled lighter
   'Mothballed': '#412e7a', 'Suspended construction': '#6c51bd', 'Shelved': '#9d88dd', 'Proposal moved back': '#cec3ee',
+  'Shelved + Cancelled': '#9d88dd',
 };
 // Combustion technology (age profiles): the fossil red ramp by efficiency, darkest for the least
 // efficient (subcritical); unknown and any other technology in greys.
@@ -401,7 +402,8 @@ function columnPlot(spec, x0, y0, w) {
     return color;
   };
   let vals;
-  const off = spec.hiddenMeasures || new Set(); // Added / Retired / Net change hidden from the legend
+  // Added / Retired / Net change hidden from the legend, or not chosen in the page's Show checks.
+  const off = new Set([...(spec.hiddenMeasures || []), ...(spec.measuresShown ? ['Added', 'Retired', 'Net change'].filter((m) => !spec.measuresShown.includes(m)) : [])]);
   if (kind === 'mixed') vals = rows.flatMap((r) => [off.has('Added') ? 0 : Number(r.added) || 0, off.has('Retired') ? 0 : Number(r.retired) || 0, off.has('Net change') ? 0 : Number(r.net) || 0]);
   else if (kind === 'stacked-v') vals = rows.flatMap((r) => {
     let pos = 0, neg = 0;
@@ -1472,7 +1474,7 @@ function figureControls(spec, prepared, figSvg = '') {
 const SCHEME_ORDER = {
   statuses: ['Operating', 'Operating + Mothballed', 'Mothballed', 'Construction', 'Active pipeline', 'Permitted', 'Pre-permit', 'Pre-construction', 'Announced', 'Shelved', 'Shelved + Cancelled', 'Cancelled', 'Retired'],
   tech: ['subcritical', 'supercritical', 'ultra-supercritical', 'IGCC', 'unknown'],
-  changes: ['Started operating', 'Resumed operating', 'Started construction', 'Resumed construction', 'Proposal advanced', 'Permitted', 'Re-proposed', 'Proposed (new or revived)', 'Newly proposed', 'Suspended construction', 'Mothballed', 'Shelved', 'Proposal moved back', 'Cancelled', 'Retired'],
+  changes: ['Started operating', 'Resumed operating', 'Construction (started or resumed)', 'Started construction', 'Resumed construction', 'Proposal advanced', 'Permitted', 'Re-proposed', 'Proposed (new or revived)', 'Newly proposed', 'Suspended construction', 'Mothballed', 'Shelved + Cancelled', 'Shelved', 'Proposal moved back', 'Cancelled', 'Retired'],
 };
 // Pipeline rank of a status or change name (pickers list chosen items in the order charts use).
 export function schemeRank(scheme, name) { const order = SCHEME_ORDER[scheme] || [], i = order.indexOf(name); return i < 0 ? order.length : i; }

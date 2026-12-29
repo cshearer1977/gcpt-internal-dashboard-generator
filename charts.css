@@ -192,6 +192,11 @@ button.region-group-title[aria-expanded="true"]::before { content: "▾ "; }
 .filter-bar #commit-us-filter-wrap { order: 98; }
 /* Closure commitments: the "Count US coal phaseout" checkbox sits in the filter row like a select. */
 .check-filter .check-row { display: flex; align-items: center; gap: 6px; min-height: 38px; font-weight: 400; white-space: nowrap; }
+/* Additions & retirements: Show Additions / Retirements / Net change (a div of checkboxes, styled like the filter labels). */
+.filter-bar .measure-checks { display: grid; gap: 5px; color: var(--muted, #607482); font-size: .78rem; font-weight: 700; }
+.filter-bar .measure-checks[hidden] { display: none; }
+.filter-bar .measure-checks .check-row { gap: 14px; }
+.filter-bar .measure-checks .check-row label { display: flex; align-items: center; gap: 6px; font-weight: 400; font-size: .95rem; color: var(--ink, #172b3a); }
 .check-filter input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: #016b83; }
 
 /* Colours: the popover's palette and the Options list of series. */

@@ -794,7 +794,10 @@ elif view in ['additions_retirements','planned_retirements']:
             series_metric_name='Capacity (GW)';series_unit='GW'
         if view=='additions_retirements':
             added=float(p['Added'].sum());retired=float(p['Retired'].sum());net=float(p['Net change'].sum())
-            result['cards']=[card(f'Added ({series_unit})',fmt(added)),card(f'Retired ({series_unit})',fmt(retired)),card(f'Net change ({series_unit})',fmt(net)),card('Years',f'{low}–{high}')]
+            # Show (Additions, Retirements, Net change) picks the measures; the cards follow it.
+            shown=[m for m in ['Added','Retired','Net change'] if m in (q.get('measures') or ['Added','Retired','Net change'])] or ['Added','Retired','Net change']
+            result['measures']=shown
+            result['cards']=[c for m,c in [('Added',card(f'Added ({series_unit})',fmt(added))),('Retired',card(f'Retired ({series_unit})',fmt(retired))),('Net change',card(f'Net change ({series_unit})',fmt(net)))] if m in shown]+[card('Years',f'{low}–{high}')]
             result['chartType']='mixed';result['chart']=[{'label':str(r['year']),'added':r['Added'],'retired':r['Retired'],'net':r['Net change'],'unit':series_unit} for _,r in p.iterrows()]
             result['columns']=[{'key':'year','label':'Year'},{'key':'Added','label':'Added','numeric':True},{'key':'Retired','label':'Retired','numeric':True},{'key':'Net change','label':'Net change','numeric':True}];result['rows']=records(p[['year','Added','Retired','Net change']])
         else:

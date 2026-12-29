@@ -1,5 +1,5 @@
-import {schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.3';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank} from './dashboard-controls.js?v=20261229.3';
+import {schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.4';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.4';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -100,7 +100,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261229.3',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261229.4',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -208,7 +208,7 @@ function setView(view){
   const isTimeSeries=['half_totals','status_changes','status_today','status_all','changes_all'].includes(view);
   $('#status-filter-wrap').hidden=!['half_totals','status_changes','status_today','country_compare','status_rank','status_all','changes_all','age'].includes(view);
   $('#status-filter-label').textContent=['status_changes','status_today','changes_all'].includes(view)?'Change':'Status';
-  const selector=$('#filter-status'),mode=['status_changes','status_today','changes_all'].includes(view)?'changes':'statuses',items=mode==='changes'?metadata.change_categories:metadata.statuses;
+  const selector=$('#filter-status'),mode=['status_changes','status_today','changes_all'].includes(view)?'changes':'statuses',items=mode==='changes'?changeItems():metadata.statuses;
   if(selector.dataset.mode!==mode){(mode==='statuses'?statusOptionList:optionList)(selector,items,mode==='changes'?'Retired':'operating');selector.dataset.mode=mode;}
   $('#frequency-filter-wrap').hidden=!isTimeSeries;
   $('#start-filter-wrap').hidden=!isTimeSeries;
@@ -223,7 +223,7 @@ function setView(view){
   $('#period2-filter-wrap').hidden=!['country_compare','status_rank'].includes(view);
   const isMultiRegion=['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','commitments'].includes(view);
   $('#multi-geography-wrap').hidden=!isMultiRegion;
-  $('#permit-scope-filter-wrap').hidden=view!=='permits';$('#permit-show-filter-wrap').hidden=view!=='permits';
+  $('#permit-scope-filter-wrap').hidden=view!=='permits';$('#measures-filter-wrap').hidden=view!=='additions_retirements';$('#permit-show-filter-wrap').hidden=view!=='permits';
   $('#metric-filter-wrap').hidden=['commitments','utilisation','profile','units','summary','public','overview'].includes(view);$('#country-filter-wrap').hidden=view!=='profile';if(view==='profile')fillProfileCountries();$('#util-show-filter-wrap').hidden=view!=='utilisation';$('#commit-show-filter-wrap').hidden=view!=='commitments';syncCommitFilters(view);
   $('#geography-filter-wrap').hidden=isMultiRegion||['country_compare','status_rank','activity','status_all','changes_all','permits','profile','summary','public','overview'].includes(view);
   $('#period-filter-label').textContent=['country_compare','status_rank'].includes(view)?'Period 1':'Period';
@@ -257,6 +257,11 @@ function updateTimeSeriesControls(){
 ['#filter-geography','#filter-metric','#filter-plant-type','#filter-period','#filter-period2','#filter-activity-year','#filter-activity-scope','#filter-within','#filter-permit-scope','#filter-permit-show','#filter-permit-layout','#filter-permit-by','#filter-commit-show','#filter-commit-values','#filter-commit-us','#filter-commit-construction','#filter-commit-other','#filter-status','#filter-frequency','#filter-capacity-unit','#filter-start-period','#filter-end-period','#filter-start-year','#filter-end-year','#filter-util-show','#filter-country','#filter-retire-show','#filter-age-split'].forEach(id=>$(id).addEventListener('change',()=>{updateTimeSeriesControls();renderView();}));
 $('#multi-geography-options').addEventListener('change',event=>{const selected=selectedGeographies();const max=MAX_REGIONS;if(selected.length>max){event.target.checked=false;alert(`Choose up to ${max} places.`);return;}if(!selected.length){event.target.checked=true;return;}updateGeographySummary();renderView();});
 
+// Change categories with the combined ones (Proposed (new or revived), …) first.
+function changeItems(){const all=metadata.change_categories||[];return [...COMBINED_CHANGES.filter(c=>all.includes(c)),...all.filter(c=>!COMBINED_CHANGES.includes(c))];}
+// Additions & retirements: the measures ticked in Show (at least one stays ticked).
+function chosenMeasures(){const m=[...document.querySelectorAll('#measures-filter-wrap input:checked')].map(i=>i.value);return m.length?m:['Added','Retired','Net change'];}
+document.querySelector('#measures-filter-wrap')?.addEventListener('change',e=>{if(!document.querySelector('#measures-filter-wrap input:checked')){e.target.checked=true;return;}renderView();});
 // Activity by year: which status changes count, from a checklist. Opens on the usual eight; any
 // change category can be added (the combined "Proposed (new or revived)" is left out so nothing counts twice).
 const ACTIVITY_DEFAULT=['Newly proposed','Re-proposed','Permitted','Started construction','Resumed construction','Started operating','Retired','Cancelled'];
@@ -271,7 +276,9 @@ function buildActivityPicker(){
   const w=document.createElement('div');w.id='activity-cats-wrap';w.className='multi-region-picker multi-status-picker';w.hidden=activeView!=='activity';
   w.innerHTML='<span>Changes</span><details><summary id="activity-cats-summary">Changes</summary><div id="activity-cats-options" class="region-checkboxes"></div></details>';
   $('#activity-scope-filter-wrap').after(w);
-  w.addEventListener('change',()=>{const picked=[...w.querySelectorAll('.status-list input:checked')].map(i=>i.value),chosen=activityOrdered?keepOrder(activityCats||ACTIVITY_DEFAULT,picked):picked;
+  w.addEventListener('change',e=>{const v=e.target?.value;
+    if(e.target?.checked&&v){const clash=CHANGE_PARTS[v]||Object.keys(CHANGE_PARTS).filter(k=>CHANGE_PARTS[k].includes(v));w.querySelectorAll('.status-list input').forEach(i=>{if(clash.includes(i.value))i.checked=false;});}
+    const picked=[...w.querySelectorAll('.status-list input:checked')].map(i=>i.value),chosen=activityOrdered?keepOrder(activityCats||ACTIVITY_DEFAULT,picked):picked;
     setActivityCats(chosen);renderView();});
   w.addEventListener('click',e=>{if(e.target.closest('.activity-default')){activityCats=null;activityOrdered=false;fillActivityPicker();renderView();}
     if(e.target.closest('.activity-clear')){activityCats=[];activityOrdered=false;fillActivityPicker();renderView();}});
@@ -310,9 +317,11 @@ function syncCountrySummary(){const s=$('#country-status-summary');if(!s)return;
   s.textContent=!chosen.length?'None selected':chosen.length===1?label(chosen[0]):`${chosen.length} ${plural}`;}
 function fillActivityPicker(){
   const box=$('#activity-cats-options');if(!box)return;
-  const extra=(metadata.change_categories||[]).filter(c=>!ACTIVITY_DEFAULT.includes(c)&&c!=='Proposed (new or revived)'&&c!=='No change'&&!String(c).startsWith('['));
-  const chosen=activityCats||ACTIVITY_DEFAULT;
-  box.innerHTML='<div class="region-picker-head"><div class="region-chips" hidden></div></div><div class="status-list">'+[...ACTIVITY_DEFAULT,...extra].map(c=>`<label><input type="checkbox" value="${escText(c)}"${chosen.includes(c)?' checked':''}> ${escText(c)}</label>`).join('')+'</div><div class="activity-actions"><button type="button" class="activity-default link-button">Default changes</button><button type="button" class="activity-clear link-button">Clear all</button></div>';
+  const all=metadata.change_categories||[],combined=COMBINED_CHANGES.filter(c=>all.includes(c));
+  const extra=all.filter(c=>!ACTIVITY_DEFAULT.includes(c)&&!COMBINED_CHANGES.includes(c)&&c!=='No change'&&!String(c).startsWith('['));
+  const chosen=activityCats||ACTIVITY_DEFAULT,row=c=>`<label><input type="checkbox" value="${escText(c)}"${chosen.includes(c)?' checked':''}> ${escText(c)}</label>`;
+  // Combined changes first; a combined change and its parts can't both count, so picking one clears the other.
+  box.innerHTML='<div class="region-picker-head"><div class="region-chips" hidden></div></div><div class="status-list">'+(combined.length?`<div class="region-group"><div class="region-group-title">Combined changes</div>${combined.map(row).join('')}</div><div class="region-group"><div class="region-group-title">Changes</div>`:'')+[...ACTIVITY_DEFAULT,...extra].map(row).join('')+(combined.length?'</div>':'')+'</div><div class="activity-actions"><button type="button" class="activity-default link-button">Default changes</button><button type="button" class="activity-clear link-button">Clear all</button></div>';
   syncActivitySummary();renderActivityChips();
 }
 // The default eight, in their default order, is stored as null (so shared links keep "Default").
@@ -345,7 +354,7 @@ async function renderView(){
   if(!metadata)return;if(activeView==='commitments')syncCommitFilters();
   if(COUNTRY_VIEWS.includes(activeView)&&!(countryPicks[activeView]||[]).length){++latestRender;lastViewData=null;$('#download-view').disabled=true;$('#summary-cards').replaceChildren();$('#table-panel').replaceChildren();$('#chart-panel').hidden=false;$('#chart-panel').innerHTML=`<div class="empty-state">Choose at least one ${activeView==='changes_all'?'change':'status'}.</div>`;return;}
   if(activeView==='activity'&&activityCats&&!activityCats.length){++latestRender;lastViewData=null;$('#download-view').disabled=true;$('#summary-cards').replaceChildren();$('#table-panel').replaceChildren();$('#chart-panel').hidden=false;$('#chart-panel').innerHTML='<div class="empty-state">Choose at least one change in Changes.</div>';return;}
-  const token=++latestRender;const params={...(activeView==='summary'?summaryParams():{}),...(activeView==='public'?publicParams():{}),view:activeView,geography:['additions_retirements','operating_history','planned_retirements','age'].includes(activeView)?selectedGeographies()[0]:$('#filter-geography').value,geographies:['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],util_show:$('#filter-util-show').value,retire_show:$('#filter-retire-show').value,age_split:$('#filter-age-split').value,country:$('#filter-country').value,permit_scope:$('#filter-permit-scope').value,permit_show:$('#filter-permit-show').value,permit_layout:$('#filter-permit-layout').value,permit_by:$('#filter-permit-by').value,activity_categories:activityCats||undefined,statuses:COUNTRY_VIEWS.includes(activeView)?countryPicks[activeView]:undefined,commit_show:$('#filter-commit-show').value,count_us_phaseout:$('#filter-commit-us').checked,include_construction:$('#filter-commit-construction').checked,commit_other:!$('#commit-other-filter-wrap').hidden&&$('#filter-commit-other').checked,measures:['Added','Retired','Net change'],metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,within:$('#filter-within').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
+  const token=++latestRender;const params={...(activeView==='summary'?summaryParams():{}),...(activeView==='public'?publicParams():{}),view:activeView,geography:['additions_retirements','operating_history','planned_retirements','age'].includes(activeView)?selectedGeographies()[0]:$('#filter-geography').value,geographies:['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],util_show:$('#filter-util-show').value,retire_show:$('#filter-retire-show').value,age_split:$('#filter-age-split').value,country:$('#filter-country').value,permit_scope:$('#filter-permit-scope').value,permit_show:$('#filter-permit-show').value,permit_layout:$('#filter-permit-layout').value,permit_by:$('#filter-permit-by').value,activity_categories:activityCats||undefined,statuses:COUNTRY_VIEWS.includes(activeView)?countryPicks[activeView]:undefined,commit_show:$('#filter-commit-show').value,count_us_phaseout:$('#filter-commit-us').checked,include_construction:$('#filter-commit-construction').checked,commit_other:!$('#commit-other-filter-wrap').hidden&&$('#filter-commit-other').checked,measures:chosenMeasures(),metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,within:$('#filter-within').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
   // Shared figure (snapshot link): the figure's own data, saved with the link, draws it without the
   // calculation engine. Any change that needs new numbers loads the full dashboard instead.
   if(figureSnapshot){if(!figureSnapshot.ready)return;const key=JSON.stringify(params);
@@ -430,7 +439,7 @@ function regionStructure(geos,rows){
 }
 // Combined statuses and derived change categories contain basic ones, so they nest like regions.
 const STATUS_PARTS={'Operating + Mothballed':['operating','mothballed'],'Pre-construction':['announced','pre-permit','permitted'],'Active pipeline':['announced','pre-permit','permitted','construction'],'Shelved + Cancelled':['shelved','cancelled']};
-const CHANGE_PARTS={'Proposed (new or revived)':['Newly proposed','Re-proposed']};
+const CHANGE_PARTS={'Proposed (new or revived)':['Newly proposed','Re-proposed'],'Construction (started or resumed)':['Started construction','Resumed construction'],'Shelved + Cancelled':['Shelved','Cancelled']};
 // Statuses and change categories in lower case, so groups ("Proposed (new or revived)") match their parts ("Newly proposed").
 function statusMembers(compare){return Object.fromEntries(compare.statuses.map((s,j)=>[compare.names[j],(STATUS_PARTS[s]||CHANGE_PARTS[s]||[s]).map(x=>String(x).toLowerCase())]));}
 function partitionStructure(geos,rows,members,things){
@@ -530,7 +539,7 @@ function chartSpec(data){
     }
     if(yearView){
       // Additions & retirements and Planned retirements with several regions: one measure, regions as series.
-      const what=measure==='Planned retirement'?'Planned coal retirements':measureOf?`Coal ${noun} added and retired`:measure==='Net change'?`Net change in coal ${noun}`:`Coal ${noun} ${measure.toLowerCase()}`;
+      const what=measure==='Planned retirement'?'Planned coal retirements':measureOf?measuresTitle(data.measures,noun):measure==='Net change'?`Net change in coal ${noun}`:`Coal ${noun} ${measure.toLowerCase()}`;
       spec={...spec,timeSeries:view==='additions_retirements',defaultMode:'line',allowArea:true,parisOption:view==='additions_retirements',title:`${what}, ${span}`,subtitle:['{series}',plantText]};
       // Additions & retirements with several regions: one panel per region (added and retired bars,
       // net change line), with a one-line key in the first panel instead of a legend.
@@ -707,11 +716,14 @@ function chartSpec(data){
       title:view==='status_all'?`Countries with ${statusText.toLowerCase()} coal plants`:`Countries recording a change to “${statusText.toLowerCase()}”`,
       subtitle:[plantText,span,annual?'Annual':'Half-yearly'],tooltip:i=>tooltipTable(rows[i].label,[{name:'Countries',value:rows[i].value,color:'#016B83'}],'')};
   }else if(type==='mixed'){
-    const legend=[{name:'Added',color:'#016B83'},{name:'Retired',color:'#FE4F2D'},{name:'Net change',color:'#002430',shape:'line'}];
-    spec={...base,kind:'mixed',timeSeries:true,parisOption:true,legend,colors:{Added:'#016B83',Retired:'#FE4F2D','Net change':'#002430'},title:`Coal ${noun} added and retired, ${span}`,subtitle:[geo,plantText],
+    // The page's Show checks choose the measures; the legend can still hide one of those for a moment.
+    const shown=data.measures||['Added','Retired','Net change'],has=m=>shown.includes(m);
+    const legend=[{name:'Added',color:'#016B83'},{name:'Retired',color:'#FE4F2D'},{name:'Net change',color:'#002430',shape:'line'}].filter(x=>has(x.name));
+    const what=measuresTitle(shown,noun);
+    spec={...base,kind:'mixed',timeSeries:true,parisOption:true,legend,measuresShown:shown,colors:{Added:'#016B83',Retired:'#FE4F2D','Net change':'#002430'},title:`${what}, ${span}`,subtitle:[geo,plantText],
       // Measures hidden from the legend are left out of the tooltip too.
-      tooltip:(i,p)=>tooltipTable(rows[i].label,[{name:'Added',value:rows[i].added,color:'#016B83'},{name:'Retired',value:rows[i].retired,color:'#FE4F2D'},{name:'Net change',value:rows[i].net,color:'#002430'}].filter(x=>!p?.hiddenMeasures?.has(x.name)),unit)};
-    note='Retirements are shown as negative values.';
+      tooltip:(i,p)=>tooltipTable(rows[i].label,[{name:'Added',value:rows[i].added,color:'#016B83'},{name:'Retired',value:rows[i].retired,color:'#FE4F2D'},{name:'Net change',value:rows[i].net,color:'#002430'}].filter(x=>has(x.name)&&!p?.hiddenMeasures?.has(x.name)),unit)};
+    note=has('Retired')?'Retirements are shown as negative values.':'';
   }else if(type==='bar'){
     const barRows=rows.map(r=>({...r,value:Math.abs(Number(r.value)||0)}));
     spec={...base,kind:'bar',rows:barRows,retirementSeries:'bar',barColor:'#FE4F2D',title:`Planned coal retirements, ${span}`,subtitle:[geo,plantText],
@@ -1224,6 +1236,12 @@ function drawOverview(data){
   if(showBuild&&data.qa?.length){const fails=data.qa.filter(q=>q.status==='FAIL').length;
     ex.insertAdjacentHTML('beforeend',`<details class="overview-build"${fails?' open':''}><summary>Build checks: ${fails?`${fails} failed, so this can’t be published`:'all passed'} <span class="muted">(shown while building only)</span></summary><table><thead><tr><th>Check</th><th>Actual</th><th>Expected</th><th>Status</th></tr></thead><tbody>${data.qa.map(q=>`<tr><td>${h(q.test)}</td><td>${h(q.actual)}</td><td>${h(q.expected)}</td><td>${h(q.status)}</td></tr>`).join('')}</tbody></table></details>`);}
 }
+// Additions & retirements titles from the measures shown: what is added and/or retired, and net
+// change named only when it is shown beside one of them ("added, and net change"); all three read
+// "added and retired", as the net change line is their difference.
+function measuresTitle(measures,noun){const ms=measures||['Added','Retired','Net change'],parts=[ms.includes('Added')&&'added',ms.includes('Retired')&&'retired'].filter(Boolean);
+  if(!parts.length)return `Net change in coal ${noun}`;
+  return `Coal ${noun} ${parts.join(' and ')}`+(parts.length===1&&ms.includes('Net change')?', and net change':'');}
 function drawTable(columns,rows){const panel=$('#table-panel');if(!rows.length){panel.innerHTML='<div class="empty-state">No rows match this selection.</div>';return;}const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const heading=activeView==='status_rank'?'Country rankings':'Data table';panel.innerHTML=`<h3>${escape(heading)}</h3><table><thead><tr>`+columns.map(c=>`<th>${escape(c.label)}</th>`).join('')+'</tr></thead><tbody>'+rows.map(row=>(row._summary?'<tr class="summary-row">':'<tr>')+columns.map(c=>{const value=row[c.key],display=c.numeric?(value==null||value===''?'':formatNumber(value)):activeView==='status_all'&&c.key==='category'?statusLabel(value):(value??'');return `<td>${escape(display)}</td>`;}).join('')+'</tr>').join('')+'</tbody></table>';}
 
 $('#try-again').onclick=()=>{errorPanel.hidden=true;setup.hidden=false;};
