@@ -312,7 +312,8 @@ function linePlot(spec, x0, y0, w) {
     const stroke = String(colors[s]).replace('hatch:', ''), sw = series.length === 1 ? 3 : 2.5;
     // One polyline per unbroken run; a lone point between gaps gets a dot.
     const runs = [];
-    rows.forEach((r, i) => { if (!has(i, s)) { runs.push([]); return; } if (!runs.length) runs.push([]); runs.at(-1).push(i); });
+    // A hatched row (e.g. permits known only by year) is a hollow point off the line: the line runs past it.
+    rows.forEach((r, i) => { if (r?.hatched && has(i, s)) return; if (!has(i, s)) { runs.push([]); return; } if (!runs.length) runs.push([]); runs.at(-1).push(i); });
     runs.filter((run) => run.length).forEach((run) => {
       if (run.length === 1 && n > 1) { svg += `<circle cx="${x(run[0])}" cy="${r1(y(topOf(run[0], s)))}" r="3" fill="${stroke}"/>`; return; }
       svg += `<polyline fill="none" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round" points="${run.map((i) => `${x(i)},${r1(y(topOf(i, s)))}`).join(' ')}"/>`;
@@ -458,7 +459,9 @@ function columnPlot(spec, x0, y0, w) {
   const rect = (i, v0, v1, color, xc = cx(i), ww = bw) => {
     const a = y(v0), b = y(v1), yy = Math.min(a, b), hh = Math.abs(a - b);
     if (hh > 0) bars.push({ x1: xc - ww / 2, x2: xc + ww / 2, top: yy, bottom: yy + hh });
-    return hh > 0 ? `<rect x="${r1(xc - ww / 2)}" y="${r1(yy)}" width="${r1(ww)}" height="${r1(Math.max(hh, 0.5))}" fill="${color}"/>` : '';
+    // A row marked hatched (e.g. permits known only by year) draws its bars hatched in their colour.
+    const fill = rows[i]?.hatched && /^#[0-9a-fA-F]{6}$/.test(String(color)) ? `hatch:${color}` : color;
+    return hh > 0 ? `<rect x="${r1(xc - ww / 2)}" y="${r1(yy)}" width="${r1(ww)}" height="${r1(Math.max(hh, 0.5))}" fill="${fill}"/>` : '';
   };
   const k = Math.max(stackSeries.length, 1), groupW = Math.min(band * 0.84, Math.max(bw, 22 * k)), sub = groupW / k;
   // A thin white rule between stacked segments, so neighbouring shades stay distinct.

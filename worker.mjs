@@ -143,6 +143,9 @@ def permit_units():
     cols=[c for c in [region_column,'Plant type','Status','Capacity (MW)','GEM unit/phase ID','GEM location ID','Permit Parsed'] if c in units.columns]
     pu=units[cols].copy()
     pu['year']=pu['Permit Parsed'].astype('string').str.extract('Year:[ ]*([0-9]{4})',expand=False)
+    # A month outside 1–12 is treated as unknown, like a permit recorded by year only.
+    pu['month']=pd.to_numeric(pu['Permit Parsed'].astype('string').str.extract('Month:[ ]*([0-9]{1,2})',expand=False),errors='coerce')
+    pu['month']=pu['month'].where(pu['month'].between(1,12))
     pu=pu[pu.year.notna()].copy()
     pu['status']=pu['Status'].astype(str).str.strip().str.lower().map(lambda s:'Pre-permit' if s=='pre-permit' else s.capitalize())
     pu['geography']=pu[region_column].astype(str).str.split(' | ',regex=False)
@@ -361,6 +364,35 @@ elif view=='permits':
             return float(frame['GEM unit/phase ID' if metric=='units' else 'GEM location ID'].nunique())
         order=['Operating','Mothballed','Retired','Construction','Permitted','Pre-permit','Announced','Shelved','Cancelled']
         span=f'{years[0]}–{years[-1]}'
+        # By quarter or month (over time only): permits by the month in Permit Parsed. A year's permits
+        # with no month get their own "Month unknown" period after its last month, so a year's periods
+        # still add up to its total; nothing is spread over months it may not belong to.
+        by_place=scope in ('china_provinces','india_states')
+        by=q.get('permit_by','year') if (not by_place or layout=='time') else 'year'
+        by=by if by in ('month','quarter') else 'year';unknown_note=''
+        if by!='year':
+            base=u[u.geography.astype(str).str.startswith({'china_provinces':'China — ','india_states':'India — '}[scope])] if by_place else u[u.geography.isin({'china':['China'],'india':['India']}.get(scope,['China','India']))]
+            last_m=6 if str(summary['latest_period']).startswith('H1') else 12
+            MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];word='Month' if by=='month' else 'Quarter'
+            def plabel(y,m):
+                if pd.isna(m):return f'{y}, no {word.lower()}'
+                m=int(m);return f'{MON[m-1]} {y}' if by=='month' else f'Q{(m-1)//3+1} {y}'
+            unk=base[base.month.isna()];unk_years=set(unk.year)
+            periods=[]
+            # A mid-year release runs to June, but never past a month that has permits, so the
+            # timeline, table and cards always count the same permits.
+            seen=base.loc[base.year==str(release_year),'month'].dropna()
+            last_m=max(last_m,int(seen.max())) if len(seen) else last_m
+            for y in years:
+                top=last_m if int(y)==release_year else 12
+                periods+=[plabel(y,m) for m in (range(1,top+1) if by=='month' else range(1,top+1,3))]
+                if y in unk_years:periods.append(plabel(y,float('nan')))
+            if len(unk):
+                per=measure(unk,['year'])
+                parts=[f'{fmt(v)} {series_unit} in {y}' for y,v in per.items() if v>0]
+                unknown_note=f"Permits with no month in the GCPT ({', '.join(parts)}) are shown after each year’s last {word.lower()}, hatched in bars and as hollow points on lines."
+            u=u.assign(year=[plabel(y,m) for y,m in zip(u.year,u.month)])
+            years=periods
         result['permitScope']=scope;result['permitShow']=show;result['chartType']='permits';result['permitSpan']=span
         stations_split=metric=='power_stations' and show=='status'
         if scope not in ('china_provinces','india_states'):
@@ -426,6 +458,13 @@ elif view=='permits':
                 result['cards']=[card(f'{country} · Permitted, {span}',f"{fmt(whole(d))} {series_unit}"),card(plural.capitalize(),f'{len(p):,}'),card(f'Top {singular}',p.place.iloc[0] if len(p) else '—')]
                 cols=['rank','place']+statuses+['Total']
                 result['columns']=[{'key':'rank','label':'Rank','numeric':True},{'key':'place','label':singular.capitalize()}]+[{'key':c,'label':c,'numeric':True} for c in statuses+['Total']];result['rows']=records(p[cols])
+        if by!='year':
+            unknown=lambda l:str(l).endswith((', no month',', no quarter'))
+            for r in (result.get('chart') or [])+[r for p_ in (result.get('panels') or []) for r in p_['rows']]:
+                if unknown(r['label']):r['hatched']=True
+            for c in result.get('columns') or []:
+                if c['key']=='year':c['label']='Month' if by=='month' else 'Quarter'
+        result['permitBy']=by;result['permitUnknownNote']=unknown_note
         result['permitStationsSplit']=stations_split
 elif view=='profile':
     # BEGIN PROFILE VIEW
