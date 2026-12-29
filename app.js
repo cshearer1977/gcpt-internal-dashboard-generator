@@ -1,5 +1,5 @@
-import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.10';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.10';
+import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.11';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.11';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -103,7 +103,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261229.10',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261229.11',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -479,7 +479,8 @@ function chartSpec(data){
   const metric=$('#filter-metric').value,noun={capacity_mw:'capacity',units:'units',power_stations:'power stations'}[metric];
   const unit=rows[0]?.unit||(metric==='capacity_mw'?'MW':noun);
   const statusText=sentence($('#filter-status').value),plantType=$('#filter-plant-type').value,plantText=plantType==='All'?'All plant types':`${plantType} plants only`;
-  const geo=$('#filter-geography').value,geos=selectedGeographies(),annual=$('#filter-frequency').value==='annual',span=spanLabel(rows);
+  // Where the Places picker is in use (not the single Region select), its first place names the figure.
+  const geos=selectedGeographies(),geo=$('#multi-geography-wrap')&&!$('#multi-geography-wrap').hidden&&geos.length?geos[0]:$('#filter-geography').value,annual=$('#filter-frequency').value==='annual',span=spanLabel(rows);
   const p1=$('#filter-period').value,p2=$('#filter-period2').value,within=(w=>w.startsWith('sub:')?w.slice(4):w)($('#filter-within')?.value||'Global');
   const base={rows,series,unit,markers:data.markers||[],filename:`gcpt-${view.replaceAll('_','-')}-${metadata.latest_period.replace(' ','-').toLowerCase()}`};
   let spec,note='';
