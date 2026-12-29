@@ -1,5 +1,5 @@
-import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.14';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.14';
+import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.15';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.15';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -103,7 +103,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261229.14',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261229.15',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -862,11 +862,11 @@ function chartSpec(data){
     const src=n=>`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${n?`. ${n}`:''}`;
     const u=ageUnitSpec(data.ageUnits,place==='Global'?'the world':place,now,{filename:spec.filename,editKey:`${view}:units`},src,`${statusText} units`);
     return {...u,title:place==='Global'?'Coal units worldwide by age and technology':u.title};}
-  // Bar width (Options): with up to four periods, bars can fill each panel (one period: on by default),
+  // Bar width (Options): with up to four periods, bars can fill each panel (up to three: on by default),
   // as in GEM's report figures that compare regions for a single year.
   {const periodsN=(spec.panels?.[0]?.rows||spec.rows||[]).length;
     if(['half_totals','status_changes','status_today'].includes(view)&&periodsN>0&&periodsN<=4)
-      spec.optionSelects=[...(spec.optionSelects||[]),{key:'barFill',label:'Bar width',choices:[['standard','Standard'],['fill','Fill the panel']],value:periodsN===1?'fill':'standard',kinds:['grouped','stacked-v','bar','grid']}];}
+      spec.optionSelects=[...(spec.optionSelects||[]),{key:'barFill',label:'Bar width',choices:[['standard','Standard'],['fill','Fill the panel']],value:periodsN<=3?'fill':'standard',kinds:['grouped','stacked-v','bar','grid']}];}
   // Rest of world (figure Options): on region views whose figures add up, whenever a region other than
   // Global is shown. The worker adds Global minus the regions shown as one more region.
   if(['half_totals','status_changes','status_today','operating_history','additions_retirements','planned_retirements'].includes(view)&&!(view==='planned_retirements'&&$('#filter-retire-show')?.value!=='yearly')
