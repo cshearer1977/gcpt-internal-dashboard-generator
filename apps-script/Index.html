@@ -1172,7 +1172,8 @@ function columnPlot(spec, x0, y0, w) {
   const axisOff = yPref === 'hide' || (yPref !== 'show' && autoOff);
   const axisW = axisOff ? 0 : Math.max(...ticks.map((t) => textWidth(withUnit(formatValue(t, Math.min(decimals, decimalsFor(t))), suffix), 16))) + 12;
   const top = y0 + 30 + (spec.topPad || 0), left = x0 + axisW, pw = Math.max(80, w - axisW - 8);
-  const band = pw / Math.max(n, 1), bw = widths(band).bwx;
+  // Fill the panel (Options): with few periods, bars widen to use the room instead of a thin column.
+  const band = pw / Math.max(n, 1), bw = spec.barFill === 'fill' ? band * 0.62 : widths(band).bwx;
   const cx = (i) => left + band * (i + 0.5);
   // With no value axis there are no ticks to round to, so the bars use the full height (labels
   // that would leave the plot get headroom below).
@@ -1188,7 +1189,7 @@ function columnPlot(spec, x0, y0, w) {
     const fill = rows[i]?.hatched && /^#[0-9a-fA-F]{6}$/.test(String(color)) ? `hatch:${color}` : color;
     return hh > 0 ? `<rect x="${r1(xc - ww / 2)}" y="${r1(yy)}" width="${r1(ww)}" height="${r1(Math.max(hh, 0.5))}" fill="${fill}"/>` : '';
   };
-  const k = Math.max(stackSeries.length, 1), groupW = Math.min(band * 0.84, Math.max(bw, 22 * k)), sub = groupW / k;
+  const k = Math.max(stackSeries.length, 1), groupW = spec.barFill === 'fill' ? band * 0.86 : Math.min(band * 0.84, Math.max(bw, 22 * k)), sub = groupW / k;
   // A thin white rule between stacked segments, so neighbouring shades stay distinct.
   const sepH = (i, v) => `<line class="seg-sep" x1="${r1(cx(i) - bw / 2)}" x2="${r1(cx(i) + bw / 2)}" y1="${r1(y(v))}" y2="${r1(y(v))}" stroke="#fff" stroke-width="1.5"/>`;
   let svg = spec.hideYTitle || suffix || axisOff ? '' : `<text class="t-axis-title" x="${x0}" y="${y0 + 16}">${esc(spec.yTitle || unit)}</text>`;
@@ -1235,35 +1236,45 @@ function columnPlot(spec, x0, y0, w) {
   // period. Stacked bars carry totals; Shares carry the percentage inside each segment.
   if (spec.showValues) {
     const text = (v) => fmtValue(v, axisOff);
-    const label = (x, yy, t, fill = INK) => `<text class="t-value" data-v="1" x="${r1(x)}" y="${r1(yy)}" text-anchor="middle" style="fill:${fill}">${esc(t)}</text>`;
+    // Fill the panel: wide bars get labels sized to them (13–22 px); a bar tall and wide enough holds
+    // its label inside, near the top, and a short one keeps it outside. Collisions use that size.
+    const fill = spec.barFill === 'fill', paintW = kind === 'grouped' ? Math.max(1, sub * (k > 1 ? 0.86 : 1)) : bw;
+    const fs = fill ? Math.max(13, Math.min(22, Math.round(paintW * 0.16))) : 13, fsStyle = fs !== 13 ? `;font-size:${fs}px` : '';
+    const label = (x, yy, t, fill = INK) => `<text class="t-value" data-v="1" x="${r1(x)}" y="${r1(yy)}" text-anchor="middle" style="fill:${fill}${fsStyle}">${esc(t)}</text>`;
+    const inside = (x, v, color) => {
+      if (!fill || !(v > 0)) return '';
+      const t = text(v), hh = Math.abs(y(0) - y(v));
+      if (hh < fs * 2 + 6 || textWidth(t, fs, 600) > paintW - 10) return '';
+      return label(x, y(v) + fs + 6, t, textOn(color));
+    };
     // A label wider than its bar is raised (or, below zero, lowered) past any bar its text crosses.
     // Labels already placed count too, so labels over a group of bars stack rather than collide.
     const placed = [];
     const clear = (x, yy, t, up) => {
-      const hw = textWidth(t, 13, 600) / 2 + 2;
+      const hw = textWidth(t, fs, 600) / 2 + 2, asc = fs - 1, dsc = fs + 1;
       const boxes = [...bars, ...placed];
       for (let moved = true, guard = 0; moved && guard < 20; guard++) {
         moved = false;
         boxes.forEach((b) => {
           if (b.x2 <= x - hw || b.x1 >= x + hw) return;
-          if (up && b.top < yy + 3 && b.bottom > yy - 12) { yy = b.top - 5; moved = true; }
-          if (!up && b.bottom > yy - 14 && b.top < yy + 3) { yy = b.bottom + 14; moved = true; }
+          if (up && b.top < yy + 3 && b.bottom > yy - asc) { yy = b.top - 5; moved = true; }
+          if (!up && b.bottom > yy - dsc && b.top < yy + 3) { yy = b.bottom + dsc; moved = true; }
         });
       }
-      placed.push({ x1: x - hw + 3, x2: x + hw - 3, top: yy - 12, bottom: yy + 3 }); // exact text width, so labels that fit side by side never stack
-      if (up) textTop = Math.min(textTop, yy - 12);
+      placed.push({ x1: x - hw + 3, x2: x + hw - 3, top: yy - asc, bottom: yy + 3 }); // exact text width, so labels that fit side by side never stack
+      if (up) textTop = Math.min(textTop, yy - asc);
       else textBottom = Math.max(textBottom, yy + 3);
       return yy;
     };
     const end = (x, yy, t, up, fill) => label(x, clear(x, yy, t, up), t, fill);
-    const atEnd = (x, v, fill) => (v >= 0 ? end(x, y(v) - 5, text(v), true, fill) : end(x, y(v) + 14, text(v), false, fill));
+    const atEnd = (x, v, fill) => (v >= 0 ? end(x, y(v) - 5, text(v), true, fill) : end(x, y(v) + fs + 1, text(v), false, fill));
     // Automatic: every bar when the labels fit, otherwise just the latest period.
     const room = kind === 'grouped' ? sub : segments ? bw - 4 : band - 2;
-    const fitAll = Math.max(0, ...labelled().map((v) => textWidth(segShares ? `${Math.round(v)}%` : text(v), 13, 600))) <= room;
+    const fitAll = Math.max(0, ...labelled().map((v) => textWidth(segShares ? `${Math.round(v)}%` : text(v), fs, 600))) <= room;
     const pickBy = (vals) => (which === 'auto' ? new Set(fitAll ? vals.keys() : [n - 1]) : pickIndices(which, vals));
     const picked = pickBy(rows.map((r) => (kind === 'bar' ? barValue(r) : kind === 'grouped' ? 0 : kind === 'mixed' ? mixedVals(r).reduce((t, v) => t + Math.abs(v), 0) : totalOf(r))));
     const show = (i) => picked.has(i);
-    if (kind === 'bar') rows.forEach((r, i) => { if (show(i)) svg += atEnd(cx(i), barValue(r)); });
+    if (kind === 'bar') rows.forEach((r, i) => { if (show(i)) svg += inside(cx(i), barValue(r), shade(i, spec.barColor || colors.value || PALETTE[0])) || atEnd(cx(i), barValue(r)); });
     else if (kind === 'mixed') rows.forEach((r, i) => { if (show(i)) mixedItems(r).forEach(({ measure, value }) => {
       if (!value) return;
       const color = shade(i, colors[measure]), ink = textOn(color) === '#FFFFFF' ? color : darken(color, 0.4);
@@ -1280,7 +1291,7 @@ function columnPlot(spec, x0, y0, w) {
       });
       const ink = (s) => { const col = shade(n - 1, colors[s]); return textOn(col) === '#FFFFFF' ? col : darken(col, 0.4); };
       items.sort((a, b) => a.i - b.i || Math.abs(b.v) - Math.abs(a.v))
-        .forEach((d) => { svg += atEnd(d.x, d.v, stackSeries.length > 1 ? ink(d.s) : undefined); });
+        .forEach((d) => { svg += inside(d.x, d.v, shade(d.i, colors[d.s])) || atEnd(d.x, d.v, stackSeries.length > 1 ? ink(d.s) : undefined); });
     }
     else if (kind === 'stacked-v' && spec.percent) {
       // Automatic labels every segment that fits; otherwise the chosen periods, with min and max per series.
@@ -1289,7 +1300,7 @@ function columnPlot(spec, x0, y0, w) {
       let base = 0;
       stackSeries.forEach((s) => {
         const v = Number(r.values[s]) || 0, t = fmtValue(v, false), hh = Math.abs(y(base) - y(base + v));
-        if (per[s].has(i) && v > 0 && hh >= 16 && textWidth(t, 13, 600) <= bw - 4) svg += label(cx(i), (y(base) + y(base + v)) / 2 + 4.5, t, textOn(shade(i, colors[s])));
+        if (per[s].has(i) && v > 0 && hh >= fs + 3 && textWidth(t, fs, 600) <= bw - 4) svg += label(cx(i), (y(base) + y(base + v)) / 2 + fs * 0.35, t, textOn(shade(i, colors[s]))); // tested at the size drawn
         base += Math.max(0, v);
       });
       });
@@ -1305,7 +1316,7 @@ function columnPlot(spec, x0, y0, w) {
         const keep = per[s].has(i);
         const a = v > 0 ? pos : neg, b = a + v, t = segShares ? `${Math.round(segmentDisplay(r, s))}%` : text(v), hh = Math.abs(y(a) - y(b));
         if (v > 0) pos = b; else neg = b;
-        if (keep && hh >= 16 && textWidth(t, 13, 600) <= bw - 4) svg += label(cx(i), (y(a) + y(b)) / 2 + 4.5, t, textOn(shade(i, colors[s])));
+        if (keep && hh >= fs + 3 && textWidth(t, fs, 600) <= bw - 4) svg += label(cx(i), (y(a) + y(b)) / 2 + fs * 0.35, t, textOn(shade(i, colors[s]))); // tested at the size drawn
       });
       });
     }
@@ -5181,6 +5192,11 @@ function chartSpec(data){
     const src=n=>`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${n?`. ${n}`:''}`;
     const u=ageUnitSpec(data.ageUnits,place==='Global'?'the world':place,now,{filename:spec.filename,editKey:`${view}:units`},src,`${statusText} units`);
     return {...u,title:place==='Global'?'Coal units worldwide by age and technology':u.title};}
+  // Bar width (Options): with up to four periods, bars can fill each panel (one period: on by default),
+  // as in GEM's report figures that compare regions for a single year.
+  {const periodsN=(spec.panels?.[0]?.rows||spec.rows||[]).length;
+    if(['half_totals','status_changes','status_today'].includes(view)&&periodsN>0&&periodsN<=4)
+      spec.optionSelects=[...(spec.optionSelects||[]),{key:'barFill',label:'Bar width',choices:[['standard','Standard'],['fill','Fill the panel']],value:periodsN===1?'fill':'standard',kinds:['grouped','stacked-v','bar','grid']}];}
   // Rest of world (figure Options): on region views whose figures add up, whenever a region other than
   // Global is shown. The worker adds Global minus the regions shown as one more region.
   if(['half_totals','status_changes','status_today','operating_history','additions_retirements','planned_retirements'].includes(view)&&!(view==='planned_retirements'&&$('#filter-retire-show')?.value!=='yearly')
