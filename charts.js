@@ -358,7 +358,7 @@ function linePlot(spec, x0, y0, w) {
       if (one && i === lastIdx(s)) return;
       if (!has(i, s)) return;
       const v = vals[i], py = r1(y(v)), anchor = i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle', tx = i === 0 ? x(i) + 6 : i === n - 1 ? x(i) - 6 : x(i);
-      svg += `<circle cx="${x(i)}" cy="${py}" r="${one ? 4.5 : 3.5}" fill="${colors[s]}"${one ? ' stroke="#fff" stroke-width="1.5"' : ''}/><text class="${one ? 't-label' : 't-value'}" data-v="1" x="${tx}" y="${r1(py - (one ? 10 : 8))}" text-anchor="${anchor}">${esc(fmtLabel(v, yOff ? suffix : ''))}</text>`;
+      svg += `<circle cx="${x(i)}" cy="${py}" r="${one ? 4.5 : 3.5}" fill="${colors[s]}"${one ? ' stroke="#fff" stroke-width="1.5"' : ''}/><text class="${one ? 't-label' : 't-value'}" data-v="1" x="${tx}" y="${r1(py - (one ? 10 : 8))}" text-anchor="${anchor}">${esc(fmtLabel(v, one ? unit : yOff ? suffix : ''))}</text>`;
     });
   });
   const hover = {
@@ -1383,8 +1383,13 @@ function remainderChoice(spec, o) {
   const v = o.remainder === true ? 'excl' : o.remainder || 'total';
   return v === 'both' && !spec.remainderBoth ? 'total' : v;
 }
+// A figure's options, with its own defaults underneath: valuesDefault turns "Show values" on with
+// that labelling (e.g. 'ends') until the user changes it.
+function figOpts(spec) {
+  return { ...(spec.valuesDefault ? { values: true, which: spec.valuesDefault } : {}), ...(figureOptions.get(spec.editKey) || {}) };
+}
 function applyFigureOptions(spec) {
-  const o = figureOptions.get(spec.editKey) || {};
+  const o = figOpts(spec);
   // Region grids with nested regions can show the larger region without the smaller ones.
   // Show <larger region> as: Total (the region as picked), Excluding (its remainder, so panels add
   // up) or Both (the remainder in its own panel beside the total).
@@ -1413,7 +1418,7 @@ function applyFigureOptions(spec) {
   return s;
 }
 function figureControls(spec, prepared, figSvg = '') {
-  const o = figureOptions.get(spec.editKey) || {}, items = [];
+  const o = figOpts(spec), items = [];
   // Show values also comes back for any chart whose labels were hidden, so they can be restored.
   if (VALUE_KINDS.has(prepared.kind) || o.hideAll) items.push(['values', 'Show values', o.values && !o.hideAll]);
   // Hide title / subtitle: the figure closes up, so the chart starts higher (title-less figures for slides).
@@ -1795,12 +1800,12 @@ export function renderChart(panel, spec) {
     [...renderedPanels].forEach((p) => { if (!p.isConnected || !p._chart) renderedPanels.delete(p); else renderChart(p, p._chart.spec); });
   });
   panel.querySelectorAll('.chart-options select[data-option-select]').forEach((sel) => sel.addEventListener('change', () => {
-    const cur = figureOptions.get(spec.editKey) || {};
+    const cur = figOpts(spec);
     figureOptions.set(spec.editKey, sel.dataset.optionSelect === 'which' && sel.value === 'none' ? { ...cur, values: false, hideAll: true, which: 'auto' } : { ...cur, [sel.dataset.optionSelect]: sel.value });
     renderChart(panel, spec);
   }));
   panel.querySelectorAll('.chart-options input[data-option]').forEach((input) => input.addEventListener('change', () => {
-    const next = { ...(figureOptions.get(spec.editKey) || {}), [input.dataset.option]: input.checked };
+    const next = { ...figOpts(spec), [input.dataset.option]: input.checked };
     // Show values off means no value labels at all, not just the optional ones.
     if (input.dataset.option === 'values') next.hideAll = !input.checked;
     figureOptions.set(spec.editKey, next);
@@ -1972,7 +1977,7 @@ function openFormatEditor(panel, spec, event) {
   };
   box.querySelector('[data-act="done"]').addEventListener('click', apply);
   box.querySelector('[data-act="hide"]').addEventListener('click', () => {
-    figureOptions.set(spec.editKey, { ...(figureOptions.get(spec.editKey) || {}), values: false, hideAll: true });
+    figureOptions.set(spec.editKey, { ...figOpts(spec), values: false, hideAll: true });
     close();
     renderChart(panel, spec);
   });

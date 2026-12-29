@@ -507,7 +507,8 @@ elif view=='profile':
         return total,{y:total-float(cap[plan.le(y)].sum())-overdue*min(1.0,max(0,y-first+1)/spread_years) for y in years},overdue
     remain_years=list(range(start_y,2051))
     fleet,left,overdue=remaining_after_plans(cu,remain_years,start_y)
-    remain_rows=[{'label':lp,'value':fleet/div,'ref':fleet/div}]+[{'label':str(y),'value':left[y]/div,'ref':fleet/div} for y in remain_years]
+    # Today's fleet: a mid-year release is labelled H1; a year-end one is just its year (the next point is the next year).
+    remain_rows=[{'label':lp if lp.startswith('H1') else lp[-4:],'value':fleet/div,'ref':fleet/div}]+[{'label':str(y),'value':left[y]/div,'ref':fleet/div} for y in remain_years]
     unplanned=left.get(2050,0.0)
     if fleet:
         at=next((i+1 for i,x in enumerate(cards) if x['label'].startswith('Retired')),len(cards))

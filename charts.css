@@ -37,6 +37,7 @@
 .gem-tooltip .tip-row { display: grid; grid-template-columns: 10px 1fr auto; align-items: center; gap: 8px; line-height: 1.5; }
 .gem-tooltip .tip-row i { width: 10px; height: 10px; outline: 1px solid rgba(255, 255, 255, .5); }
 .gem-tooltip .tip-row b, .gem-tooltip .tip-total b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.gem-tooltip .tip-sub { font-weight: 400; opacity: .75; }
 .gem-tooltip .tip-total { display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, .25); }
 
 @media (max-width: 620px) {

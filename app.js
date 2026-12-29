@@ -1,5 +1,5 @@
-import {schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261223.1';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank} from './dashboard-controls.js?v=20261223.1';
+import {schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.1';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank} from './dashboard-controls.js?v=20261229.1';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -100,7 +100,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261223.1',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261229.1',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -615,9 +615,16 @@ function chartSpec(data){
     // Status today: each period's units that made the chosen change, split by their status in the
     // latest GCPT; several regions side by side as a grid.
     const panels=data.panels||[],names=panels.map(p=>p.title),change=data.statusTodayChange||statusText,tspan=data.statusTodaySpan||span;
-    const tip=(r,p)=>{const all=p.activeSeries||series,items=all.filter(s=>Number(r.values[s])).map(s=>({name:s,value:r.values[s],color:p.colors?.[s]||'#7F142A'}));
-      const total=Number.isFinite(r.total)&&all.length===series.length?r.total:items.reduce((t,x)=>t+(Number(x.value)||0),0);
-      return tooltipTable(r.label,items,unit)+(items.length>1?`<div class="tip-total">Total <b>${formatValue(total)} ${unit}</b></div>`:'');};
+    // Each status's amount and its share of the period's total; with Shares chosen the share leads.
+    const tip=(r,p)=>{const all=p.activeSeries||series,items=all.filter(s=>Number(r.values[s])).map(s=>({name:s,value:Number(r.values[s]),color:p.colors?.[s]||'#7F142A'}));
+      // Shares use the chart's denominator, the sum of the visible bars. A power station with units in
+      // more than one status is in several bars, so its distinct count is given separately.
+      const sum=items.reduce((t,x)=>t+(Number(x.value)||0),0),distinct=Number.isFinite(r.total)&&all.length===series.length?r.total:null;
+      const pct=v=>sum?`${(v/sum*100).toFixed(v/sum<0.1&&v/sum>0?1:0)}%`:'—',amt=v=>`${formatValue(v)}${unit?` ${v===1&&/^(units|power stations)$/.test(unit)?unit.slice(0,-1):unit}`:''}`;
+      const totals=metric==='power_stations'&&distinct!=null&&distinct!==sum
+        ?`<div class="tip-total">Total in the bars <b>${amt(sum)}</b></div><div class="tip-total">Distinct power stations <b>${amt(distinct)}</b></div>`
+        :items.length>1?`<div class="tip-total">Total <b>${amt(distinct??sum)}</b></div>`:'';
+      return `<strong>${r.label}</strong>`+items.map(x=>`<div class="tip-row"><i style="background:${x.color}"></i><span>${x.name}</span><b>${p.percent?`${pct(x.value)} <span class="tip-sub">· ${amt(x.value)}</span>`:`${amt(x.value)} <span class="tip-sub">· ${pct(x.value)}</span>`}</b></div>`).join('')+totals;};
     spec={...base,kind:'lines',timeSeries:true,parisOption:true,rows:panels[0]?.rows||rows,series,colorScheme:'statuses',displayModes:true,defaultMode:'stacked',seriesNoun:'Statuses',toggle:true,toggleKey:`${view}:${names.length>1?'grid':'single'}`,
       title:`${sentence(change)} coal ${noun}, by status today`,
       subtitle:[names.length<=4?names.join(', '):`${names.length} regions`,plantText,tspan,annual?'Annual (H2 to H2)':'Half-yearly'],tooltip:(i,p)=>tip(p.rows[i],p)};
@@ -893,7 +900,10 @@ function profileSpecs(data){
   if(P.remain.length){const rows=P.remain.map(r=>({label:r.label,values:{'Still operating':r.value},ref:r.ref,unit:u})),last=rows.at(-1);
     const notes=['Today’s operating and mothballed fleet, less each unit’s planned retirement. Units without a planned retirement stay; no plant lifetime is assumed.',
       P.overdue>0?`${formatValue(P.overdue)} ${u} already past its planned retirement year is spread evenly over the next five years, from ${rows[1]?.label}–${rows[5]?.label??rows.at(-1)?.label}.`:''].filter(Boolean).join(' ');
-    specs.retire={...base('remaining'),kind:'lines',timeSeries:true,rows,series:['Still operating'],colors:{'Still operating':'#7F142A'},area:true,markers:P.markers,
+    // Today's fleet is labelled at the start only when the line ends within 25% of it, so a nearly
+    // flat line can still be compared; the line's end label always gives 2050.
+    const startV=rows[0].values['Still operating'],endV=last.values['Still operating'],flat=startV>0&&Math.abs(startV-endV)/startV<=0.25;
+    specs.retire={...base('remaining'),kind:'lines',timeSeries:true,rows,series:['Still operating'],colors:{'Still operating':'#7F142A'},area:true,markers:P.markers,...(flat?{valuesDefault:'ends'}:{}),
       title:`Coal capacity left in ${c} after planned retirements, ${rows[0].label}–${last.label}`,subtitle:['Operating and mothballed capacity',u].join(' · '),
       legend:[{name:'Still operating',color:'#7F142A'},...P.markers.map(m=>({name:m.kind==='netzero'?'Net-zero target':'Coal phaseout pledge',color:m.kind==='netzero'?'#4A57A8':'#7F142A',shape:'line'}))],
       tooltip:i=>tooltipTable(rows[i].label,[{name:'Still operating',value:rows[i].values['Still operating'],color:'#7F142A'},{name:'Retired by plan',value:rows[i].ref-rows[i].values['Still operating'],color:'#FE4F2D'}],u),source:src(notes)};}
