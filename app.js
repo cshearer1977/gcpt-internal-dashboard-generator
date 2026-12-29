@@ -1,5 +1,5 @@
-import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.9';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.9';
+import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.10';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.10';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -103,7 +103,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261229.9',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261229.10',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -693,7 +693,7 @@ function chartSpec(data){
       }else{
         const structure=regionStructure(series,rows);
         spec={...base,kind:'lines',timeSeries:true,parisOption:true,displayModes:true,defaultMode:'stacked',stackBlocked:structure.blocked,stack:structure.stack,seriesNoun:'Regions',...hollowFor(series),
-          title:`${what}${inOnly}, ${pspan}`,subtitle:[only?'':'{series}',plantText,stepText],tooltip:(i,p)=>tip(rows[i].label,rows[i],p),
+          title:`${what}${inOnly}, ${pspan}`,subtitle:[only?'':'{series}',plantText,stepText],tooltip:(i,p)=>{const r=(p.rows||rows)[i];return r?tip(r.label,r,p):'';}, // the rows drawn (Leave out drops some)
           // China and India keep their colours whether shown together or alone, so Highlight latest
           // fades the earlier years rather than switching the latest to orange (India's colour).
           colors:permitColours(series),highlightKeepsColour:!!only};
@@ -706,6 +706,10 @@ function chartSpec(data){
     }
     if(status)note+=' Colours show each unit’s status in the latest GCPT.';
     if(data.permitUnknownNote)note+=' '+data.permitUnknownNote;
+    // Options: permits with no month shown after each year (hatched), or left out of the figure.
+    if(unk.length&&data.permitUnknownNote){const word=by==='month'?'month':'quarter';
+      spec.optionSelects=[...(spec.optionSelects||[]),{key:'noMonth',label:'Permits with no month',choices:[['show',`Show after each year’s last ${word}`],['omit','Leave out']],value:'show'}];
+      spec.hatchedOption={key:'noMonth',note:data.permitUnknownNote,omitNote:data.permitUnknownNote.replace(/ are shown after[^.]*\./,' are left out.')};}
     if(data.permitStationsSplit)note+=' A power station with units in more than one status is counted in each, so stacks can exceed the totals in the table and tooltips.';
     if(String(pspan).endsWith(String(metadata.latest_period).slice(-4)))note+=` ${String(metadata.latest_period).slice(-4)} is through this release.`;
   }else if(type==='country-lines'){

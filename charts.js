@@ -297,7 +297,7 @@ function linePlot(spec, x0, y0, w) {
   if (!yOff) svg += yAxis(x0, left, left + pw, y, trimmed.shown, decimals, suffix) + axisHit(spec, 'y', x0, top - 12, axisW - 6, h + 24);
   if (!yOff && lo !== 0 && hi !== 0 && !ticks.includes(0)) svg += `<line class="axis-zero" x1="${left}" x2="${left + pw}" y1="${r1(y(0))}" y2="${r1(y(0))}"/>`;
   const labels = rows.map((r) => String(r.label));
-  if (!xOff) svg += (() => { const shownL = xShown(spec, labels), idx = labelIndices(shownL, slot); return idx.map((i) => `<text class="t-axis" x="${x(i)}" y="${top + h + 26}" text-anchor="middle">${esc(shownL[i])}</text>`).join('') + xEdit(spec, labels, idx, x, top + h + 26); })() + axisHit(spec, 'x', left - 12, top + h + 8, pw + 24, 26);
+  if (!xOff) svg += (() => { const shownL = xShown(spec, labels), idx = labelIndices(shownL, slot); return idx.map((i) => xLabel(x(i), top + h + 26, shownL[i], x0, x0 + w)).join('') + xEdit(spec, labels, idx, x, top + h + 26); })() + axisHit(spec, 'x', left - 12, top + h + 8, pw + 24, 26);
   if (spec.partialLatest && n > 1) svg += `<rect x="${r1(x(n - 1) - slot / 2)}" y="${top}" width="${r1(slot / 2 + 6)}" height="${h}" fill="#dce3e5" fill-opacity=".6"/>`;
   // Area: filled to the axis (one series), stacked bands, or light fills under each line.
   if (spec.area && n > 1) {
@@ -608,7 +608,7 @@ function columnPlot(spec, x0, y0, w) {
     }
   }
   const labels = rows.map((r) => String(r.label));
-  if (!xOff) svg += (() => { const shownL = xShown(spec, labels), idx = labelIndices(shownL, band); return idx.map((i) => `<text class="t-axis" x="${r1(cx(i))}" y="${top + h + 26}" text-anchor="middle">${esc(shownL[i])}</text>`).join('') + xEdit(spec, labels, idx, (k) => r1(cx(k)), top + h + 26); })() + axisHit(spec, 'x', left, top + h + 8, pw, 26);
+  if (!xOff) svg += (() => { const shownL = xShown(spec, labels), idx = labelIndices(shownL, band); return idx.map((i) => xLabel(r1(cx(i)), top + h + 26, shownL[i], x0, x0 + w)).join('') + xEdit(spec, labels, idx, (k) => r1(cx(k)), top + h + 26); })() + axisHit(spec, 'x', left, top + h + 8, pw, 26);
   // Optional x-axis title, centred under the labels (e.g. "Years" for age profiles).
   const xTitleH = spec.xTitle && !xOff ? 24 : 0;
   if (xTitleH) svg += `<text class="t-axis-title" x="${r1(left + pw / 2)}" y="${top + h + 50}" text-anchor="middle">${esc(spec.xTitle)}</text>`;
@@ -1041,6 +1041,13 @@ function swarmPlot(spec, x0, y0, w) {
 // diagonal grew. Figure options pick how many countries (topN), the ranking (change or percentage
 // change, the latter only for countries at least spec.pctMin in the first period) and the scale.
 export const CHANGE_COLOURS = { up: '#A93841', down: '#016B83', flat: '#9AABAF' };
+// An x-axis label, centred on its tick unless that would run past the figure's edge: then it is
+// aligned to the edge (end or start) so a long last label ("2026, no month") stays whole.
+function xLabel(x, y, text, minX, maxX) {
+  const tw = textWidth(String(text), 16), anchor = x + tw / 2 > maxX ? 'end' : x - tw / 2 < minX ? 'start' : 'middle';
+  const ax = anchor === 'end' ? Math.max(x, maxX) : anchor === 'start' ? Math.min(x, minX) : x;
+  return `<text class="t-axis" x="${r1(anchor === 'middle' ? x : anchor === 'end' ? Math.min(ax, maxX) : Math.max(ax, minX))}" y="${y}" text-anchor="${anchor}">${esc(text)}</text>`;
+}
 function changeSet(spec) {
   const rows = (spec.changeRows || []).map((r, i) => ({ ...r, i, change: r.b - r.a, pct: r.a > 0 ? (r.b - r.a) / r.a : null }));
   const byPct = spec.rankBy === 'pct', key = (r) => (byPct ? r.pct : r.change);
@@ -1711,6 +1718,14 @@ function applyFigureOptions(spec) {
     return barCuts(s, s.rows.map((r) => (s.kind === 'stacked-h' ? ss.reduce((t, x) => t + Math.max(Number(r.values?.[x]) || 0, 0), 0) : Math.abs(Number(r.value) || 0)))).cut.size > 0; };
   if (s.outliers === 'break' && s.source && !/cut short/.test(s.source) && cutAny()) s.source = `${String(s.source).replace(/\.?\s*$/, '.')} Bars cut short (//) are not to scale; their labels give the full values.`;
   if (o.hideHollow) { s.hollow = undefined; if (spec.hollowSource) s.source = spec.hollowSource; }
+  // Rows marked hatched (permits known only by year) can be left out (Options): bars, panels and
+  // hollow points go, and the note says what was left out.
+  if (spec.hatchedOption && s[spec.hatchedOption.key] === 'omit') {
+    const keep = (rows) => (rows || []).filter((r) => !r.hatched);
+    s.rows = keep(s.rows); if (s.panels) s.panels = s.panels.map((p) => ({ ...p, rows: keep(p.rows) }));
+    s.hollow = undefined;
+    if (spec.hatchedOption.note && spec.hatchedOption.omitNote) s.source = String(s.source || '').replace(spec.hatchedOption.note, spec.hatchedOption.omitNote);
+  }
   // Retirements are shown as positive by default whatever sign the data carries; the toggle
   // draws them below zero.
   const target = retirementTargets(spec), sign = o.negative ? -1 : 1;
@@ -1738,7 +1753,7 @@ function figureControls(spec, prepared, figSvg = '') {
   // Paris Agreement marker on charts whose years include 2015.
   if (prepared.parisAvailable) items.push(['paris', 'Show Paris Agreement', !!prepared.paris]);
   // Hollow points (e.g. partial coverage): can be hidden, with the footnote naming those years.
-  if (Object.values(spec.hollow || {}).some((v) => v.length)) items.push(['hideHollow', 'Hide hollow points', !!o.hideHollow]);
+  if (!spec.hatchedOption && Object.values(spec.hollow || {}).some((v) => v.length)) items.push(['hideHollow', 'Hide hollow points', !!o.hideHollow]);
 
   // Highlight latest follows the GEM Color Guide's "pop and background": the latest period stands out
   // (GEM orange for one series; full colour against faded earlier periods for several). Mark latest as
