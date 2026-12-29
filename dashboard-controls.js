@@ -492,7 +492,7 @@ async function rankStatusesQuery(params, query, statuses) {
   if (run.failed) return run.failed;
   if (run.superseded) return null;
   const { results } = run;
-  return { ...results[0], cards: [], columns: [], rows: [], rankMulti: { statuses, names: statuses.map(compareStatusName), results: results.map((r) => r.rows || []) } };
+  return { ...results[0], cards: [], columns: [], rows: [], rankMulti: { statuses, names: statuses.map(compareStatusName), results: results.map((r) => r.rows || []), totals: results.map((r) => r.rankTotals || null) } };
 }
 
 // One region × several statuses, merged into the multi-region shape (one series per status).

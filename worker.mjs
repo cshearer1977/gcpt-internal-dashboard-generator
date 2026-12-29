@@ -859,6 +859,7 @@ elif view=='status_rank':
         return d[[f'{prefix}_rank',f'{prefix}_country',f'{prefix}_value',f'{prefix}_share',f'{prefix}_cumulative_share']],total,top_ten
     left,left_total,left_top_ten=ranking(period,'p1');right,right_total,right_top_ten=ranking(p2,'p2');row_count=max(len(left),len(right));left=left.reindex(range(row_count));right=right.reindex(range(row_count));comparison=pd.concat([left,right],axis=1)
     if metric=='capacity_mw' and capacity_unit=='gw':left_total/=1000;right_total/=1000
+    result['rankTotals']=[left_total,right_total] # the area's exact totals, for shares and the treemap's remainder
     series_unit={'capacity_mw':('GW' if capacity_unit=='gw' else 'MW'),'units':'units','power_stations':'power stations'}[metric]
     result['cards']=[card(f'{period} total ({series_unit})',fmt(left_total)),card(f'{period} top 10 share',f'{left_top_ten:.1%}'),card(f'{p2} total ({series_unit})',fmt(right_total)),card(f'{p2} top 10 share',f'{right_top_ten:.1%}')]
     result['chartType']='none'

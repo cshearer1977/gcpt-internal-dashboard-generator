@@ -115,6 +115,17 @@ assets.workerSource = assets.workerSource.slice(0, replaceCoverageStart) + cover
   assets.workerSource = ws.slice(0, ha) + worker.slice(a, b) + ws.slice(hb);
 }
 
+// Country rankings supplies exact period totals for treemap tile areas.
+{
+  const start = "elif view=='status_rank':";
+  const end = "elif view=='activity':";
+  const ws = assets.workerSource;
+  const a = worker.indexOf(start), b = worker.indexOf(end, a);
+  const ha = ws.indexOf(start), hb = ws.indexOf(end, ha);
+  if ([a, b, ha, hb].some((i) => i < 0)) throw new Error('Could not find the Country rankings worker block.');
+  assets.workerSource = ws.slice(0, ha) + worker.slice(a, b) + ws.slice(hb);
+}
+
 // Plant age profile: the hosted worker runs the same block as worker.mjs (technology or retirement plan).
 {
   const as = worker.indexOf("elif view=='age':"), ae = worker.indexOf("elif view in ['status_all','changes_all']:", as);
@@ -333,7 +344,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.29.6');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.29.7');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');

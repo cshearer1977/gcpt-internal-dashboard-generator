@@ -1158,7 +1158,107 @@ function changePlot(spec, x0, y0, w) {
   return { height: Math.max(40, maxH + 8), svg, hover: hoverOf() };
 }
 
-const PLOTS = { 'country-change': changePlot, swarm: swarmPlot, grid: gridPlot, 'rank-table': rankTablePlot, 'rank-grid': rankGridPlot, lines: linePlot, bar: columnPlot, mixed: columnPlot, 'stacked-v': columnPlot, grouped: columnPlot, hbar: hbarPlot, 'stacked-h': hbarPlot };
+// Country rankings as a treemap: each place a tile sized by its value, the top N named and everyone
+// else as one grey "Other" tile, one treemap per period (side by side for Both). With several
+// statuses each tile is split by status. Tiles are laid out by the squarified algorithm (Bruls et
+// al.), so they stay close to square and readable.
+function squarify(items, x, y, w, h) {
+  const total = items.reduce((t, a) => t + a.v, 0), out = [];
+  if (!(total > 0) || w <= 0 || h <= 0) return out;
+  let rest = items.filter((a) => a.v > 0).map((a) => ({ ...a, area: (a.v * w * h) / total })), rx = x, ry = y, rw = w, rh = h;
+  const worst = (row, side) => { const s = row.reduce((t, a) => t + a.area, 0), mx = Math.max(...row.map((a) => a.area)), mn = Math.min(...row.map((a) => a.area)); return Math.max((side * side * mx) / (s * s), (s * s) / (side * side * mn)); };
+  while (rest.length) {
+    const side = Math.min(rw, rh);
+    let row = [rest[0]], wr = worst(row, side), i = 1;
+    while (i < rest.length) { const next = [...row, rest[i]], nw = worst(next, side); if (nw > wr) break; row = next; wr = nw; i++; }
+    const sum = row.reduce((t, a) => t + a.area, 0);
+    if (i >= rest.length) row = rest; // the last row takes what is left, so rounding leaves no gap
+    if (rw >= rh) { const cw = i >= rest.length ? rw : sum / rh; let yy = ry; const s2 = row.reduce((t, a) => t + a.area, 0);
+      row.forEach((a) => { const hh = (a.area / s2) * rh; out.push({ ...a, x: rx, y: yy, w: cw, h: hh }); yy += hh; }); rx += cw; rw -= cw; }
+    else { const ch = i >= rest.length ? rh : sum / rw; let xx = rx; const s2 = row.reduce((t, a) => t + a.area, 0);
+      row.forEach((a) => { const ww = (a.area / s2) * rw; out.push({ ...a, x: xx, y: ry, w: ww, h: ch }); xx += ww; }); ry += ch; rh -= ch; }
+    rest = rest.slice(i);
+  }
+  return out;
+}
+function rankTreemap(spec, choice, n) {
+  const periods = choice === 'both' ? spec.ranking.periods : [spec.ranking.periods[choice]], place = spec.rankPlace || ['country', 'countries'];
+  const series = spec.series?.length ? spec.series : ['value'], colors = seriesColors(series, spec.colorScheme || 'statuses');
+  const unit = spec.rankNoun === 'capacity' ? spec.unit : '', tiles = [];
+  const panels = periods.map((p) => {
+    // The area's exact total (from the ranking), else rebuilt from the rounded cumulative share.
+    const num = (x) => Number(x?.value) || 0, listed = p.items.reduce((t, x) => t + num(x), 0);
+    const coverage = parseFloat(String(p.items.at(-1)?.cumulative ?? '').replace('%', '')) / 100;
+    const total = Number.isFinite(p.total) && p.total > 0 ? Math.max(p.total, listed) : coverage > 0 ? listed / coverage : listed;
+    const top = p.items.slice(0, n), others = p.items.length - top.length, otherV = p.items.slice(n).reduce((t, x) => t + num(x), 0);
+    const tiny = total * 1e-4, gap = Math.max(0, total - listed), unassigned = gap > tiny ? gap : 0, restV = otherV + unassigned; // a rounding-sized gap is no unassigned capacity
+    const list = top.map((x, k) => ({ label: x.country, v: num(x), values: x.values || { [series[0]]: num(x) }, rank: k + 1 }));
+    // The remainder says what it holds: the places outside the top N, capacity not assigned to any
+    // place (provinces and states), or both.
+    const othersText = `${others} ${place[others === 1 ? 0 : 1]}`, noPlace = `not assigned to a ${place[0]}`;
+    const restLabel = others > 0 && unassigned > tiny ? `Other ${othersText} + unassigned` : others > 0 ? `Other ${othersText}` : unassigned > tiny ? (spec.rankWithin ? `Not assigned to a ${place[0]}` : `Rest of ${spec.rankWithin || 'the world'}`) : '';
+    if (restV > total * 1e-6 && restLabel) list.push({ label: restLabel, v: restV, other: true, otherV, unassigned, othersText, noPlace });
+    return { name: p.label, list, total };
+  });
+  const tip = (i) => { const t = tiles[i]; if (!t) return '';
+    const share = t.total ? `${formatValue((t.v / t.total) * 100, t.v / t.total < 0.01 ? 1 : 0)}%` : '';
+    const parts = !t.other && series.length > 1 ? series.filter((s) => Number(t.values?.[s])).map((s) => `<div class="tip-row"><i style="background:${colors[s]}"></i><span>${esc(s)}</span><b>${formatValue(t.values[s])}${unit ? ' ' + esc(unit) : ''}</b></div>`).join('') : '';
+    const split = t.other && t.otherV > 0 && t.unassigned > 0 ? [[`Other ${t.othersText}`, t.otherV], [t.noPlace.charAt(0).toUpperCase() + t.noPlace.slice(1), t.unassigned]].map(([k, v]) => `<div class="tip-row"><i style="background:#BECCCF"></i><span>${esc(k)}</span><b>${formatValue(v)}${unit ? ' ' + esc(unit) : ''}</b></div>`).join('') : '';
+    return `<strong>${esc(t.label)}</strong>${t.period && periods.length > 1 ? `<div class="tip-row"><span class="tip-sub">${esc(t.period)}</span></div>` : ''}${parts}${split}<div class="tip-total">${t.other ? 'Together' : `Rank ${t.rank}`} <b>${formatValue(t.v)}${unit ? ' ' + esc(unit) : ''} · ${share}</b></div>`; };
+  const noun = spec.rankNoun || 'capacity';
+  return {
+    ...spec, kind: 'treemap', treePanels: panels, treeTiles: tiles, series, colors, legendFromSeries: series.length > 1, topN: n, unit, tooltip: tip,
+    title: String(spec.title).replaceAll('{n}', n),
+    subtitle: [periods.map((p) => p.label).join(' and '), spec.ranking.subtitleTail, noun === 'capacity' && spec.unit].filter(Boolean).join(' · '),
+    source: `${String(spec.source || '').replace(/Shares are of the .+? total in each period\./, '').replace(/\s{2,}/g, ' ').trim().replace(/\.?$/, '.')} Tile areas are shares of the ${spec.rankWithin || 'global'} total${periods.length > 1 ? ' in each period' : ''}.`,
+    maxWidth: periods.length > 1 ? 1200 : 900,
+    filename: `${spec.filename || 'gem-chart'}-top-${n}-treemap${periods.length > 1 ? '-both-periods' : `-${String(periods[0].label).toLowerCase().replace(/\s+/g, '-')}`}`,
+  };
+}
+function treemapPlot(spec, x0, y0, w) {
+  const panels = spec.treePanels || [], cols = panels.length > 1 && w >= 760 ? panels.length : 1, gapX = 28, cw = (w - gapX * (cols - 1)) / cols;
+  const head = panels.length > 1 ? 30 : 0, H = Math.round(Math.min(560, Math.max(300, cw * (cols > 1 ? 0.95 : 0.62)))), tiles = spec.treeTiles || [];
+  tiles.length = 0;
+  const regions = [], bands = [], unit = spec.unit ? ` ${spec.unit}` : '', series = spec.series || [];
+  let svg = '';
+  panels.forEach((p, k) => {
+    const px = x0 + (k % cols) * (cw + gapX), py = y0 + Math.floor(k / cols) * (H + head + 24);
+    if (head) svg += `<text class="t-label" x="${r1(px)}" y="${r1(py + 18)}" style="font-family:'${HEAD}',sans-serif;font-size:16px;font-weight:700">${esc(p.name)}</text>`;
+    squarify(p.list, px, py + head, cw, H).forEach((t) => {
+      const i = tiles.length; tiles.push({ ...t, total: p.total, period: p.name });
+      // One status: the leader in the full status colour, later ranks in lighter tints of it (up to 55%
+      // lighter, so the last still differs from the grey "Other" tile).
+      const top = Math.max(1, p.list.filter((x) => !x.other).length - 1), hue = spec.colors?.[series[0]] || '#7F142A';
+      const base = t.other ? '#BECCCF' : series.length > 1 ? hue : lighten(hue, 0.55 * ((t.rank || 1) - 1) / top);
+      if (!t.other && series.length > 1) {
+        // Split by status along the tile's longer side, in pipeline order.
+        const parts = series.filter((s) => Number(t.values?.[s]) > 0), sum = parts.reduce((a, s) => a + Number(t.values[s]), 0) || 1;
+        let off = 0;
+        parts.forEach((s) => { const f = Number(t.values[s]) / sum;
+          svg += t.w >= t.h ? `<rect x="${r1(t.x + off * t.w)}" y="${r1(t.y)}" width="${r1(f * t.w)}" height="${r1(t.h)}" fill="${spec.colors[s]}"/>` : `<rect x="${r1(t.x)}" y="${r1(t.y + off * t.h)}" width="${r1(t.w)}" height="${r1(f * t.h)}" fill="${spec.colors[s]}"/>`; off += f; });
+      } else svg += `<rect x="${r1(t.x)}" y="${r1(t.y)}" width="${r1(t.w)}" height="${r1(t.h)}" fill="${base}"/>`;
+      svg += `<rect x="${r1(t.x)}" y="${r1(t.y)}" width="${r1(t.w)}" height="${r1(t.h)}" fill="none" stroke="#fff" stroke-width="2"/>`;
+      // Name, then value and share, as far as the tile has room; text keeps a white or dark ink for contrast.
+      const ink = t.other ? INK : series.length > 1 ? '#fff' : textOn(base), halo = series.length > 1 && !t.other ? ';paint-order:stroke;stroke:rgba(0,36,48,.55);stroke-width:3px' : '';
+      const share = p.total ? `${formatValue((t.v / p.total) * 100, t.v / p.total < 0.01 ? 1 : 0)}%` : '', pad = 8;
+      const size = t.w > 180 && t.h > 90 ? 18 : 15, line2 = `${formatValue(t.v)}${unit} · ${share}`;
+      if (t.w > 44 && t.h > 24) {
+        const name = truncate(t.label, size, 600, BODY, t.w - 2 * pad);
+        // A name cut to a stub ("Sou…") says nothing: a tile shows a name whole or cut only lightly, else none (hover names it).
+        const readable = name === t.label || name.length >= Math.min(8, t.label.length * 0.6);
+        if (readable) svg += `<text x="${r1(t.x + pad)}" y="${r1(t.y + pad + size * 0.9)}" style="font-family:'${BODY}',sans-serif;font-size:${size}px;font-weight:600;fill:${ink}${halo}">${esc(name)}</text>`;
+        if (!readable) { /* no name, so no figures either */ }
+        else if (t.h > size + 30 && textWidth(line2, 14, 400) <= t.w - 2 * pad) svg += `<text x="${r1(t.x + pad)}" y="${r1(t.y + pad + size * 0.9 + 19)}" style="font-family:'${BODY}',sans-serif;font-size:14px;fill:${ink}${halo}">${esc(line2)}</text>`;
+        else if (t.h > size + 30 && textWidth(share, 14, 400) <= t.w - 2 * pad) svg += `<text x="${r1(t.x + pad)}" y="${r1(t.y + pad + size * 0.9 + 19)}" style="font-family:'${BODY}',sans-serif;font-size:14px;fill:${ink}${halo}">${esc(share)}</text>`;
+      }
+      regions.push({ x: t.x, y: t.y, w: t.w, h: t.h }); bands.push({ x: t.x, y: t.y, w: t.w, h: t.h }); void i;
+    });
+  });
+  const rowsN = Math.ceil(panels.length / cols);
+  return { height: rowsN * (H + head) + (rowsN - 1) * 24 + 4, svg, hover: { regions, band: (i) => bands[i] } };
+}
+
+const PLOTS = { treemap: treemapPlot, 'country-change': changePlot, swarm: swarmPlot, grid: gridPlot, 'rank-table': rankTablePlot, 'rank-grid': rankGridPlot, lines: linePlot, bar: columnPlot, mixed: columnPlot, 'stacked-v': columnPlot, grouped: columnPlot, hbar: hbarPlot, 'stacked-h': hbarPlot };
 
 // ---------- figure frame ----------
 
@@ -1382,7 +1482,7 @@ function rowOptionControls(spec) {
 // Country rankings figure: how many countries to show (title template uses {n}).
 const rankTopN = new Map(); // editKey -> n
 const rankPeriod = new Map(); // editKey -> 'both' or the index of the one period to show
-const rankShow = new Map(); // editKey -> 'table' | 'bars' | 'concentration'
+const rankShow = new Map(); // editKey -> 'table' | 'bars' | 'concentration' | 'treemap'
 const rankNamed = new Map(); // editKey -> how many leading places Concentration names (0–3)
 const rankLayout = new Map(); // editKey -> 'stacked' | 'grid' (Bars with several statuses)
 const rankCanGrid = (spec) => (spec.ranking.periods[0]?.panels?.length || 0) > 1;
@@ -1394,7 +1494,7 @@ function chosenPeriod(spec) {
   // Bars open on the latest period; Both puts the two periods' rankings side by side (not in the
   // status grid, which already has a panel per status).
   if (choice === 'both' && periods.length > 1 && !rankAsGrid(spec)) return 'both';
-  return rankAsBars(spec) ? periods.length - 1 : 'both';
+  return rankAsBars(spec) || rankShow.get(spec.editKey) === 'treemap' ? periods.length - 1 : 'both';
 }
 // Bars: the top N countries as ranked horizontal bars, one segment per status, for one period. The
 // source note says how much of the global total the countries left out hold.
@@ -1505,6 +1605,10 @@ function applyRanking(spec) {
     return rankConcentration(spec, n, Math.min(n - 1, rankNamed.get(spec.editKey) ?? 2));
   }
   const choice = chosenPeriod(spec);
+  if (rankShow.get(spec.editKey) === 'treemap') {
+    const lengths = (choice === 'both' ? spec.ranking.periods : [spec.ranking.periods[choice]]).map((p) => p.items.length);
+    return rankTreemap(spec, choice, Math.min(rankTopN.get(spec.editKey) || spec.defaultTop || 10, Math.max(1, ...lengths)));
+  }
   if (rankAsBars(spec)) {
     const lengths = (choice === 'both' ? spec.ranking.periods : [spec.ranking.periods[choice]]).map((p) => p.items.length);
     const n = Math.min(rankTopN.get(spec.editKey) || spec.defaultTop || 10, Math.max(1, ...lengths));
@@ -1526,8 +1630,8 @@ function applyRanking(spec) {
 function rankControls(spec) {
   if (spec.kind !== 'rank-table') return '';
   const n = rankTopN.get(spec.editKey) || spec.defaultTop || 10, choice = chosenPeriod(spec), periods = spec.ranking.periods;
-  const bars = rankAsBars(spec), conc = rankShow.get(spec.editKey) === 'concentration';
-  let html = `<div class="chart-display"><span class="chart-display-label">Show as</span><div class="chart-seg"><button type="button" data-rankshow="table" class="${bars || conc ? '' : 'active'}">Table</button><button type="button" data-rankshow="bars" class="${bars ? 'active' : ''}">Bars</button><button type="button" data-rankshow="concentration" class="${conc ? 'active' : ''}">Concentration</button></div><span class="chart-display-label">Show top</span><div class="chart-seg">${(spec.topOptions || [5, 10, 15, 20, 25]).map((k) => `<button type="button" data-top="${k}" class="${k === n ? 'active' : ''}">${k}</button>`).join('')}</div>`;
+  const bars = rankAsBars(spec), conc = rankShow.get(spec.editKey) === 'concentration', tree = rankShow.get(spec.editKey) === 'treemap';
+  let html = `<div class="chart-display"><span class="chart-display-label">Show as</span><div class="chart-seg"><button type="button" data-rankshow="table" class="${bars || conc || tree ? '' : 'active'}">Table</button><button type="button" data-rankshow="bars" class="${bars ? 'active' : ''}">Bars</button><button type="button" data-rankshow="concentration" class="${conc ? 'active' : ''}">Concentration</button><button type="button" data-rankshow="treemap" class="${tree ? 'active' : ''}">Treemap</button></div><span class="chart-display-label">Show top</span><div class="chart-seg">${(spec.topOptions || [5, 10, 15, 20, 25]).map((k) => `<button type="button" data-top="${k}" class="${k === n ? 'active' : ''}">${k}</button>`).join('')}</div>`;
   if (conc) {
     const k = rankNamed.get(spec.editKey) ?? 2;
     html += `<span class="chart-display-label">Name</span><div class="chart-seg">${[0, 1, 2, 3].map((v) => `<button type="button" data-ranknamed="${v}" class="${v === k ? 'active' : ''}">${v}</button>`).join('')}</div>`;

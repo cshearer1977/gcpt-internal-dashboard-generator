@@ -1,5 +1,5 @@
-import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.6';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.6';
+import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.7';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.7';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -100,7 +100,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261229.6',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261229.7',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -760,7 +760,8 @@ function chartSpec(data){
     const pct=s=>(parseFloat(String(s??'').replace('%',''))||0)/100;
     let names=[statusText],side=prefix=>(data.rows||[]).filter(r=>r[`${prefix}_country`]).map(r=>({rank:r[`${prefix}_rank`],country:r[`${prefix}_country`],value:Number(r[`${prefix}_value`])||0,values:{[statusText]:Number(r[`${prefix}_value`])||0},shareNum:pct(r[`${prefix}_share`]),share:r[`${prefix}_share`],cumulative:r[`${prefix}_cumulative_share`]}));
     let rankBase=null,rankNote='';
-    const rankPeriods=()=>(p1===p2?[p1]:[p1,p2]).map((p,i)=>({label:releaseLabel(p),items:side(i===0?'p1':'p2')}));
+    // Each period carries its area's exact total (shares in the rows are rounded to 0.1%).
+    const rankPeriods=()=>(p1===p2?[p1]:[p1,p2]).map((p,i)=>{const items=side(i===0?'p1':'p2');return {label:releaseLabel(p),items,total:Number.isFinite(items.total)?items.total:data.rankTotals?.[p1===p2?1:i]};});
     if(data.rankMulti){
       // Several statuses: merge each status's ranking by country, split nested statuses (e.g. All
       // development with Construction) so nothing is counted twice, and rank by the combined total.
@@ -768,14 +769,14 @@ function chartSpec(data){
       side=prefix=>{
         const byC=new Map(),totals={};
         m.results.forEach((rs,j)=>rs.forEach(r=>{const c=r[`${prefix}_country`];if(!c)return;const v=Number(r[`${prefix}_value`])||0,sh=pct(r[`${prefix}_share`]);
-          if(!byC.has(c))byC.set(c,Object.fromEntries(m.names.map(n=>[n,0])));byC.get(c)[m.names[j]]=v;if(sh>0&&totals[m.names[j]]==null)totals[m.names[j]]=v/sh;}));
+          if(!byC.has(c))byC.set(c,Object.fromEntries(m.names.map(n=>[n,0])));byC.get(c)[m.names[j]]=v;if(totals[m.names[j]]==null){const exact=m.totals?.[j]?.[prefix==='p1'?0:1];totals[m.names[j]]=Number.isFinite(exact)?exact:sh>0?v/sh:0;}}));
         let rowsP=[...byC].map(([c,values])=>({label:c,values})),globalRow={label:'Global',values:Object.fromEntries(m.names.map(n=>[n,totals[n]||0]))};
         const st=partitionStructure(m.names,[...rowsP,globalRow],members,'statuses');
         if(st.blocked)rankNote=st.blocked.replace('Stacked and combined bars are unavailable because','Totals may double count:');
         if(st.stack){rankNote=st.stack.note;rankBase=Object.fromEntries(st.stack.series.map((n,k)=>[n,st.stack.base[k]]));names=st.stack.series;rowsP=st.stack.rows.slice(0,-1).map((r,k)=>({label:rowsP[k].label,values:r.values}));globalRow=st.stack.rows.at(-1);}
         const global=Object.values(globalRow.values).reduce((t,v)=>t+(Number(v)||0),0);
         const items=rowsP.map(r=>{const value=Object.values(r.values).reduce((t,v)=>t+(Number(v)||0),0);return {country:r.label,value,values:r.values,shareNum:global?value/global:0};}).filter(x=>x.value>0).sort((x,y)=>y.value-x.value);
-        let cum=0;return items.map((x,k)=>{cum+=x.shareNum;return {...x,rank:k+1,share:`${(x.shareNum*100).toFixed(1)}%`,cumulative:`${(cum*100).toFixed(1)}%`};});
+        let cum=0;return Object.assign(items.map((x,k)=>{cum+=x.shareNum;return {...x,rank:k+1,share:`${(x.shareNum*100).toFixed(1)}%`,cumulative:`${(cum*100).toFixed(1)}%`};}),{total:global});
       };
     }
     const rankP=rankPeriods();
