@@ -977,7 +977,141 @@ function swarmPlot(spec, x0, y0, w) {
   return { height: bottom + 56 - y0, svg, hover };
 }
 
-const PLOTS = { swarm: swarmPlot, grid: gridPlot, 'rank-table': rankTablePlot, 'rank-grid': rankGridPlot, lines: linePlot, bar: columnPlot, mixed: columnPlot, 'stacked-v': columnPlot, grouped: columnPlot, hbar: hbarPlot, 'stacked-h': hbarPlot };
+// Changes by country: each country's value in two periods (spec.changeRows: [{label, a, b}]), shown
+// as arrows from the first period to the second in an Increased and a Decreased panel, as net change
+// bars (gains right, losses left), or as a before-and-after scatter where countries above the
+// diagonal grew. Figure options pick how many countries (topN), the ranking (change or percentage
+// change, the latter only for countries at least spec.pctMin in the first period) and the scale.
+export const CHANGE_COLOURS = { up: '#A93841', down: '#016B83', flat: '#9AABAF' };
+function changeSet(spec) {
+  const rows = (spec.changeRows || []).map((r, i) => ({ ...r, i, change: r.b - r.a, pct: r.a > 0 ? (r.b - r.a) / r.a : null }));
+  const byPct = spec.rankBy === 'pct', key = (r) => (byPct ? r.pct : r.change);
+  const pool = byPct ? rows.filter((r) => r.pct != null && r.a >= (spec.pctMin || 0)) : rows;
+  const n = spec.topN === 'all' ? Infinity : Number(spec.topN) || 15;
+  const up = pool.filter((r) => r.change > 0).sort((x, y) => key(y) - key(x) || y.b - x.b);
+  const down = pool.filter((r) => r.change < 0).sort((x, y) => key(x) - key(y) || y.a - x.a);
+  // Nothing to show: either no country changed, or (percentage ranking) none that changed started at
+  // or above the minimum.
+  const changed = rows.some((r) => r.change !== 0);
+  const empty = !changed ? 'No country changed between these periods.'
+    : `No country that changed had at least ${smallValue(spec.pctMin || 0)}${spec.unit ? ` ${spec.unit}` : ''} in ${spec.periods?.[0] || 'the first period'}, the minimum for ranking by percentage change.`;
+  return { rows, up, down, n, byPct, left: rows.length - pool.length, empty };
+}
+// A value axis from x1 to x2: linear from zero, or log in whole decades (zeros sit at its start).
+function changeScale(values, log, x1, x2) {
+  if (log) {
+    const pos = values.filter((v) => v > 0);
+    let lo = 10 ** Math.floor(Math.log10(pos.length ? Math.min(...pos) : 1)), hi = 10 ** Math.ceil(Math.log10(pos.length ? Math.max(...pos) : 10));
+    if (hi <= lo) hi = lo * 10;
+    // Zeros (a country with none in one period) get their own "0" position before the first decade.
+    const zero = values.some((v) => v <= 0), z = zero ? Math.min(28, Math.abs(x2 - x1) / 8) * Math.sign(x2 - x1) : 0, a = x1 + z;
+    const L = Math.log10(lo), H = Math.log10(hi), ticks = zero ? [0] : [];
+    for (let p = L; p <= H + 1e-9; p++) ticks.push(10 ** p);
+    return { f: (v) => (v <= 0 ? x1 : a + ((Math.log10(Math.max(v, lo)) - L) / (H - L)) * (x2 - a)), ticks, lo, log: true, zero };
+  }
+  const t = niceTicks(0, Math.max(...values, 0) || 1, 4), top = t.ticks.at(-1);
+  return { f: (v) => x1 + (Math.max(v, 0) / top) * (x2 - x1), ticks: t.ticks, lo: 0 };
+}
+const pctText = (r) => { if (r.pct == null) return 'new'; const a = Math.abs(r.pct) * 100; return `${r.pct > 0 ? '+' : r.pct < 0 ? '−' : ''}${a < 10 ? a.toFixed(1) : Math.round(a)}%`; };
+// Small amounts keep enough decimals to show (0.03 GW, not 0 GW); axis ticks below 1 likewise (0.01, 0.1).
+const smallValue = (v) => { const a = Math.abs(v); return formatValue(v, a === 0 || a >= 1 ? undefined : a >= 0.1 ? 1 : 2); };
+const tickValue = (t) => (t > 0 && t < 1 ? formatValue(t, Math.ceil(-Math.log10(t) - 1e-9)) : formatValue(t));
+function changeLabel(spec, r) { return `${r.change > 0 ? '+' : r.change < 0 ? '−' : ''}${smallValue(Math.abs(r.change))}${spec.unit ? ` ${spec.unit}` : ''} (${pctText(r)})`; }
+function changeAxis(sc, x1, x2, y, yTop, spec) {
+  return sc.ticks.map((t) => `<line x1="${r1(sc.f(t))}" x2="${r1(sc.f(t))}" y1="${r1(yTop)}" y2="${r1(y)}" stroke="#E4EAEC" stroke-width="1"/><text class="t-axis" x="${r1(sc.f(t))}" y="${r1(y + 20)}" text-anchor="middle">${esc(tickValue(t))}</text>`).join('');
+}
+function changePlot(spec, x0, y0, w) {
+  const set = changeSet(spec), view = spec.changeView || 'arrows', unitText = spec.unit ? ` ${spec.unit}` : '';
+  const regions = [], index = [], bands = [];
+  const hoverOf = () => ({ regions, rowIndex: (i) => index[i], band: (i) => bands[i] });
+  const moreText = (list, shown, verb) => { const rest = list.slice(shown.length); if (!rest.length) return ''; const sum = rest.reduce((t, r) => t + r.change, 0);
+    return `${rest.length} more ${rest.length === 1 ? 'country' : 'countries'} ${verb}, ${sum > 0 ? '+' : '−'}${smallValue(Math.abs(sum))}${unitText} in all`; };
+  if (view === 'scatter') {
+    const pts = set.rows, log = spec.scale !== 'linear', side = Math.min(w - 90, 640), left = x0 + 74, top = y0 + 10, right = left + side, bottom = top + side;
+    const all = pts.flatMap((r) => [r.a, r.b]), sx = changeScale(all, log, left, right), sy = changeScale(all, log, bottom, top);
+    const fmtV = tickValue;
+    let svg = sx.ticks.map((t) => `<line x1="${r1(sx.f(t))}" x2="${r1(sx.f(t))}" y1="${top}" y2="${bottom}" stroke="#E4EAEC"/><text class="t-axis" x="${r1(sx.f(t))}" y="${bottom + 20}" text-anchor="middle">${esc(fmtV(t))}</text>`).join('')
+      + sy.ticks.map((t) => `<line x1="${left}" x2="${right}" y1="${r1(sy.f(t))}" y2="${r1(sy.f(t))}" stroke="#E4EAEC"/><text class="t-axis" x="${left - 8}" y="${r1(sy.f(t) + 5)}" text-anchor="end">${esc(fmtV(t))}</text>`).join('');
+    const d0 = log ? sx.lo : 0, d1 = sx.ticks.at(-1); // zeros sit off the diagonal, on the axes
+    svg += `<line x1="${r1(sx.f(d0))}" y1="${r1(sy.f(d0))}" x2="${r1(sx.f(d1))}" y2="${r1(sy.f(d1))}" stroke="#6E8C91" stroke-width="1.5" stroke-dasharray="6 4"/>`
+      + `<text class="t-axis" x="${left + 10}" y="${top + 20}" style="font-size:14px;fill:${CHANGE_COLOURS.up}">Above the line: increased</text>`
+      + `<text class="t-axis" x="${right - 10}" y="${bottom - 12}" text-anchor="end" style="font-size:14px;fill:${CHANGE_COLOURS.down}">Below: decreased</text>`
+      + `<text class="t-axis-title" x="${r1((left + right) / 2)}" y="${bottom + 44}" text-anchor="middle">${esc(spec.periods?.[0] || '')}${esc(unitText)}${log ? ' (log scale)' : ''}</text>`
+      + `<text class="t-axis-title" transform="translate(${x0 + 14},${r1((top + bottom) / 2)}) rotate(-90)" text-anchor="middle">${esc(spec.periods?.[1] || '')}${esc(unitText)}</text>`;
+    // Largest changes first are named; smaller points are drawn first so the named ones sit on top.
+    const named = new Set([...set.up.slice(0, 6), ...set.down.slice(0, 6)].map((r) => r.i)), boxes = [];
+    [...pts].sort((a, b) => Math.abs(a.change) - Math.abs(b.change)).forEach((r) => {
+      const cx = r1(sx.f(r.a)), cy = r1(sy.f(r.b)), c = r.change > 0 ? CHANGE_COLOURS.up : r.change < 0 ? CHANGE_COLOURS.down : CHANGE_COLOURS.flat;
+      const hollow = log && (r.a <= 0 || r.b <= 0);
+      svg += `<circle cx="${cx}" cy="${cy}" r="5" fill="${hollow ? '#fff' : c}" fill-opacity="${hollow ? 1 : 0.85}" stroke="${hollow ? c : '#fff'}" stroke-width="${hollow ? 2 : 1}"/>`;
+      regions.push({ x: cx - 7, y: cy - 7, w: 14, h: 14 }); index.push(r.i); bands.push({ x: cx - 7, y: cy - 7, w: 14, h: 14 });
+      if (named.has(r.i)) {
+        const tw = textWidth(r.label, 14, 600), bx = cx + 8 + tw > right ? cx - 8 - tw : cx + 8, box = { x1: bx - 2, x2: bx + tw + 2, y1: cy - 12, y2: cy + 4 };
+        if (!boxes.some((b) => b.x1 < box.x2 && box.x1 < b.x2 && b.y1 < box.y2 && box.y1 < b.y2)) { boxes.push(box); svg += `<text class="t-value" x="${bx}" y="${cy + 1}" style="font-size:14px;font-weight:600;paint-order:stroke;stroke:#fff;stroke-width:3px">${esc(r.label)}</text>`; }
+      }
+    });
+    const hv = hoverOf();
+    return { height: side + 60, svg, hover: { ...hv, band: undefined, ring: (i) => ({ x: regions[i].x + 7, y: regions[i].y + 7, r: 8 }) } };
+  }
+  if (view === 'bars') {
+    // Net change bars: the largest increases above the largest decreases, gains right of zero.
+    const ups = set.up.slice(0, set.n), downs = set.down.slice(0, set.n), list = [...ups, ...downs], rowH = 28, gap = downs.length && ups.length ? 34 : 0, head = 26;
+    const labelW = Math.min(190, Math.max(...list.map((r) => textWidth(r.label, 16)), 60) + 14), lab = (r) => changeLabel(spec, r);
+    const posW = Math.max(0, ...ups.map((r) => textWidth(lab(r), 15, 600))) + 10, negW = Math.max(0, ...downs.map((r) => textWidth(lab(r), 15, 600))) + 10;
+    const maxUp = Math.max(0, ...ups.map((r) => r.change)), maxDown = Math.max(0, ...downs.map((r) => -r.change)), span = (maxUp + maxDown) || 1;
+    const pw = Math.max(120, w - labelW - posW - negW), left = x0 + labelW + negW, zero = left + (maxDown / span) * pw;
+    let y = y0, svg = '';
+    const group = (title, items, colour, list) => {
+      if (!items.length) return;
+      svg += `<text class="t-label" x="${x0}" y="${r1(y + 18)}" style="font-family:'${HEAD}',sans-serif;font-size:16px;font-weight:700">${esc(title)}</text>`; y += head;
+      items.forEach((r) => {
+        const cy = y + rowH / 2, bw = (Math.abs(r.change) / span) * pw, bx = r.change > 0 ? zero : zero - bw;
+        svg += `<text class="t-axis" x="${r1(x0 + labelW - 10)}" y="${r1(cy + 5)}" text-anchor="end">${esc(truncate(r.label, 16, 400, BODY, labelW - 14))}</text>`
+          + `<rect x="${r1(bx)}" y="${r1(cy - 9)}" width="${r1(Math.max(bw, 1))}" height="18" fill="${colour}"/>`
+          + `<text class="t-label" data-v="1" x="${r1(r.change > 0 ? bx + bw + 6 : bx - 6)}" y="${r1(cy + 5)}" text-anchor="${r.change > 0 ? 'start' : 'end'}" style="font-size:15px">${esc(lab(r))}</text>`;
+        regions.push({ x: x0, y, w, h: rowH }); index.push(r.i); bands.push({ x: x0, y, w, h: rowH }); y += rowH;
+      });
+      const more = moreText(list, items, colour === CHANGE_COLOURS.up ? 'increased' : 'decreased');
+      if (more) { svg += `<text class="t-axis" x="${r1(x0 + labelW)}" y="${r1(y + 16)}" style="font-size:14px;fill:#3A4A50">${esc(more)}</text>`; y += 24; }
+    };
+    const y1 = y0;
+    group(set.byPct ? 'Largest increases (percentage)' : 'Largest increases', ups, CHANGE_COLOURS.up, set.up);
+    if (gap) y += gap - head + 8;
+    group(set.byPct ? 'Largest decreases (percentage)' : 'Largest decreases', downs, CHANGE_COLOURS.down, set.down);
+    svg += `<line class="axis-zero" x1="${r1(zero)}" x2="${r1(zero)}" y1="${y1 + head}" y2="${r1(y)}"/>`;
+    if (!list.length) svg += `<text class="t-axis" x="${x0}" y="${y0 + 24}">${esc(set.empty)}</text>`;
+    return { height: Math.max(40, y - y0 + 6), svg, hover: hoverOf() };
+  }
+  // Arrows: two panels side by side (stacked when narrow), each on its own scale.
+  const cols = w >= 900 ? 2 : 1, gapX = 48, cw = cols === 2 ? (w - gapX) / 2 : w, log = spec.scale !== 'linear', rowH = 28, head = 30;
+  const panels = [['Increased', set.up, CHANGE_COLOURS.up, 'increased'], ['Decreased', set.down, CHANGE_COLOURS.down, 'decreased']].filter(([, list]) => list.length);
+  let svg = '', maxH = 0, yRow = y0;
+  if (!panels.length) svg += `<text class="t-axis" x="${x0}" y="${y0 + 24}">${esc(set.empty)}</text>`;
+  panels.forEach(([title, list, colour, verb], k) => {
+    const shown = list.slice(0, set.n), px = cols === 2 ? x0 + k * (cw + gapX) : x0, py = cols === 2 ? y0 : yRow;
+    const labelW = Math.min(170, Math.max(...shown.map((r) => textWidth(r.label, 16)), 60) + 14), valW = Math.max(...shown.map((r) => textWidth(changeLabel(spec, r), 15, 600))) + 14;
+    const x1 = px + labelW, x2 = px + cw - valW, sc = changeScale(shown.flatMap((r) => [r.a, r.b]), log, x1 + 6, x2 - 6);
+    const plotTop = py + head, plotBottom = plotTop + shown.length * rowH;
+    svg += `<text class="t-label" x="${px}" y="${py + 18}" style="font-family:'${HEAD}',sans-serif;font-size:16px;font-weight:700">${esc(`${title} (${list.length.toLocaleString('en-US')} ${list.length === 1 ? 'country' : 'countries'})`)}</text>`
+      + changeAxis(sc, x1, x2, plotBottom, plotTop, spec);
+    shown.forEach((r, j) => {
+      const cy = plotTop + j * rowH + rowH / 2, xa = r1(sc.f(r.a)), xb = r1(sc.f(r.b)), dir = xb >= xa ? 1 : -1, long = Math.abs(xb - xa) > 9;
+      svg += `<text class="t-axis" x="${r1(x1 - 10)}" y="${r1(cy + 5)}" text-anchor="end">${esc(truncate(r.label, 16, 400, BODY, labelW - 14))}</text>`
+        + (long ? `<line x1="${xa}" x2="${r1(xb - dir * 7)}" y1="${r1(cy)}" y2="${r1(cy)}" stroke="${colour}" stroke-width="2.5"/>` : '')
+        + `<circle cx="${xa}" cy="${r1(cy)}" r="4" fill="#fff" stroke="${CHANGE_COLOURS.flat}" stroke-width="2"/>`
+        + `<path d="M${xb},${r1(cy)} L${r1(xb - dir * 9)},${r1(cy - 5.5)} L${r1(xb - dir * 9)},${r1(cy + 5.5)} Z" fill="${colour}"/>`
+        + `<text class="t-label" data-v="1" x="${r1(x2 + 8)}" y="${r1(cy + 5)}" style="font-size:15px">${esc(changeLabel(spec, r))}</text>`;
+      regions.push({ x: px, y: cy - rowH / 2, w: cw, h: rowH }); index.push(r.i); bands.push({ x: px, y: cy - rowH / 2, w: cw, h: rowH });
+    });
+    const more = moreText(list, shown, verb);
+    const h = head + shown.length * rowH + 30 + (more ? 22 : 0);
+    if (more) svg += `<text class="t-axis" x="${r1(x1)}" y="${r1(plotBottom + 44)}" style="font-size:14px;fill:#3A4A50">${esc(more)}</text>`;
+    maxH = cols === 2 ? Math.max(maxH, h) : maxH + h + (k ? 18 : 0); yRow += h + 18;
+  });
+  return { height: Math.max(40, maxH + 8), svg, hover: hoverOf() };
+}
+
+const PLOTS = { 'country-change': changePlot, swarm: swarmPlot, grid: gridPlot, 'rank-table': rankTablePlot, 'rank-grid': rankGridPlot, lines: linePlot, bar: columnPlot, mixed: columnPlot, 'stacked-v': columnPlot, grouped: columnPlot, hbar: hbarPlot, 'stacked-h': hbarPlot };
 
 // ---------- figure frame ----------
 
@@ -1407,6 +1541,10 @@ function applyFigureOptions(spec) {
     spec = { ...spec, rows: collapseAges(spec.rows, from), ...(spec.panels ? { panels: spec.panels.map((p) => ({ ...p, rows: collapseAges(p.rows, from) })) } : {}) };
   }
   const s = { ...spec, noTotals: !!spec.noTotals || !!o.hideTotals, paris: o.paris ?? !!spec.parisDefault, hideLegend: !!o.hideLegend, hideTitle: !!o.hideTitle, hideSubtitle: !!o.hideSubtitle, noValues: !!o.hideAll, showValues: !!o.values && !o.hideAll, valueWhich: o.which || 'auto', stackLabels: o.stackLabels || 'totals', highlightLatest: !!o.highlight && !o.partial && !!spec.timeSeries, partialLatest: !!o.partial && !!spec.timeSeries, axisPrefs: axisPrefs.get(spec.editKey) || {}, valueFormat: valueFormats.get(spec.editKey) || {} };
+  // A figure's own choices (spec.optionSelects: [{ key, label, choices, value }]) land on the spec.
+  (spec.optionSelects || []).forEach((d) => { s[d.key] = o[d.key] ?? d.value; });
+  // A source note that follows those choices, so a downloaded figure describes itself.
+  if (spec.sourceWith) s.source = spec.sourceWith(s);
   if (o.hideHollow) { s.hollow = undefined; if (spec.hollowSource) s.source = spec.hollowSource; }
   // Retirements are shown as positive by default whatever sign the data carries; the toggle
   // draws them below zero.
@@ -1466,7 +1604,8 @@ function figureControls(spec, prepared, figSvg = '') {
       + (cc.preset || Object.keys(cc.overrides || {}).length ? '<button type="button" class="chart-colour-reset">Reset colours</button>' : '') + '</div>';
   }
   const logoSel = `<label class="chart-check chart-select">Logo colour <select data-logo-colour>${LOGO_COLOURS.map(([c, t]) => `<option value="${c}"${c === logoColour ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`;
-  return { menu: remSel + ageSel + flagSel + html + colourHtml + logoSel, restore };
+  const ownSel = (spec.optionSelects || []).map((d) => select(d.key, esc(d.label), d.choices, String(o[d.key] ?? d.value))).join('');
+  return { menu: ownSel + remSel + ageSel + flagSel + html + colourHtml + logoSel, restore };
 }
 
 // Automatic text and layout for a view, before any text the user typed.

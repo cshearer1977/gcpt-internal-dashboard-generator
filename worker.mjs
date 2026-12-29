@@ -828,14 +828,22 @@ elif view=='country_compare':
     p['Net change']=p[p2]-p[period]
     series_metric_name=metric_name;series_unit={'capacity_mw':'MW','units':'units','power_stations':'power stations'}[metric]
     if metric=='capacity_mw' and q.get('capacity_unit','mw')=='gw':
-        for c in [period,p2,'Net change']:p[c]=p[c]/1000
+        for c in dict.fromkeys([period,p2,'Net change']):p[c]=p[c]/1000 # the same period twice is one column, scaled once
         series_metric_name='Capacity (GW)';series_unit='GW'
-    first=float(p[period].sum());latest=float(p[p2].sum());net=latest-first;percent=net/first if first else 0
+    first=float(p[period].sum());latest=float(p[p2].sum());net=latest-first
+    # From nothing, a percentage means nothing: the card says New (or a dash when both are zero).
+    percent_text=f'{net/first:.1%}' if first else ('New' if latest>0 else '—')
     increased=int((p['Net change']>0).sum());decreased=int((p['Net change']<0).sum());unchanged=int((p['Net change']==0).sum())
     p=p.sort_values('Net change',ascending=False)
-    result['cards']=[card(f'{period} ({series_unit})',fmt(first)),card(f'{p2} ({series_unit})',fmt(latest)),card(f'Net change ({series_unit})',fmt(net)),card('Percent change',f'{percent:.1%}')]
-    result['chartType']='country-summary';result['chart']=[{'label':'Increased','value':increased,'kind':'increased'},{'label':'Decreased','value':decreased,'kind':'decreased'},{'label':'No change','value':unchanged,'kind':'unchanged'}]
-    result['columns']=[{'key':'country','label':'Country'},{'key':period,'label':period,'numeric':True},{'key':p2,'label':p2,'numeric':True},{'key':'Net change','label':'Net change','numeric':True}];result['rows']=records(p)
+    # Each country's value in both periods for the arrow, bar and scatter views; the counts of countries
+    # that went up, down or stayed the same are cards.
+    p['Percent change']=[(b-a)/a*100 if a else None for a,b in zip(p[period],p[p2])]
+    result['cards']=[card(f'{period} ({series_unit})',fmt(first)),card(f'{p2} ({series_unit})',fmt(latest)),card(f'Net change ({series_unit})',fmt(net)),card('Percent change',percent_text),
+                     card('Countries · increased / decreased / unchanged',f'{increased:,} / {decreased:,} / {unchanged:,}')]
+    live=p[(p[period]!=0)|(p[p2]!=0)]
+    result['chartType']='country-change';result['chart']=[{'label':r['country'],'a':float(r[period]),'b':float(r[p2])} for _,r in live.iterrows()]
+    result['changePeriods']=[period,p2];result['changeUnit']=series_unit
+    result['columns']=[{'key':'country','label':'Country'}]+[{'key':c,'label':c,'numeric':True} for c in dict.fromkeys([period,p2])]+[{'key':'Net change','label':'Net change','numeric':True},{'key':'Percent change','label':'Percent change (%)','numeric':True}];result['rows']=records(p.loc[:,~p.columns.duplicated()])
 elif view=='status_rank':
     status=q['status'];p2=q['period2'];capacity_unit=q.get('capacity_unit','mw');within=q.get('within') or 'Global';pool=countries_in(within);sub_country=within[4:] if within.startswith('sub:') else '';area=sub_country or within
     def ranking(selected_period,prefix):
