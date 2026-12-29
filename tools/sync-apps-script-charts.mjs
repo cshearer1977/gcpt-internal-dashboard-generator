@@ -126,6 +126,24 @@ assets.workerSource = assets.workerSource.slice(0, replaceCoverageStart) + cover
   assets.workerSource = ws.slice(0, ha) + worker.slice(a, b) + ws.slice(hb);
 }
 
+// Rest of world (figure Options): the release's own aggregates are kept as _agg_base, and every
+// query starts from them before adding Global minus the regions shown.
+{
+  const load = "agg=pd.read_csv(out/'dashboard_aggregates.csv', dtype={'period':str})\n";
+  const keep = worker.slice(worker.indexOf(load) + load.length, worker.indexOf('\n', worker.indexOf(load) + load.length) + 1);
+  if (!keep.startsWith('_agg_base=agg')) throw new Error('Could not find the _agg_base line in worker.mjs.');
+  let ws = assets.workerSource;
+  const at = ws.indexOf(load);
+  if (at < 0) throw new Error('Could not find the hosted aggregates load.');
+  const after = at + load.length;
+  if (ws.startsWith('_agg_base=agg', after)) ws = ws.slice(0, after) + ws.slice(ws.indexOf('\n', after) + 1);
+  ws = ws.slice(0, after) + keep + ws.slice(after);
+  const start = "result={'cards':[],'chart':[],'columns':[],'rows':[]}\n", end = "if view=='overview':";
+  const a = worker.indexOf(start), b = worker.indexOf(end, a), ha = ws.indexOf(start), hb = ws.indexOf(end, ha);
+  if ([a, b, ha, hb].some((i) => i < 0)) throw new Error('Could not find the query prologue (Rest of world).');
+  assets.workerSource = ws.slice(0, ha) + worker.slice(a, b) + ws.slice(hb);
+}
+
 // Plant age profile: the hosted worker runs the same block as worker.mjs (technology or retirement plan).
 {
   const as = worker.indexOf("elif view=='age':"), ae = worker.indexOf("elif view in ['status_all','changes_all']:", as);
@@ -344,7 +362,7 @@ html = html.replace(
   '<script type="module">',
   `<script type="module">\n/* BEGIN GENERATED CHART JS */\n${chartJs}\n/* END GENERATED CHART JS */`,
 );
-html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.29.7');
+html = html.replace(/Release 2026\.12\.[\d.]+/g, 'Release 2026.12.29.8');
 
 // The hosted copy's own app code and worker use the renamed combined statuses too.
 html = html.replaceAll('All proposed', 'Pre-construction').replaceAll('All development', 'Active pipeline');

@@ -1,5 +1,5 @@
-import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.7';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.7';
+import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.8';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.8';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -100,7 +100,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261229.7',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261229.8',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -271,6 +271,7 @@ const ACTIVITY_DEFAULT=['Newly proposed','Re-proposed','Permitted','Started cons
 let activityCats=null; // null = the default eight
 // A shared figure opened from a snapshot link (internal site), and the data behind the last figure drawn.
 let figureSnapshot=null,lastDraw=null;
+const restOfWorld={}; // view -> Rest of world shown (figure Options)
 let activityOrdered=false; // the changes were dragged into a custom order (the chart keeps it)
 setStatusRank(schemeRank);
 const escText=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -357,7 +358,7 @@ async function renderView(){
   if(!metadata)return;if(activeView==='commitments')syncCommitFilters();
   if(COUNTRY_VIEWS.includes(activeView)&&!(countryPicks[activeView]||[]).length){++latestRender;lastViewData=null;$('#download-view').disabled=true;$('#summary-cards').replaceChildren();$('#table-panel').replaceChildren();$('#chart-panel').hidden=false;$('#chart-panel').innerHTML=`<div class="empty-state">Choose at least one ${activeView==='changes_all'?'change':'status'}.</div>`;return;}
   if(activeView==='activity'&&activityCats&&!activityCats.length){++latestRender;lastViewData=null;$('#download-view').disabled=true;$('#summary-cards').replaceChildren();$('#table-panel').replaceChildren();$('#chart-panel').hidden=false;$('#chart-panel').innerHTML='<div class="empty-state">Choose at least one change in Changes.</div>';return;}
-  const token=++latestRender;const params={...(activeView==='summary'?summaryParams():{}),...(activeView==='public'?publicParams():{}),view:activeView,geography:['additions_retirements','operating_history','planned_retirements','age'].includes(activeView)?selectedGeographies()[0]:$('#filter-geography').value,geographies:['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],util_show:$('#filter-util-show').value,retire_show:$('#filter-retire-show').value,age_split:$('#filter-age-split').value,country:$('#filter-country').value,permit_scope:$('#filter-permit-scope').value,permit_show:$('#filter-permit-show').value,permit_layout:$('#filter-permit-layout').value,permit_by:$('#filter-permit-by').value,activity_categories:activityCats||undefined,statuses:COUNTRY_VIEWS.includes(activeView)?countryPicks[activeView]:undefined,commit_show:$('#filter-commit-show').value,count_us_phaseout:$('#filter-commit-us').checked,include_construction:$('#filter-commit-construction').checked,commit_other:!$('#commit-other-filter-wrap').hidden&&$('#filter-commit-other').checked,measures:chosenMeasures(),metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,within:$('#filter-within').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
+  const token=++latestRender;const params={...(activeView==='summary'?summaryParams():{}),...(activeView==='public'?publicParams():{}),view:activeView,geography:['additions_retirements','operating_history','planned_retirements','age'].includes(activeView)?selectedGeographies()[0]:$('#filter-geography').value,geographies:['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],util_show:$('#filter-util-show').value,retire_show:$('#filter-retire-show').value,age_split:$('#filter-age-split').value,country:$('#filter-country').value,permit_scope:$('#filter-permit-scope').value,permit_show:$('#filter-permit-show').value,permit_layout:$('#filter-permit-layout').value,permit_by:$('#filter-permit-by').value,rest_of_world:!!restOfWorld[activeView],activity_categories:activityCats||undefined,statuses:COUNTRY_VIEWS.includes(activeView)?countryPicks[activeView]:undefined,commit_show:$('#filter-commit-show').value,count_us_phaseout:$('#filter-commit-us').checked,include_construction:$('#filter-commit-construction').checked,commit_other:!$('#commit-other-filter-wrap').hidden&&$('#filter-commit-other').checked,measures:chosenMeasures(),metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,within:$('#filter-within').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
   // Shared figure (snapshot link): the figure's own data, saved with the link, draws it without the
   // calculation engine. Any change that needs new numbers loads the full dashboard instead.
   if(figureSnapshot){if(!figureSnapshot.ready)return;const key=JSON.stringify(params);
@@ -848,6 +849,15 @@ function chartSpec(data){
     const src=n=>`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${n?`. ${n}`:''}`;
     const u=ageUnitSpec(data.ageUnits,place==='Global'?'the world':place,now,{filename:spec.filename,editKey:`${view}:units`},src,`${statusText} units`);
     return {...u,title:place==='Global'?'Coal units worldwide by age and technology':u.title};}
+  // Rest of world (figure Options): on region views whose figures add up, whenever a region other than
+  // Global is shown. The worker adds Global minus the regions shown as one more region.
+  if(['half_totals','status_changes','status_today','operating_history','additions_retirements','planned_retirements'].includes(view)&&!(view==='planned_retirements'&&$('#filter-retire-show')?.value!=='yearly')
+    &&!['statuses','plantTypes'].includes(data.compare?.mode)&&(selectedGeographies().some(g=>g!=='Global')||data.restOfWorld)){
+    spec.optionSelects=[...(spec.optionSelects||[]),{key:'restOfWorld',label:'Rest of world',choices:[['off','Hide'],['on','Show']],value:restOfWorld[view]?'on':'off',onChange:v=>{restOfWorld[view]=v==='on';renderView();}}];
+    if(data.restOfWorld==='added')note+=` Rest of world is Global minus ${listJoin(data.restMinus||selectedGeographies().filter(g=>g!=='Global'))}.`;
+    if(data.restOfWorld==='overlap')note+=' Rest of world can’t be shown: some of the regions shown partly overlap.';
+    if(data.restOfWorld==='stations')note+=` Rest of world can’t count power stations here: ${formatValue(data.restSplit)} ${data.restSplit===1?'station has':'stations have'} units both inside and outside the regions shown.`;
+  }
   spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${note.trim()?`. ${note.trim()}`:''}`;
   if(type==='operating-history'){spec.editKey=view;return spec;}
   if(type==='remaining'){spec.editKey=`${view}:remaining:${data.remainShare?'share':'capacity'}:${series.length>1?'many':'one'}`;return spec;}
@@ -885,7 +895,7 @@ function captureFigure(){
     selects:Object.fromEntries([...document.querySelectorAll('.filter-bar select[id]')].map(s=>[s.id,s.value])),
     checks:Object.fromEntries([...document.querySelectorAll('.filter-bar input[type=checkbox][id]')].map(i=>[i.id,i.checked])),
     places:selectedGeographies(),placesDragged:placeOrderDragged(),compare:getCompareState(view),
-    activity:activityCats,activityOrdered,countryPicks:countryPicks[view]??null,charts:exportFigureState(view)};
+    activity:activityCats,activityOrdered,countryPicks:countryPicks[view]??null,restOfWorld:!!restOfWorld[view],charts:exportFigureState(view)};
 }
 async function applyFigure(state){
   if(!state||state.v!==1||!views.some(([id])=>id===state.view))return false;
@@ -896,6 +906,7 @@ async function applyFigure(state){
   if(state.places?.length){viewGeographyState[view]=state.places;viewPlaceDragged[view]=!!state.placesDragged;}
   setCompareState(view,state.compare);
   activityCats=state.activity??null;activityOrdered=!!state.activityOrdered;if(state.countryPicks)countryPicks[view]=state.countryPicks;
+  restOfWorld[view]=!!state.restOfWorld; // Rest of world (figure Options) is kept by the page, so the link carries it
   importFigureState(state.charts,view);
   $('#chart-panel')._chart=null; // so the shared title and legend edits are not cleared as the page changes
   setView(view);

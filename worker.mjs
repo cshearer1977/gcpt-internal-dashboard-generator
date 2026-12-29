@@ -83,6 +83,7 @@ from pathlib import Path
 out=Path('/work/output')
 summary=json.loads((out/'run_summary.json').read_text())
 agg=pd.read_csv(out/'dashboard_aggregates.csv', dtype={'period':str})
+_agg_base=agg # each query starts from the release's own aggregates (Rest of world adds rows for one query)
 rank=pd.read_csv(out/'status_rank_data.csv', dtype={'period':str})
 # Releases built before the rename use the old names for the two combined statuses.
 _renamed={'All '+'proposed':'Pre-construction','All '+'development':'Active pipeline'}
@@ -192,6 +193,32 @@ def fmt(value):
 def selected(analysis):
     return agg[(agg.analysis==analysis)&(agg.geography==geo)&(agg.metric==metric)&(agg.plant_type==pt)]
 result={'cards':[],'chart':[],'columns':[],'rows':[]}
+agg=_agg_base
+# Rest of world (figure Options): Global minus the regions shown, as one more region. The regions are
+# checked by their units: one inside another (China in Asia) is subtracted once, through the larger;
+# two that partly overlap (Asia and BRICS) can't be, and the chart says so.
+if q.get('rest_of_world') and view in {'half_totals','status_changes','status_today','operating_history','additions_retirements','planned_retirements'} and q.get('geographies'):
+    _sel=[g for g in q['geographies'] if g!='Global' and g in geography_members]
+    if _sel:
+        _S={g:set(geography_members[g]) for g in _sel}
+        _top=[g for k,g in enumerate(_sel) if not any(o!=g and _S[g]<=_S[o] and (_S[g]!=_S[o] or _sel.index(o)<k) for o in _sel)]
+        _in=set().union(*(_S[g] for g in _top))
+        # Power stations are counted once each, so subtracting is exact only if no station has units
+        # both inside and outside the regions shown; otherwise Rest of world isn't drawn.
+        _split=0
+        if metric=='power_stations' and 'GEM location ID' in units.columns:
+            if '_atom_loc' not in globals() or globals().get('_atom_loc_src') is not units:
+                _al=units[['GEM unit/phase ID','GEM location ID']].dropna().astype(str).drop_duplicates('GEM unit/phase ID')
+                _atom_loc={_atoms[a]:l for a,l in zip(_al['GEM unit/phase ID'],_al['GEM location ID']) if a in _atoms};_atom_loc_src=units
+            _li={_atom_loc[a] for a in _in if a in _atom_loc};_lo={_atom_loc[a] for a in set(geography_members.get('Global',[]))-_in if a in _atom_loc}
+            _split=len(_li&_lo)
+        if any(_S[a]&_S[b] for i,a in enumerate(_top) for b in _top[i+1:]):result['restOfWorld']='overlap'
+        elif _split:result['restOfWorld']='stations';result['restSplit']=_split
+        else:
+            _k=['analysis','metric','plant_type','category','period']
+            _r=agg[agg.geography=='Global'].groupby(_k,dropna=False).value.sum().sub(agg[agg.geography.isin(_top)].groupby(_k,dropna=False).value.sum(),fill_value=0).reset_index()
+            _r['geography']='Rest of world';agg=pd.concat([agg,_r[agg.columns]],ignore_index=True)
+            q['geographies']=list(q['geographies'])+['Rest of world'];result['restOfWorld']='added';result['restMinus']=_top
 if view=='overview':
     # What's in this release: global capacity by status now and at the previous release, the period's
     # status changes for the world, China and India, and the countries that moved most. The build

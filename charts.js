@@ -1693,7 +1693,7 @@ function applyFigureOptions(spec) {
   }
   const s = { ...spec, noTotals: !!spec.noTotals || !!o.hideTotals, paris: o.paris ?? !!spec.parisDefault, hideLegend: !!o.hideLegend, hideTitle: !!o.hideTitle, hideSubtitle: !!o.hideSubtitle, noValues: !!o.hideAll, showValues: !!o.values && !o.hideAll, valueWhich: o.which || 'auto', stackLabels: o.stackLabels || 'totals', highlightLatest: !!o.highlight && !o.partial && !!spec.timeSeries, partialLatest: !!o.partial && !!spec.timeSeries, axisPrefs: axisPrefs.get(spec.editKey) || {}, valueFormat: valueFormats.get(spec.editKey) || {} };
   // A figure's own choices (spec.optionSelects: [{ key, label, choices, value }]) land on the spec.
-  (spec.optionSelects || []).forEach((d) => { s[d.key] = o[d.key] ?? d.value; });
+  (spec.optionSelects || []).forEach((d) => { s[d.key] = d.onChange ? d.value : o[d.key] ?? d.value; });
   // A source note that follows those choices, so a downloaded figure describes itself.
   if (spec.sourceWith) s.source = spec.sourceWith(s);
   const cutAny = () => { if (!s.rows?.length || !['stacked-h', 'hbar'].includes(s.kind)) return true; const ss = s.activeSeries || s.series || [];
@@ -1758,7 +1758,7 @@ function figureControls(spec, prepared, figSvg = '') {
       + (cc.preset || Object.keys(cc.overrides || {}).length ? '<button type="button" class="chart-colour-reset">Reset colours</button>' : '') + '</div>';
   }
   const logoSel = `<label class="chart-check chart-select">Logo colour <select data-logo-colour>${LOGO_COLOURS.map(([c, t]) => `<option value="${c}"${c === logoColour ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`;
-  const ownSel = (spec.optionSelects || []).filter((d) => !d.kinds || d.kinds.includes(prepared.kind)).map((d) => select(d.key, esc(d.label), d.choices, String(o[d.key] ?? d.value))).join('');
+  const ownSel = (spec.optionSelects || []).filter((d) => !d.kinds || d.kinds.includes(prepared.kind)).map((d) => select(d.key, esc(d.label), d.choices, String(d.onChange ? d.value : o[d.key] ?? d.value))).join('');
   return { menu: ownSel + remSel + ageSel + flagSel + html + colourHtml + logoSel, restore };
 }
 
@@ -2098,6 +2098,9 @@ export function renderChart(panel, spec) {
     [...renderedPanels].forEach((p) => { if (!p.isConnected || !p._chart) renderedPanels.delete(p); else renderChart(p, p._chart.spec); });
   });
   panel.querySelectorAll('.chart-options select[data-option-select]').forEach((sel) => sel.addEventListener('change', () => {
+    // An option the page owns (e.g. Rest of world, which needs new data) goes to the page.
+    const own = (spec.optionSelects || []).find((d) => d.key === sel.dataset.optionSelect && d.onChange);
+    if (own) { own.onChange(sel.value); return; }
     const cur = figOpts(spec);
     figureOptions.set(spec.editKey, sel.dataset.optionSelect === 'which' && sel.value === 'none' ? { ...cur, values: false, hideAll: true, which: 'auto' } : { ...cur, [sel.dataset.optionSelect]: sel.value });
     renderChart(panel, spec);

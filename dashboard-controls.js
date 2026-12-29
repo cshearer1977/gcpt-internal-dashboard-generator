@@ -434,6 +434,7 @@ async function gridQuery(params, query, statuses, geos) {
   if (run.superseded) return null;
   const { results } = run, names = statuses.map(compareStatusName), first = results[0];
   const periods = first.chart || [];
+  geos = first.restOfWorld === 'added' ? [...geos, 'Rest of world'] : geos; // the worker's Global minus the regions shown
   const panels = geos.map((g) => ({
     title: g,
     rows: periods.map((row, i) => ({ label: row.label, unit: row.unit, values: Object.fromEntries(names.map((n, j) => [n, Number(results[j].chart?.[i]?.values?.[g]) || 0])) })),
@@ -472,6 +473,7 @@ async function plantGridQuery(params, query, status, geos) {
   if (failed) return failed;
   if (results.some((r) => !r)) return null;
   const first = results[0], periods = first.chart || [];
+  geos = first.restOfWorld === 'added' ? [...geos, 'Rest of world'] : geos; // the worker's Global minus the regions shown
   const panels = geos.map((g) => ({
     title: g,
     rows: periods.map((row, i) => ({ label: row.label, unit: row.unit, values: Object.fromEntries(types.map((t, j) => [t, Number(results[j].chart?.[i]?.values?.[g]) || 0])) })),
