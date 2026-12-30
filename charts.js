@@ -2507,18 +2507,60 @@ export function refreshRegionPicker(box) {
   renderRegionChips(box);
 }
 // The places currently chosen, as chips above the list: drag to reorder, × to remove.
+// Chips reorder by dragging: the drop can land on a chip or anywhere in the chip area (between chips,
+// past the last one, on the hint); the nearest gap in the nearest row takes it. The holder keeps the
+// current names and the chip being dragged, so a redraw during a drag can't lose the drop.
+function wirePlaceChipDrop(holder) {
+  if (holder._dropWired) return;
+  holder._dropWired = true;
+  const clear = () => holder.querySelectorAll('.drop-before,.drop-after').forEach((c) => c.classList.remove('drop-before', 'drop-after'));
+  const spot = (x, y) => {
+    const rects = [...holder.querySelectorAll('.region-chip')].filter((c) => c.dataset.chip !== holder._dragging).map((c) => [c, c.getBoundingClientRect()]);
+    if (!rects.length) return null;
+    // Group the chips into rows (wrapped chips share a top edge), pick the one row nearest the pointer
+    // (a tie goes to the upper row), then the gap within that row.
+    const rows = [];
+    rects.forEach((e) => { const row = rows.find((g) => Math.abs(g.top - e[1].top) < 4); if (row) row.items.push(e); else rows.push({ top: e[1].top, bottom: e[1].bottom, items: [e] }); });
+    rows.forEach((g) => { g.bottom = Math.max(...g.items.map(([, r]) => r.bottom)); });
+    rows.sort((a, b) => a.top - b.top);
+    const dist = (g) => (y < g.top ? g.top - y : y > g.bottom ? y - g.bottom : 0);
+    const row = rows.reduce((best, g) => (dist(g) < dist(best) ? g : best)).items.sort((a, b) => a[1].left - b[1].left);
+    const hit = row.find(([, r]) => x < r.left + r.width / 2);
+    return hit ? { chip: hit[0], after: false } : { chip: row.at(-1)[0], after: true };
+  };
+  holder.addEventListener('dragover', (e) => {
+    if (holder._dragging == null) return;
+    e.preventDefault();
+    const s = spot(e.clientX, e.clientY);
+    clear(); if (s) s.chip.classList.add(s.after ? 'drop-after' : 'drop-before');
+  });
+  holder.addEventListener('dragleave', (e) => { if (!holder.contains(e.relatedTarget)) clear(); });
+  holder.addEventListener('drop', (e) => {
+    if (holder._dragging == null) return;
+    e.preventDefault();
+    const dragged = holder._dragging, s = spot(e.clientX, e.clientY);
+    holder._dragging = null; clear();
+    if (!s) return;
+    const list = holder._names.filter((n) => n !== dragged);
+    list.splice(list.indexOf(s.chip.dataset.chip) + (s.after ? 1 : 0), 0, dragged);
+    if (list.join('\u0001') !== holder._names.join('\u0001')) holder._onOrder(list);
+  });
+}
 function renderRegionChips(box) {
   const holder = box.querySelector('.region-chips');
   if (!holder) return;
   const inputs = new Map([...box.querySelectorAll('.region-list input:checked')].map((i) => [i.value, i]));
   const names = orderPlaces([...inputs.keys()]);
-  let dragging = null;
   const several = names.length > 1;
+  holder._names = names;
+  holder._onOrder = (list) => { setPlaceOrder(list, true); box.dispatchEvent(new Event('change', { bubbles: true })); };
+  wirePlaceChipDrop(holder);
   holder.replaceChildren(...names.map((name) => {
     const chip = document.createElement('span');
     chip.className = `region-chip${several ? ' draggable' : ''}`;
     chip.draggable = several;
     chip.dataset.place = name;
+    chip.dataset.chip = name;
     chip.title = several ? 'Drag to reorder' : name;
     chip.innerHTML = `${esc(name)} <button type="button" class="region-chip-remove" title="Remove ${esc(name)}" aria-label="Remove ${esc(name)}">×</button>`;
     chip.querySelector('button').addEventListener('click', (e) => {
@@ -2527,25 +2569,8 @@ function renderRegionChips(box) {
       input.checked = false;
       input.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    chip.addEventListener('dragstart', (e) => { dragging = name; chip.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', name); });
-    chip.addEventListener('dragend', () => { chip.classList.remove('dragging'); holder.querySelectorAll('.drop-before,.drop-after').forEach((c) => c.classList.remove('drop-before', 'drop-after')); });
-    chip.addEventListener('dragover', (e) => {
-      if (!dragging || dragging === name) return;
-      e.preventDefault();
-      const r = chip.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
-      holder.querySelectorAll('.drop-before,.drop-after').forEach((c) => c.classList.remove('drop-before', 'drop-after'));
-      chip.classList.add(after ? 'drop-after' : 'drop-before');
-    });
-    chip.addEventListener('drop', (e) => {
-      e.preventDefault();
-      if (!dragging || dragging === name) return;
-      const r = chip.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
-      const list = names.filter((n) => n !== dragging);
-      list.splice(list.indexOf(name) + (after ? 1 : 0), 0, dragging);
-      setPlaceOrder(list, true);
-      dragging = null;
-      box.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    chip.addEventListener('dragstart', (e) => { holder._dragging = name; chip.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', name); });
+    chip.addEventListener('dragend', () => { holder._dragging = null; chip.classList.remove('dragging'); holder.querySelectorAll('.drop-before,.drop-after').forEach((c) => c.classList.remove('drop-before', 'drop-after')); });
     return chip;
   }));
   holder.hidden = !names.length;
