@@ -1,5 +1,5 @@
-import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.19';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.19';
+import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.20';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.20';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -103,7 +103,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261229.19',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261229.20',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -111,7 +111,7 @@ function ensureWorker(){
     if(msg.type==='gcptBuilt'){
       gcptQa=msg.qa;builtGcptFile=new File([msg.data],`Global-Coal-Plant-Tracker-${String(msg.qa?.release||$('#gcpt-release').value).replaceAll(' ','-')}.xlsx`,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
       progress.hidden=true;setup.hidden=false;showWorkflow('gcpt-result');
-      gcptQaCsv=msg.qaCsv||'';gcptQaXlsx=msg.qaXlsx||null;$('#download-gcpt-qa').textContent=gcptQaXlsx?'QA findings (Excel)':'QA findings (CSV)';gcptChangesCsv=msg.changesCsv||'';const count=msg.qa?.qa_count||0;$('#gcpt-result-summary').textContent=`${Number(msg.qa?.rows||0).toLocaleString()} units processed. ${count?`${count.toLocaleString()} findings to review across the checks below; they are in the QA download, not the release.`:'The export and the status history passed every check.'}`;showGcptChecks(msg.qa);// The QA workbook carries the findings and the added and removed units, so it shows when either is there;
+      gcptQaCsv=msg.qaCsv||'';gcptQaXlsx=msg.qaXlsx||null;$('#download-gcpt-qa').textContent=gcptQaXlsx?'Download QA findings':'Download QA findings (CSV)';gcptChangesCsv=msg.changesCsv||'';const count=msg.qa?.qa_count||0;$('#gcpt-result-summary').textContent=`${Number(msg.qa?.rows||0).toLocaleString()} units processed. ${count?`${count.toLocaleString()} findings to review across the checks below; they are in the QA download, not the release.`:'The export and the status history passed every check.'}`;showGcptChecks(msg.qa);// The QA workbook carries the findings and the added and removed units, so it shows when either is there;
       // without a workbook (CSV fallback), the unit list keeps its own CSV.
       const unitChanges=gcptChangesCsv.trim().split('\n').length>1;$('#download-gcpt-qa').hidden=!(count||(gcptQaXlsx&&unitChanges));$('#download-gcpt-changes').hidden=!(unitChanges&&!gcptQaXlsx);
       return;
