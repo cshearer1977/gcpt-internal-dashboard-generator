@@ -1,5 +1,5 @@
-import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.15';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.15';
+import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.19';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.19';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -103,7 +103,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261229.15',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261229.19',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -831,7 +831,7 @@ function chartSpec(data){
     const rankBy={key:'rankBy',label:'Rank by',choices:[['change','Change'],['pct','Percentage change']],value:'change'};
     // Scale: by default the change itself in capacity (arrows from zero; the scatter's change up and down);
     // the levels of both periods remain an option.
-    const scale=cv==='scatter'?{key:'scale',label:'Show',choices:[['change','Change against size'],['levels','Both periods (log scales)']],value:'change'}
+    const scale=cv==='scatter'?{key:'scale',label:'Show',choices:[['levels','Both periods (log scales)'],['change','Change against size']],value:'levels'}
       :{key:'scale',label:'Show',choices:[['levels','Both periods'],['change','Change only']],value:'levels'};
     const what=`${statusText.toLowerCase()} coal ${noun}`;
     spec={...base,kind:'country-change',changeRows:rows,changeView:cv,periods:[pa,pb],pctMin,unit:cu,tooltip:tip,
@@ -840,8 +840,8 @@ function chartSpec(data){
       title:cv==='scatter'?`${sentence(what)} by country, ${pa} and ${pb}`:`Change in ${what} by country, ${pa} to ${pb}`,
       subtitle:[plantText,cv==='scatter'?'Each dot is a country':`Change from ${pa} to ${pb}`,cu]};
     // The note describes the figure as drawn (ranking and scale from Options), with no dashboard wording.
-    spec.sourceWith=x=>{const sc=x.scale||(cv==='scatter'?'change':'levels'),parts=cv==='scatter'
-        ?[sc==='levels'?'Log scales; countries above the diagonal increased.':`Each country's change from ${pa} to ${pb} against its size in ${pa} (log scale).`,sc==='levels'?`Hollow dots are countries with none in ${pa} or ${pb}.`:`Hollow dots are countries with none in ${pa}.`]
+    spec.sourceWith=x=>{const sc=x.scale||'levels',parts=cv==='scatter'
+        ?[sc==='levels'?'Log scales; countries above the diagonal increased.':`Each country's change from ${pa} to ${pb} against its size in ${pa} (log scale).`,sc==='levels'?(()=>{const n=rows.filter(r=>!(r.a>0)&&r.b>0).length,z=rows.filter(r=>r.a>0&&!(r.b>0)).length,c=k=>`${k} ${k===1?'country':'countries'}`;return n||z?`Hollow dots: ${[n?`${c(n)} with none in ${pa} (new)`:'',z?`${c(z)} with none in ${pb} (went to zero)`:''].filter(Boolean).join(' and ')}.`:'';})():`Hollow dots are countries with none in ${pa}.`]
         :[x.rankBy==='pct'?`Countries ranked by percentage change, among those with at least ${formatValue(pctMin)} ${cu} in ${pa}.`:'Countries ranked by the size of the change.',
           cv==='arrows'&&sc==='change'?'Arrow length is the change.':''];
       const t=parts.filter(Boolean).join(' ');return `Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${t?`. ${t}`:''}`;};

@@ -1117,18 +1117,51 @@ function changePlot(spec, x0, y0, w) {
     svg += sx.ticks.map((t) => `<line x1="${r1(sx.f(t))}" x2="${r1(sx.f(t))}" y1="${top}" y2="${bottom}" stroke="#E4EAEC"/><text class="t-axis" x="${r1(sx.f(t))}" y="${bottom + 20}" text-anchor="middle">${esc(fmtV(t))}</text>`).join('')
       + `<text class="t-axis-title" x="${r1((left + right) / 2)}" y="${bottom + 44}" text-anchor="middle">${esc(spec.periods?.[0] || '')}${esc(unitText)} (log scale)</text>`;
     // The largest changes each way are named; smaller points are drawn first so named ones sit on top.
-    const named = new Set([...set.up.slice(0, 6), ...set.down.slice(0, 6)].map((r) => r.i)), boxes = [], cands = [];
-    [...pts].sort((a, b) => Math.abs(a.change) - Math.abs(b.change)).forEach((r) => {
+    // Names go on the largest changes; on log scales also on the largest relative changes (furthest from
+    // the diagonal), which the capacity numbers alone don't show.
+    const ratio = (r) => (r.a > 0 && r.b > 0 ? Math.abs(Math.log(r.b / r.a)) : 0);
+    const furthest = (sign) => [...pts].filter((r) => Math.sign(r.change) === sign && ratio(r) > 0).sort((p, q) => ratio(q) - ratio(p)).slice(0, 3);
+    const far = spec.scale === 'levels' ? [...furthest(1), ...furthest(-1)] : [];
+    const named = new Set([...set.up.slice(0, spec.scale === 'levels' ? 5 : 6), ...set.down.slice(0, spec.scale === 'levels' ? 5 : 6), ...far].map((r) => r.i)), boxes = [], cands = [];
+    [...pts].sort((a, b) => Math.abs(a.change) - Math.abs(b.change) || ratio(a) - ratio(b)).forEach((r) => {
       const cx = r1(sx.f(r.a)), cy = r1(yOf(r)), c = r.change > 0 ? CHANGE_COLOURS.up : r.change < 0 ? CHANGE_COLOURS.down : CHANGE_COLOURS.flat;
       const hollow = r.a <= 0 || (spec.scale === 'levels' && r.b <= 0);
       svg += `<circle cx="${cx}" cy="${cy}" r="5" fill="${hollow ? '#fff' : c}" fill-opacity="${hollow ? 1 : 0.85}" stroke="${hollow ? c : '#fff'}" stroke-width="${hollow ? 2 : 1}"/>`;
       regions.push({ x: cx - 7, y: cy - 7, w: 14, h: 14 }); index.push(r.i); bands.push({ x: cx - 7, y: cy - 7, w: 14, h: 14 });
       if (named.has(r.i)) cands.push([r, cx, cy]);
     });
+    // On log scales, countries with none in one period sit on the zero row or column. A short count
+    // says what they are; it is placed first, clear of every point, and country names then avoid it.
+    if (spec.scale === 'levels') {
+      const halo = 'paint-order:stroke;stroke:#fff;stroke-width:3px;font-size:13px;font-weight:600';
+      const dots = pts.map((r) => ({ x: sx.f(r.a), y: yOf(r) })), hits = (b) => boxes.some((o) => o.x1 < b.x2 && b.x1 < o.x2 && o.y1 < b.y2 && b.y1 < o.y2)
+        || dots.some((d) => d.x + 6 > b.x1 && d.x - 6 < b.x2 && d.y + 6 > b.y1 && d.y - 6 < b.y2);
+      const place = (text, colour, spots) => {
+        const tw = textWidth(text, 13, 600), inside = spots.map(([x, y, anchor]) => { const x1 = anchor === 'end' ? x - tw : x; return { x, y, anchor, box: { x1: x1 - 2, x2: x1 + tw + 2, y1: y - 12, y2: y + 4 } }; })
+          .filter((c) => c.box.x1 >= left - 30 && c.box.x2 <= right + 4);
+        // With no clear spot the count is left out of the plot; the footnote always gives it.
+        const pick = inside.find((c) => !hits(c.box));
+        if (!pick) return; boxes.push(pick.box);
+        svg += `<text class="t-value" x="${r1(pick.x)}" y="${r1(pick.y)}"${pick.anchor === 'end' ? ' text-anchor="end"' : ''} style="${halo};fill:${darken(colour, 0.15)}">${esc(text)}</text>`;
+      };
+      const gone = pts.filter((r) => r.a > 0 && r.b <= 0), fresh = pts.filter((r) => r.a <= 0 && r.b > 0);
+      if (gone.length) { const xs = gone.map((r) => sx.f(r.a)), x1 = Math.min(...xs), x2 = Math.max(...xs);
+        place(`Went to zero (${gone.length.toLocaleString('en-US')})`, CHANGE_COLOURS.down,
+          [[x2 + 12, bottom + 4.5, 'start'], [x1 - 12, bottom + 4.5, 'end'], [right - 4, bottom - 12, 'end'], [x2, bottom - 12, 'end'], [x1, bottom - 12, 'start']]); }
+      if (fresh.length) { const ys = fresh.map((r) => yOf(r)), cx0 = sx.f(0), yT = Math.min(...ys), yB = Math.max(...ys);
+        place(`New (${fresh.length.toLocaleString('en-US')})`, CHANGE_COLOURS.up,
+          [[cx0 - 6, yT - 12, 'start'], [cx0 - 6, yB + 20, 'start'], [cx0 + 12, (yT + yB) / 2 + 4.5, 'start'], [cx0 + 12, top + 14, 'start']]); }
+    }
     // Names go on the largest changes first, so a smaller neighbour never crowds out a bigger one.
+    // Each name tries the right of its dot, then the left; it is skipped if both would cover another
+    // name, a count label or another country's dot.
+    const allDots = pts.map((r) => ({ i: r.i, x: sx.f(r.a), y: yOf(r) }));
     cands.reverse().forEach(([r, cx, cy]) => {
-      const t = values ? `${r.label} ${valueText(r)}` : r.label, tw = textWidth(t, 14, 600), bx = cx + 8 + tw > right ? cx - 8 - tw : cx + 8, box = { x1: bx - 2, x2: bx + tw + 2, y1: cy - 12, y2: cy + 4 };
-      if (!boxes.some((b) => b.x1 < box.x2 && box.x1 < b.x2 && b.y1 < box.y2 && box.y1 < b.y2)) { boxes.push(box); svg += `<text class="t-value" x="${bx}" y="${cy + 1}" style="font-size:14px;font-weight:600;paint-order:stroke;stroke:#fff;stroke-width:3px">${esc(t)}</text>`; }
+      const t = values ? `${r.label} ${valueText(r)}` : r.label, tw = textWidth(t, 14, 600);
+      const free = (box) => !boxes.some((b) => b.x1 < box.x2 && box.x1 < b.x2 && b.y1 < box.y2 && box.y1 < b.y2)
+        && !allDots.some((d) => d.i !== r.i && d.x + 5 > box.x1 && d.x - 5 < box.x2 && d.y + 5 > box.y1 && d.y - 5 < box.y2);
+      const spot = [cx + 8, cx - 8 - tw].filter((bx) => bx >= left - 30 && bx + tw <= right + 4).map((bx) => ({ bx, box: { x1: bx - 2, x2: bx + tw + 2, y1: cy - 12, y2: cy + 4 } })).find((c) => free(c.box));
+      if (spot) { boxes.push(spot.box); svg += `<text class="t-value" x="${r1(spot.bx)}" y="${cy + 1}" style="font-size:14px;font-weight:600;paint-order:stroke;stroke:#fff;stroke-width:3px">${esc(t)}</text>`; }
     });
     return { height: bottom - y0 + 54, svg, hover: { ...hoverOf(), band: undefined, ring: (i) => ({ x: regions[i].x + 7, y: regions[i].y + 7, r: 8 }) } };
   }
