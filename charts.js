@@ -219,6 +219,14 @@ function pickIndices(which, vals) {
 }
 const xEdit = (spec, labels, idx, xAt, yy) => (spec._editable ? idx.map((i) => { const t = spec.xLabels?.[labels[i]] ?? labels[i], w = textWidth(t, 16) + 10; return `<rect class="xlabel-edit" data-field="xlabel" data-label="${esc(labels[i])}" x="${r1(xAt(i) - w / 2)}" y="${yy - 18}" width="${r1(w)}" height="24"><title>Click to rename</title></rect>`; }).join('') : '');
 const xShown = (spec, labels) => labels.map((l) => spec.xLabels?.[l] ?? l);
+// A panel heading (grid panels, periods, Increased/Decreased) that can be renamed by clicking it on
+// screen; the new text is kept with the x-axis label overrides under "heading:<text>", so a heading
+// and an axis label with the same text are renamed separately.
+function panelHead(spec, key, x, y, size = 16, full = key, maxW = 0) {
+  const shown = spec.xLabels?.[`heading:${key}`] ?? full, t = maxW ? truncate(shown, size, 700, HEAD, maxW) : shown;
+  return `<text class="t-label" x="${r1(x)}" y="${r1(y)}" style="font-family:'${HEAD}',sans-serif;font-size:${size}px;font-weight:700">${esc(t)}</text>`
+    + (spec._editable ? `<rect class="xlabel-edit" data-field="xlabel" data-heading="1" data-label="${esc(`heading:${key}`)}" data-default="${esc(key)}" x="${r1(x - 4)}" y="${r1(y - size - 2)}" width="${r1(textWidth(t, size, 700, HEAD) + 8)}" height="${size + 10}"><title>Click to rename</title></rect>` : '');
+}
 // Click targets for hiding an axis (screen only).
 function axisHit(spec, axis, x, y, w, h) {
   return spec._editable && w > 0 ? `<rect class="axis-toggle" data-axis="${axis}" x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}"><title>Click to hide the ${axis}-axis</title></rect>` : '';
@@ -752,7 +760,7 @@ function rankGridPlot(spec, x0, y0, w) {
     });
     const rowH = Math.max(...drawn.map((d) => d.sub.height));
     drawn.forEach(({ p, cx, sub }) => {
-      svg += `<text class="t-label" x="${r1(cx)}" y="${y + 18}" style="font-family:'${HEAD}',sans-serif;font-size:16px;font-weight:700">${esc(truncate(p.name, 16, 700, HEAD, cw))}</text>`;
+      svg += panelHead(spec, p.name, cx, y + 18, 16, p.name, cw);
       svg += sub.svg;
       if (p.restNote) svg += `<text class="t-axis" x="${r1(cx)}" y="${r1(y + head + rowH + 14)}" style="font-size:14px;fill:#3A4A50">${esc(truncate(p.restNote, 14, 400, BODY, cw))}</text>`;
       sub.hover.regions.forEach((reg, i) => { regions.push(reg); bands.push(sub.hover.band(i)); });
@@ -788,7 +796,7 @@ function rankTablePlot(spec, x0, y0, w) {
     let cx = bx;
     const colX = cols.map((c) => { const x = cx; cx += c.w; return x; });
     const tx = (ci) => (cols[ci].align === 'end' ? colX[ci] + cols[ci].w - 6 : colX[ci] + (ci === 0 ? 0 : 6));
-    if (head) svg += `<text class="t-label" x="${bx}" y="${headTop + 20}" style="font-family:'${HEAD}',sans-serif;font-size:18px;font-weight:700">${esc(period.label)}</text>`;
+    if (head) svg += panelHead(spec, period.label, bx, headTop + 20, 18);
     cols.forEach((c, ci) => { svg += `<text class="t-axis-title" x="${r1(tx(ci))}" y="${colHeadY}" text-anchor="${c.align}">${esc(c.label)}</text>`; });
     svg += `<line class="axis-zero" x1="${bx}" x2="${r1(bx + bw)}" y1="${colHeadY + 10}" y2="${colHeadY + 10}"/>`;
     const items = period.items.slice(0, n);
@@ -890,7 +898,9 @@ function gridPlot(spec, x0, y0, w) {
     if (col === 0 && k > 0) { y += rowH + gapY; rowH = 0; }
     const cx = x0 + col * (cw + gapX);
     const title = truncate(groupTitle ?? label(s), 16, 700, HEAD, cw - 8);
-    svg += `<text class="t-label" x="${r1(cx)}" y="${y + 16}" style="font-family:'${HEAD}',sans-serif;font-size:16px;font-weight:700">${esc(title)}</text>`;
+    // A region's panel heading is renamed in place; a series panel's heading through the legend names.
+    svg += groupTitle != null ? panelHead(spec, groupTitle, cx, y + 16, 16, groupTitle, cw - 8)
+      : `<text class="t-label" x="${r1(cx)}" y="${y + 16}" style="font-family:'${HEAD}',sans-serif;font-size:16px;font-weight:700">${esc(title)}</text>`;
     if (groupTitle != null) {
       // A region's panel: its series stacked (net change as a line), or as lines named by measure.
       const line = (!spec.panels || spec.panelArea || spec.panelGrouped) && spec.gridChart === 'line';
@@ -1175,7 +1185,7 @@ function changePlot(spec, x0, y0, w) {
     let y = y0, svg = '';
     const group = (title, items, colour, list) => {
       if (!items.length) return;
-      svg += `<text class="t-label" x="${x0}" y="${r1(y + 18)}" style="font-family:'${HEAD}',sans-serif;font-size:16px;font-weight:700">${esc(title)}</text>`; y += head;
+      svg += panelHead(spec, title, x0, y + 18); y += head;
       items.forEach((r) => {
         const cy = y + rowH / 2, bw = (Math.abs(r.change) / span) * pw, bx = r.change > 0 ? zero : zero - bw;
         svg += `<text class="t-axis" x="${r1(x0 + labelW - 10)}" y="${r1(cy + 5)}" text-anchor="end">${esc(truncate(r.label, 16, 400, BODY, labelW - 14))}</text>`
@@ -1227,7 +1237,7 @@ function changePlot(spec, x0, y0, w) {
     }
     // Under each axis: the unit, and when there are two panels, that each has its own scale.
     const key = `<text class="t-axis" x="${r1(x2)}" y="${r1(plotBottom + 42)}" text-anchor="end" style="font-size:13px;fill:#6E8C91">${esc(`${spec.unit || ''}${panels.length > 1 ? `${spec.unit ? ' · ' : ''}scale differs from the ${sign > 0 ? 'Decreased' : 'Increased'} panel` : ''}`)}</text>`;
-    svg += `<text class="t-label" x="${px}" y="${py + 18}" style="font-family:'${HEAD}',sans-serif;font-size:16px;font-weight:700">${esc(`${title} (${list.length.toLocaleString('en-US')} ${list.length === 1 ? 'country' : 'countries'})`)}</text>` + key + axis;
+    svg += panelHead(spec, title, px, py + 18, 16, `${title} (${list.length.toLocaleString('en-US')} ${list.length === 1 ? 'country' : 'countries'})`) + key + axis;
     shown.forEach((r, j) => {
       const cy = r1(plotTop + j * rowH + rowH / 2), name = `<text class="t-axis" x="${r1(px + labelW - 10)}" y="${r1(cy + 5)}" text-anchor="end">${esc(truncate(r.label, 16, 400, BODY, labelW - 14))}</text>`;
       if (mode === 'levels') {
@@ -1317,7 +1327,7 @@ function treemapPlot(spec, x0, y0, w) {
   let svg = '';
   panels.forEach((p, k) => {
     const px = x0 + (k % cols) * (cw + gapX), py = y0 + Math.floor(k / cols) * (H + head + 24);
-    if (head) svg += `<text class="t-label" x="${r1(px)}" y="${r1(py + 18)}" style="font-family:'${HEAD}',sans-serif;font-size:16px;font-weight:700">${esc(p.name)}</text>`;
+    if (head) svg += panelHead(spec, p.name, px, py + 18, 16);
     squarify(p.list, px, py + head, cw, H).forEach((t) => {
       const i = tiles.length; tiles.push({ ...t, total: p.total, period: p.name });
       // One status: the leader in the full status colour, later ranks in lighter tints of it (up to 55%
@@ -2105,7 +2115,7 @@ export function renderChart(panel, spec) {
   const fig = buildFigure(prepared, width);
   // One line of help: what can be clicked in this particular figure.
   const swarm = prepared.kind === 'swarm';
-  const clickable = ['the title, subtitle or source', !swarm && prepared.legend?.length && 'the legend', AXIS_KINDS.has(prepared.kind) && 'an axis or its labels', /data-v="1"/.test(fig.svg) && 'a value label'].filter(Boolean);
+  const clickable = ['the title, subtitle or source', !swarm && prepared.legend?.length && 'the legend', AXIS_KINDS.has(prepared.kind) && 'an axis or its labels', /data-v="1"/.test(fig.svg) && 'a value label', /data-heading="1"/.test(fig.svg) && 'a panel heading'].filter(Boolean);
   const hint = `${spec.hint || 'Hover for values'} · Click ${clickable.length > 1 ? `${clickable.slice(0, -1).join(', ')} or ${clickable.at(-1)}` : clickable[0]} to edit it${prepared.panels || (prepared.measureOf && prepared.kind === 'grid') ? ' · Click a key item to hide or show it' : ''}${swarm && prepared.legend?.length > 1 ? ' · Click a legend item to show or hide those units' : ''}${!swarm && colourable(prepared) && (prepared.legend?.length || (prepared.panels && !prepared.measureOf)) ? ' · Click a colour square to change it' : ''}`;
   // One quiet row: how the chart is drawn on the left; options, reset and download on the right.
   const fc = figureControls(spec, prepared, fig.svg);
@@ -2305,10 +2315,12 @@ function openTextEditor(panel, spec, target, prepared) {
   const input = document.createElement(field === 'source' ? 'textarea' : 'input');
   if (field === 'source') input.rows = 2; else input.type = 'text';
   input.className = `chart-text-editor ${field}`;
-  input.value = legendItem ? legendItem.label : xLabel != null ? (prepared.xLabels?.[xLabel] ?? xLabel) : prepared[field] || '';
+  const xDefault = target.dataset?.default ?? xLabel; // a heading's own text (its key carries a prefix)
+  input.value = legendItem ? legendItem.label : xLabel != null ? (prepared.xLabels?.[xLabel] ?? xDefault) : prepared[field] || '';
   const sizes = { title: [28, 40], subtitle: [18, 30], source: [14, 24], legend: [16, 26], xlabel: [16, 26] }, [fontPx, minH] = sizes[field] || sizes.subtitle;
-  input.placeholder = { title: 'Chart title', subtitle: 'Subtitle (leave empty to remove)', source: 'Source line (leave empty for the standard one)', legend: 'Category name (leave empty to restore)', xlabel: 'Axis label (leave empty to restore)' }[field];
-  input.setAttribute('aria-label', { title: 'Chart title', subtitle: 'Chart subtitle', source: 'Chart source line', legend: 'Legend category name', xlabel: 'X-axis label' }[field]);
+  const heading = !!target.dataset.heading;
+  input.placeholder = { title: 'Chart title', subtitle: 'Subtitle (leave empty to remove)', source: 'Source line (leave empty for the standard one)', legend: 'Category name (leave empty to restore)', xlabel: heading ? 'Panel heading (leave empty to restore)' : 'Axis label (leave empty to restore)' }[field];
+  input.setAttribute('aria-label', { title: 'Chart title', subtitle: 'Chart subtitle', source: 'Chart source line', legend: 'Legend category name', xlabel: heading ? 'Panel heading' : 'X-axis label' }[field]);
   Object.assign(input.style, {
     left: `${box.left - host.left + panel.scrollLeft}px`,
     top: `${box.top - host.top + panel.scrollTop}px`,
@@ -2326,7 +2338,7 @@ function openTextEditor(panel, spec, target, prepared) {
     done = true;
     if (save && xLabel != null) {
       const value = input.value.trim(), labels = { ...(xLabelOverrides.get(spec.editKey) || {}) };
-      if (!value || value === xLabel) delete labels[xLabel]; else labels[xLabel] = value;
+      if (!value || value === xDefault) delete labels[xLabel]; else labels[xLabel] = value;
       if (Object.keys(labels).length) xLabelOverrides.set(spec.editKey, labels); else xLabelOverrides.delete(spec.editKey);
     } else if (save && legendItem) {
       const value = input.value.trim(), labels = { ...(legendLabels.get(spec.editKey) || {}) };
