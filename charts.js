@@ -1362,7 +1362,53 @@ function treemapPlot(spec, x0, y0, w) {
   return { height: rowsN * (H + head) + (rowsN - 1) * 24 + 4, svg, hover: { regions, band: (i) => bands[i] } };
 }
 
-const PLOTS = { treemap: treemapPlot, 'country-change': changePlot, swarm: swarmPlot, grid: gridPlot, 'rank-table': rankTablePlot, 'rank-grid': rankGridPlot, lines: linePlot, bar: columnPlot, mixed: columnPlot, 'stacked-v': columnPlot, grouped: columnPlot, hbar: hbarPlot, 'stacked-h': hbarPlot };
+// Countries by status / by changes as a heatmap: one row per country, one column per period, shaded by
+// the value. The shade runs from the palest teal to GEM teal, either against each country's own peak
+// (so a small country's rise and fall shows as clearly as China's) or one scale for all countries.
+// Empty cells stay light grey, apart from any value however small.
+function heatmapPlot(spec, x0, y0, w) {
+  const sets = spec.heatSets || {}, name = sets[spec.heatOf] ? spec.heatOf : Object.keys(sets)[0], all = sets[name] || { rows: [], cols: [], values: [] };
+  const n = spec.heatTop === 'all' ? all.rows.length : Number(spec.heatTop) || 20;
+  const h = { rows: all.rows.slice(0, n), cols: all.cols, values: all.values.slice(0, n) }, shared = spec.heatScale === 'shared', unit = spec.unit ? ` ${spec.unit}` : '';
+  const regions = [], cells = spec.heatCells || []; cells.length = 0;
+  // Cells shrink to fit the width (many half-years on a narrow screen), so the latest periods never clip.
+  const labelW = Math.min(w < 600 ? 120 : 180, Math.max(60, ...h.rows.map((r) => textWidth(r, 15))) + 14), left = x0 + labelW;
+  const cw = Math.max(0.5, (w - labelW) / Math.max(1, h.cols.length)), ch = 24, keyH = 46;
+  const max = Math.max(0, ...h.values.flat().map(Math.abs)), peaks = h.values.map((row) => Math.max(0, ...row.map(Math.abs)));
+  const hue = '#016B83', empty = '#F4F5F6';
+  const shade = (v, k) => { const top = shared ? max : peaks[k]; if (!v || !top) return empty; const f = Math.min(1, Math.abs(v) / top); return lighten(hue, 0.8 * (1 - f)); };
+  let svg = '';
+  // Key: a gradient from 0 to the peak (each country's own, or the largest value of all).
+  const kx = x0, ky = y0 + 4, kw = Math.min(260, w * 0.4), steps = 24;
+  for (let s = 0; s < steps; s++) svg += `<rect x="${r1(kx + (s * kw) / steps)}" y="${ky}" width="${r1(kw / steps + 0.5)}" height="12" fill="${lighten(hue, 0.8 * (1 - (s + 1) / steps))}"/>`;
+  svg += `<rect x="${r1(kx + kw + 18)}" y="${ky}" width="18" height="12" fill="${empty}"/>`
+    + `<text class="t-key" x="${r1(kx + kw + 42)}" y="${ky + 10}">None</text>`
+    + `<text class="t-axis" x="${kx}" y="${ky + 32}" style="font-size:14px">${esc(shared ? `0${unit}` : 'Low')}</text>`
+    + `<text class="t-axis" x="${r1(kx + kw)}" y="${ky + 32}" text-anchor="end" style="font-size:14px">${esc(shared ? `${formatValue(max)}${unit}` : 'Each country’s peak')}</text>`;
+  const top = y0 + keyH;
+  h.rows.forEach((country, k) => {
+    const y = top + k * ch;
+    svg += `<text class="t-axis" x="${r1(left - 10)}" y="${r1(y + ch / 2 + 5)}" text-anchor="end" style="font-size:15px">${esc(truncate(country, 15, 400, BODY, labelW - 14))}</text>`;
+    h.values[k].forEach((v, j) => {
+      const x = left + j * cw;
+      svg += `<rect x="${r1(x)}" y="${r1(y)}" width="${r1(cw)}" height="${ch}" fill="${shade(v, k)}" stroke="#fff" stroke-width="${cw > 10 ? 1.5 : cw > 4 ? 0.5 : 0}"/>`;
+      cells.push({ country, period: h.cols[j], name, value: v }); regions.push({ x, y, w: cw, h: ch });
+    });
+  });
+  // Period labels under the grid, thinned so they never overlap.
+  const yb = top + h.rows.length * ch, need = Math.max(...h.cols.map((c) => textWidth(c, 15)), 1) + 10, step = Math.max(1, Math.ceil(need / cw));
+  h.cols.forEach((c, j) => {
+    if ((h.cols.length - 1 - j) % step) return; // always label the latest period
+    if (j < h.cols.length - 1 && (h.cols.length - 1 - j) * cw < need) return; // too close to the end-aligned latest label
+    // The latest label ends at the grid's right edge when centring it would run past the figure.
+    const edge = j === h.cols.length - 1 && textWidth(c, 15) / 2 > cw / 2;
+    svg += `<text class="t-axis" x="${r1(edge ? left + h.cols.length * cw : left + j * cw + cw / 2)}" y="${r1(yb + 20)}" text-anchor="${edge ? 'end' : 'middle'}" style="font-size:15px">${esc(c)}</text>`;
+  });
+  if (!h.rows.length) svg += `<text class="t-axis" x="${x0}" y="${top + 20}">No country has this in the periods shown.</text>`;
+  return { height: yb - y0 + 30, svg, hover: { regions, band: (i) => regions[i] } };
+}
+
+const PLOTS = { heatmap: heatmapPlot, treemap: treemapPlot, 'country-change': changePlot, swarm: swarmPlot, grid: gridPlot, 'rank-table': rankTablePlot, 'rank-grid': rankGridPlot, lines: linePlot, bar: columnPlot, mixed: columnPlot, 'stacked-v': columnPlot, grouped: columnPlot, hbar: hbarPlot, 'stacked-h': hbarPlot };
 
 // ---------- figure frame ----------
 

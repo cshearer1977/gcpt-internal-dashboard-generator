@@ -1,5 +1,5 @@
-import {CHANGE_COLOURS,schemeRank,refreshRegionPicker,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.34';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES,changeMenuOrder} from './dashboard-controls.js?v=20261229.34';
+import {CHANGE_COLOURS,schemeRank,refreshRegionPicker,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.36';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES,changeMenuOrder} from './dashboard-controls.js?v=20261229.36';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -109,7 +109,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261229.34',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261229.36',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -288,6 +288,7 @@ let activityCats=null; // null = the default set
 // A shared figure opened from a snapshot link (internal site), and the data behind the last figure drawn.
 let figureSnapshot=null,lastDraw=null;
 const restOfWorld={}; // view -> Rest of world shown (figure Options)
+const countryShow={},heatPick={}; // Countries by status / by changes: 'count' | 'cumulative' | 'heatmap', and the heatmap's status (figure Options)
 let activityOrdered=false; // the changes were dragged into a custom order (the chart keeps it)
 setStatusRank(schemeRank);
 const escText=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -740,6 +741,39 @@ function chartSpec(data){
       ...(change&&data.partialYear?{hollow:Object.fromEntries(names.map(n=>[n,[lineRows.length-1]]))}:{}),
       tooltip:(i,p)=>tooltipTable(`${lineRows[i].label}${change&&data.partialYear===lineRows[i].label?' (first half only)':''}`,(p.activeSeries||names).map(n=>({name:n,value:lineRows[i].values[n],color:p.colors?.[n]||'#016B83'})),'countries')};
     note=change?`A country is counted when any of its units records the change in that year (H2 to H2).${data.partialYear?` ${data.partialYear} covers only H2 ${Number(data.partialYear)-1} to H1 ${data.partialYear}, the latest update.`:''}`:'A country is counted when it has any capacity in that status.';
+    // Show (figure Options): the count of countries, the cumulative count (changes only), or a heatmap
+    // of the values by country and period. The page keeps the choice per view; links carry it.
+    const show=countryShow[view]==='cumulative'&&!change?'count':countryShow[view]||'count',labels=lineRows.map(r=>r.label);
+    const partNote=change&&data.partialYear?` ${data.partialYear} covers only H2 ${Number(data.partialYear)-1} to H1 ${data.partialYear}, the latest update.`:'';
+    const showSel={key:'countryShow',label:'Show',choices:[['count','Number of countries'],...(change?[['cumulative','Cumulative countries']]:[]),['heatmap','Heatmap by country']],value:show,onChange:v=>{countryShow[view]=v;renderView();}};
+    spec.optionSelects=[showSel];
+    const tidy=(data.rows||[]).filter(r=>!r._summary);
+    if(show==='cumulative'){
+      // Countries that have recorded the change at least once from the first year shown onwards.
+      const firsts=Object.fromEntries(names.map(n=>{const f={};tidy.forEach(r=>{if(Math.abs(Number(r[n])||0)>0){const i=labels.indexOf(String(r.period));if(i>=0&&(f[r.country]==null||i<f[r.country]))f[r.country]=i;}});return [n,Object.values(f)];}));
+      const cum=labels.map((l,i)=>({label:l,values:Object.fromEntries(names.map(n=>[n,firsts[n].filter(x=>x<=i).length]))}));
+      spec={...spec,rows:cum,title:one?`Countries that have recorded a change to “${names[0].toLowerCase()}” since ${labels[0]}`:`Countries that have recorded each status change since ${labels[0]}`,
+        subtitle:[plantText,span,'Cumulative'],
+        tooltip:(i,p)=>tooltipTable(`Since ${labels[0]}, to ${cum[i].label}${data.partialYear===cum[i].label?' (first half only)':''}`,(p.activeSeries||names).map(n=>({name:n,value:cum[i].values[n],color:p.colors?.[n]||'#016B83'})),'countries')};
+      note=`A country is counted from the first year any of its units records the change (H2 to H2), ${labels[0]} onwards.${partNote}`;
+    }else if(show==='heatmap'){
+      // One heatmap per chosen status or change (Options pick which); countries with the highest peak first.
+      const unitH=data.seriesUnit||unit,sets=Object.fromEntries(names.map(n=>{const byC={};tidy.forEach(r=>{const v=Math.abs(Number(r[n])||0);(byC[r.country]??=labels.map(()=>0))[labels.indexOf(String(r.period))]=v;});
+        const rowsH=Object.entries(byC).filter(([,v])=>v.some(x=>x>0)).sort((a,b)=>Math.max(...b[1])-Math.max(...a[1])||a[0].localeCompare(b[0]));
+        return [n,{rows:rowsH.map(([c])=>c),cols:labels,values:rowsH.map(([,v])=>v)}];}));
+      const cells=[];
+      // With several chosen, Options pick which one the heatmap shows (the page keeps it, for the title).
+      const pick=names.includes(heatPick[view])?heatPick[view]:names[0];
+      const opts=[showSel,...(names.length>1?[{key:'heatOf',label:change?'Change':'Status',choices:names.map(n=>[n,n]),value:pick,onChange:v=>{heatPick[view]=v;renderView();}}]:[]),
+        {key:'heatTop',label:'Countries',choices:[['15','Top 15'],['20','Top 20'],['30','Top 30'],['all','All']],value:'20'},
+        {key:'heatScale',label:'Shading',choices:[['row','Each country’s own peak'],['shared','Same scale for all']],value:'row'}];
+      spec={...spec,kind:'heatmap',heatSets:{[pick]:sets[pick]},heatOf:pick,heatCells:cells,unit:unitH,optionSelects:opts,legend:undefined,colors:undefined,hollow:undefined,parisOption:false,
+        title:change?`Coal ${noun} recording a change to “${pick.toLowerCase()}”, by country`:`${sentence(pick)} coal ${noun} by country`,
+        subtitle:[plantText,span,change?'Annual (H2 to H2)':annual?'Annual (H2) values':'Half-yearly',unitH],
+        tooltip:i=>{const c=cells[i];if(!c)return '';return tooltipTable(`${c.country} · ${c.period}${change&&data.partialYear===c.period?' (first half only)':''}`,[{name:c.name,value:c.value,color:'#016B83'}],unitH);}};
+      note='';
+      spec.sourceWith=x=>`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}. ${x.heatScale==='shared'?'Shading uses one scale for all countries.':'Each country is shaded against its own peak, so rows show when each rose and fell; hover for values.'} Countries with the highest peak first.${partNote}`;
+    }
   }else if(type==='line-zero'){
     const lineRows=rows.map(r=>({label:r.label,values:{Countries:r.value}}));
     spec={...base,kind:'lines',timeSeries:true,parisOption:true,rows:lineRows,series:['Countries'],colors:{Countries:'#016B83'},unit:'countries',yTitle:'Countries',integer:true,
@@ -899,6 +933,8 @@ function chartSpec(data){
   if(type==='status-today'){spec.editKey=`${view}:${spec.panels?'grid':'single'}`;return spec;}
   if(type==='commitments'){spec.editKey=`${view}:${data.commitShow}:${spec.panels?'grid':'single'}${data.commitShow==='today'?':'+$('#filter-commit-values').value:''}`;return spec;}
   if(type==='country-change'){spec.editKey=`${view}:${spec.changeView}`;return spec;}
+  // Number of countries keeps the view's own key (links made before the other displays still match).
+  if(type==='country-lines'){const sh=spec.kind==='heatmap'?'heatmap':countryShow[view]==='cumulative'&&view==='changes_all'?'cumulative':'count';spec.editKey=sh==='count'?view:`${view}:${sh}${sh==='heatmap'?`:${spec.heatOf}`:''}`;return spec;}
   if(type==='permits'){spec.editKey=`${view}:${data.permitScope}:${data.permitLayout||'ranked'}:${data.permitShow}${data.permitBy&&data.permitBy!=='year'?`:${data.permitBy}`:''}${spec.panels?':grid':''}`;return spec;}
   spec.editKey=data.compare?.plantTypes?`${view}:plantgrid`:data.compare?.mode==='grid'?`${view}:grid`:(data.compare?.mode==='plantTypes'?`${view}:plant`:view)+(data.ageSplit==='plan'?':plan':''); // the region grid keeps its own titles and options
   return spec;
@@ -928,7 +964,7 @@ function captureFigure(){
     checks:Object.fromEntries([...document.querySelectorAll('.filter-bar input[type=checkbox][id]')].map(i=>[i.id,i.checked])),
     places:selectedGeographies(),placesDragged:placeOrderDragged(),compare:getCompareState(view),
     // The changes actually chosen, never null: the default set can change between releases of this page.
-    activity:activityCats??activityDefault(),activityOrdered,countryPicks:countryPicks[view]??null,restOfWorld:!!restOfWorld[view],charts:exportFigureState(view)};
+    activity:activityCats??activityDefault(),activityOrdered,countryPicks:countryPicks[view]??null,restOfWorld:!!restOfWorld[view],countryShow:countryShow[view]||null,heatPick:heatPick[view]||null,charts:exportFigureState(view)};
 }
 async function applyFigure(state){
   if(!state||state.v!==1||!views.some(([id])=>id===state.view))return false;
@@ -945,6 +981,7 @@ async function applyFigure(state){
     const saved=Array.isArray(state.activity)?state.activity:view==='activity'?OLD_ACTIVITY_DEFAULT:null,d=activityDefault();
     activityCats=saved&&!activityOrdered&&saved.length===d.length&&d.every(c=>saved.includes(c))?null:saved;fillActivityPicker();}if(state.countryPicks)countryPicks[view]=state.countryPicks;
   restOfWorld[view]=!!state.restOfWorld; // Rest of world (figure Options) is kept by the page, so the link carries it
+  if(state.countryShow)countryShow[view]=state.countryShow;else delete countryShow[view];if(state.heatPick)heatPick[view]=state.heatPick;else delete heatPick[view];
   importFigureState(state.charts,view);
   $('#chart-panel')._chart=null; // so the shared title and legend edits are not cleared as the page changes
   setView(view);
