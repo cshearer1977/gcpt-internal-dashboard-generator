@@ -194,9 +194,12 @@ function withUnit(text, suffix) {
 // anything left blank stays automatic. A chosen suffix also replaces the unit on the axis.
 function labelFormatter(spec) {
   const f = spec.valueFormat || {};
-  const dec = f.decimals === '' || f.decimals == null ? (spec.integer ? 0 : null) : Number(f.decimals);
+  // A figure can ask for fixed decimals (emissions intensity to the hundredth: 0.90, 0.88); a choice
+  // made on a value label still wins.
+  const own = f.decimals !== '' && f.decimals != null;
+  const dec = own ? Number(f.decimals) : spec.integer ? 0 : spec.valueDecimals ?? null;
   return (v, autoSuffix = '') => {
-    const fixed = f.decimals !== '' && f.decimals != null;
+    const fixed = own || spec.valueDecimals != null;
     const num = fixed ? new Intl.NumberFormat('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(Number(v) || 0)
       : spec.percent ? String(Math.round(v)) : formatValue(v, dec ?? undefined);
     return `${f.prefix || ''}${withUnit(num, f.suffix ? f.suffix : autoSuffix)}`;
@@ -1369,10 +1372,20 @@ function treemapPlot(spec, x0, y0, w) {
 function heatmapPlot(spec, x0, y0, w) {
   const sets = spec.heatSets || {}, name = sets[spec.heatOf] ? spec.heatOf : Object.keys(sets)[0], all = sets[name] || { rows: [], cols: [], values: [] };
   const n = spec.heatTop === 'all' ? all.rows.length : Number(spec.heatTop) || 20;
-  const h = { rows: all.rows.slice(0, n), cols: all.cols, values: all.values.slice(0, n) }, shared = spec.heatScale === 'shared', unit = spec.unit ? ` ${spec.unit}` : '';
+  // The countries shown are those with the highest peak; Options then order them by year of peak
+  // (earliest first, a diagonal of dark cells), by peak, by the latest period, or by name.
+  const pick = all.rows.slice(0, n).map((r, i) => ({ r, v: all.values[i] })), peakOf = (v) => Math.max(0, ...v.map(Math.abs));
+  const peakAt = (v) => v.findIndex((x) => Math.abs(x) === peakOf(v)), last = (v) => Math.abs(v.at(-1) || 0);
+  const sorts = { peak: (a, b) => peakOf(b.v) - peakOf(a.v), latest: (a, b) => last(b.v) - last(a.v) || peakOf(b.v) - peakOf(a.v),
+    peakYear: (a, b) => peakAt(a.v) - peakAt(b.v) || peakOf(b.v) - peakOf(a.v), alpha: () => 0 };
+  pick.sort((a, b) => (sorts[spec.heatSort] || sorts.peakYear)(a, b) || a.r.localeCompare(b.r));
+  const h = { rows: pick.map((p) => p.r), cols: all.cols, values: pick.map((p) => p.v) }, shared = spec.heatScale === 'shared', unit = spec.unit ? ` ${spec.unit}` : '';
   const regions = [], cells = spec.heatCells || []; cells.length = 0;
   // Cells shrink to fit the width (many half-years on a narrow screen), so the latest periods never clip.
-  const labelW = Math.min(w < 600 ? 120 : 180, Math.max(60, ...h.rows.map((r) => textWidth(r, 15))) + 14), left = x0 + labelW;
+  // Each country's peak sits beside its name, in a quieter grey, so the order and sizes read at a glance.
+  const peakText = (v) => `${formatValue(peakOf(v), peakOf(v) >= 1 ? undefined : peakOf(v) >= 0.1 ? 1 : 2)}${unit}`;
+  const valW = Math.max(0, ...h.values.map((v) => textWidth(peakText(v), 13, 600))) + 12;
+  const nameW = Math.min(w < 600 ? 110 : 170, Math.max(50, ...h.rows.map((r) => textWidth(r, 15))) + 10), labelW = nameW + valW, left = x0 + labelW;
   const cw = Math.max(0.5, (w - labelW) / Math.max(1, h.cols.length)), ch = 24, keyH = 46;
   const max = Math.max(0, ...h.values.flat().map(Math.abs)), peaks = h.values.map((row) => Math.max(0, ...row.map(Math.abs)));
   const hue = '#016B83', empty = '#F4F5F6';
@@ -1386,9 +1399,11 @@ function heatmapPlot(spec, x0, y0, w) {
     + `<text class="t-axis" x="${kx}" y="${ky + 32}" style="font-size:14px">${esc(shared ? `0${unit}` : 'Low')}</text>`
     + `<text class="t-axis" x="${r1(kx + kw)}" y="${ky + 32}" text-anchor="end" style="font-size:14px">${esc(shared ? `${formatValue(max)}${unit}` : 'Each country’s peak')}</text>`;
   const top = y0 + keyH;
+  if (h.rows.length) svg += `<text class="t-key" x="${r1(left - 8)}" y="${r1(top - 6)}" text-anchor="end" style="fill:#6E8C91">Peak</text>`;
   h.rows.forEach((country, k) => {
     const y = top + k * ch;
-    svg += `<text class="t-axis" x="${r1(left - 10)}" y="${r1(y + ch / 2 + 5)}" text-anchor="end" style="font-size:15px">${esc(truncate(country, 15, 400, BODY, labelW - 14))}</text>`;
+    svg += `<text class="t-axis" x="${r1(left - valW - 4)}" y="${r1(y + ch / 2 + 5)}" text-anchor="end" style="font-size:15px">${esc(truncate(country, 15, 400, BODY, nameW - 8))}</text>`
+      + `<text class="t-value" x="${r1(left - 8)}" y="${r1(y + ch / 2 + 4.5)}" text-anchor="end" style="fill:#6E8C91">${esc(peakText(h.values[k]))}</text>`;
     h.values[k].forEach((v, j) => {
       const x = left + j * cw;
       svg += `<rect x="${r1(x)}" y="${r1(y)}" width="${r1(cw)}" height="${ch}" fill="${shade(v, k)}" stroke="#fff" stroke-width="${cw > 10 ? 1.5 : cw > 4 ? 0.5 : 0}"/>`;

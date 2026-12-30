@@ -1,5 +1,5 @@
-import {CHANGE_COLOURS,schemeRank,refreshRegionPicker,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.36';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES,changeMenuOrder} from './dashboard-controls.js?v=20261229.36';
+import {CHANGE_COLOURS,schemeRank,refreshRegionPicker,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261230.3';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES,changeMenuOrder} from './dashboard-controls.js?v=20261230.3';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -109,7 +109,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261229.36',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261230.3',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -447,7 +447,7 @@ function drawCards(data){
 function capFirst(value){const s=String(value??'');return s?s.charAt(0).toUpperCase()+s.slice(1):s;}
 function sentence(value){const s=String(value??'').trim();return s?s.charAt(0).toUpperCase()+s.slice(1).toLowerCase():'';}
 function spanLabel(rows){if(!rows.length)return '';const a=String(rows[0].label),b=String(rows.at(-1).label);return a===b?a:`${a}–${b}`;}
-function tooltipTable(title,items,unit){const swatch=c=>String(c).startsWith('hatch:')?`repeating-linear-gradient(45deg,${String(c).slice(6)} 0 2px,#fff 2px 4px)`:c;return `<strong>${title}</strong>`+items.map(item=>`<div class="tip-row"><i style="background:${swatch(item.color)}"></i><span>${item.name}</span><b>${formatValue(item.value)}${unit?` ${unit}`:''}</b></div>`).join('');}
+function tooltipTable(title,items,unit,decimals){const swatch=c=>String(c).startsWith('hatch:')?`repeating-linear-gradient(45deg,${String(c).slice(6)} 0 2px,#fff 2px 4px)`:c;return `<strong>${title}</strong>`+items.map(item=>`<div class="tip-row"><i style="background:${swatch(item.color)}"></i><span>${item.name}</span><b>${decimals!=null?new Intl.NumberFormat('en-US',{minimumFractionDigits:decimals,maximumFractionDigits:decimals}).format(Number(item.value)||0):formatValue(item.value)}${unit?` ${unit}`:''}</b></div>`).join('');}
 // GCPT releases are named by month: H1 data is the July release, H2 data the following January release.
 function releaseLabel(period){const m=/^H([12]) (\d{4})$/.exec(String(period));return m?(m[1]==='1'?`July ${m[2]}`:`January ${Number(m[2])+1}`):period;}
 // Stacking or summing regions is only valid when the pieces don't overlap. Selected regions that
@@ -587,12 +587,14 @@ function chartSpec(data){
     const uu=data.utilUnit||'',show=data.utilShow,h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const hollow=Object.fromEntries(series.map(s=>[s,rows.map((r,i)=>r.notes?.[s]?i:-1).filter(i=>i>=0)]));
     const tip=(i,p)=>{const r=p.rows[i],names=(p.activeSeries||series);
-      return tooltipTable(r.label,names.filter(s=>r.values[s]!=null).map(s=>({name:s,value:r.values[s],color:p.colors?.[s]||'#7F142A'})),uu)
+      return tooltipTable(r.label,names.filter(s=>r.values[s]!=null).map(s=>({name:s,value:r.values[s],color:p.colors?.[s]||'#7F142A'})),uu,show==='intensity_t_mwh'?2:undefined)
         +names.filter(s=>r.values[s]==null&&!r.notes?.[s]).map(s=>`<div class="tip-note">${h(s)}: no Ember data</div>`).join('')
         +names.filter(s=>r.notes?.[s]).map(s=>`<div class="tip-note">${h(s)}: ${h(r.notes[s])}</div>`).join('');};
     const titles={capacity_factor:'Coal power capacity factor',emissions_mt:'CO₂ emissions from coal power',generation_twh:'Coal power generation',intensity_t_mwh:'Emissions intensity of coal power',capacity_avg_mw:'Average operating coal capacity'};
     spec={...base,kind:'lines',timeSeries:true,parisOption:true,gaps:true,hollow,unit:uu,seriesNoun:'Places',integer:false,colors:series.length===1?{[series[0]]:'#7F142A'}:undefined,
-      title:`${titles[show]||data.utilName}, ${span}`,subtitle:['{series}'],tooltip:tip};
+      title:`${titles[show]||data.utilName}, ${span}`,subtitle:['{series}'],tooltip:tip,
+      // Emissions intensity moves by hundredths a year, so its values and tooltips show two decimals.
+      ...(show==='intensity_t_mwh'?{valueDecimals:2}:{})};
     const capText='GEM’s average operating and mothballed capacity (the mean of the start and end of each year)';
     // Years per place as ranges ("2023–2025, 2019"), for the footnote when hollow points are hidden.
     const ranges=ys=>ys.sort((a,b)=>a-b).reduce((out,y)=>{const last=out.at(-1);if(last&&y===last[1]+1)last[1]=y;else out.push([y,y]);return out;},[]).map(([a,b])=>a===b?`${a}`:`${a}–${b}`).join(', ');
@@ -603,7 +605,7 @@ function chartSpec(data){
     note=[show==='capacity_factor'?`Capacity factor is Ember’s coal power generation divided by what ${capText} would produce running all year.`
       :show==='emissions_mt'||show==='intensity_t_mwh'?'CO₂ is Ember’s coal power generation times the fleet’s emissions intensity in GEM’s unit data (heat rate by technology, size and age; emission factor by coal type).'
       :show==='capacity_avg_mw'?`Capacity is ${capText}.`:'Generation is Ember’s yearly coal power generation, including captive plants where Ember estimates them.',
-      'Groups and regions count only countries with Ember data.',
+      show==='capacity_avg_mw'?'':'Groups and regions count only countries with Ember data.',
       hollowSentence,
       (data.utilHidden||[]).length?`Capacity factors above 90% are left out, as Ember’s generation and GEM’s capacity don’t match (${data.utilHidden.join(', ')}).`:'',
       (data.utilChecks||[]).length?`Capacity factors below 10% need checking (${data.utilChecks.join(', ')}).`:'',
@@ -766,13 +768,15 @@ function chartSpec(data){
       const pick=names.includes(heatPick[view])?heatPick[view]:names[0];
       const opts=[showSel,...(names.length>1?[{key:'heatOf',label:change?'Change':'Status',choices:names.map(n=>[n,n]),value:pick,onChange:v=>{heatPick[view]=v;renderView();}}]:[]),
         {key:'heatTop',label:'Countries',choices:[['15','Top 15'],['20','Top 20'],['30','Top 30'],['all','All']],value:'20'},
-        {key:'heatScale',label:'Shading',choices:[['row','Each country’s own peak'],['shared','Same scale for all']],value:'row'}];
+        {key:'heatScale',label:'Shading',choices:[['row','Each country’s own peak'],['shared','Same scale for all']],value:'row'},
+        {key:'heatSort',label:'Order',choices:[['peakYear','Year of peak'],['peak','Peak'],['latest',`Latest (${labels.at(-1)})`],['alpha','A–Z']],value:'peakYear'}];
       spec={...spec,kind:'heatmap',heatSets:{[pick]:sets[pick]},heatOf:pick,heatCells:cells,unit:unitH,optionSelects:opts,legend:undefined,colors:undefined,hollow:undefined,parisOption:false,
         title:change?`Coal ${noun} recording a change to “${pick.toLowerCase()}”, by country`:`${sentence(pick)} coal ${noun} by country`,
         subtitle:[plantText,span,change?'Annual (H2 to H2)':annual?'Annual (H2) values':'Half-yearly',unitH],
         tooltip:i=>{const c=cells[i];if(!c)return '';return tooltipTable(`${c.country} · ${c.period}${change&&data.partialYear===c.period?' (first half only)':''}`,[{name:c.name,value:c.value,color:'#016B83'}],unitH);}};
       note='';
-      spec.sourceWith=x=>`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}. ${x.heatScale==='shared'?'Shading uses one scale for all countries.':'Each country is shaded against its own peak, so rows show when each rose and fell; hover for values.'} Countries with the highest peak first.${partNote}`;
+      spec.sourceWith=x=>{const by={peak:'by peak',latest:`by value in ${labels.at(-1)}`,alpha:'by name'}[x.heatSort]||'by the year of their peak, earliest first';
+        return `Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}. ${x.heatScale==='shared'?'Shading uses one scale for all countries.':'Each country is shaded against its own peak (shown beside its name).'} ${x.heatTop==='all'?'All countries with any,':`The ${x.heatTop||20} countries with the highest peak,`} ordered ${by}.${partNote}`;};
     }
   }else if(type==='line-zero'){
     const lineRows=rows.map(r=>({label:r.label,values:{Countries:r.value}}));
