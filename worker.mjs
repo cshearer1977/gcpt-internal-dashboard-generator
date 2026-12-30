@@ -651,8 +651,10 @@ elif view=='utilisation':
                 bits=[]
                 miss=[m for m in str(r.missing).split(', ') if m and m!='nan'] if isinstance(r.missing,str) else []
                 if miss:miss=', '.join(miss[:5])+(f' and {len(miss)-5} more' if len(miss)>5 else '')
-                if pd.notna(r.coverage) and 0<float(r.coverage)<0.999:bits.append(f"Partial: countries with {float(r.coverage):.0%} of capacity" + (f" (missing {miss})" if miss else ''))
-                if col in ('capacity_factor','capacity_avg_mw') and isinstance(r.check,str) and r.check:bits.append('Below 10%: check' if r.check=='Low' else 'Capacity factor above 90%: check')
+                # Average capacity counts every country, with or without Ember data, so only the measures
+                # built on Ember's generation are partial (or need the capacity-factor check).
+                if col!='capacity_avg_mw' and pd.notna(r.coverage) and 0<float(r.coverage)<0.999:bits.append(f"Partial: countries with {float(r.coverage):.0%} of capacity" + (f" (missing {miss})" if miss else ''))
+                if col=='capacity_factor' and isinstance(r.check,str) and r.check:bits.append('Below 10%: check' if r.check=='Low' else 'Capacity factor above 90%: check')
                 if bits:notes[g]='; '.join(bits)
             rows.append({'label':str(y),'values':vals,'unit':series_unit,'notes':notes})
         last_year=years[-1] if years else None

@@ -5509,7 +5509,7 @@ function chartSpec(data){
   spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${note.trim()?`. ${note.trim()}`:''}`;
   if(type==='operating-history'){spec.editKey=view;return spec;}
   if(type==='remaining'){spec.editKey=`${view}:remaining:${data.remainShare?'share':'capacity'}:${series.length>1?'many':'one'}`;return spec;}
-  if(type==='utilisation'){spec.editKey=`${view}:${data.utilShow}`;spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}; Ember, yearly electricity data${data.utilAccessed?` (accessed ${data.utilAccessed})`:''}${note.trim()?`. ${note.trim()}`:''}`;
+  if(type==='utilisation'){spec.editKey=`${view}:${data.utilShow}`;spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${data.utilShow==='capacity_avg_mw'?'':`; Ember, yearly electricity data${data.utilAccessed?` (accessed ${data.utilAccessed})`:''}`}${note.trim()?`. ${note.trim()}`:''}`; // average capacity is GEM's alone
     // With hollow points hidden (Options), the footnote names the years they marked.
     const [hs,ys]=spec.hollowSwap||[];if(hs)spec.hollowSource=spec.source.replace(hs,ys);return spec;}
   if(type==='status-today'){spec.editKey=`${view}:${spec.panels?'grid':'single'}`;return spec;}
