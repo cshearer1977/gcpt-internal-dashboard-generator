@@ -1,5 +1,5 @@
-import {CHANGE_COLOURS,schemeRank,refreshRegionPicker,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.31';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES,changeMenuOrder} from './dashboard-controls.js?v=20261229.31';
+import {CHANGE_COLOURS,schemeRank,refreshRegionPicker,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.34';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES,changeMenuOrder} from './dashboard-controls.js?v=20261229.34';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -109,7 +109,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261229.31',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261229.34',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -278,12 +278,12 @@ function chosenMeasures(){const m=[...document.querySelectorAll('#measures-filte
 document.querySelector('#measures-filter-wrap')?.addEventListener('change',e=>{if(!document.querySelector('#measures-filter-wrap input:checked')){e.target.checked=true;return;}renderView();});
 // Activity by year: which status changes count, from a checklist. Opens on the usual eight; any
 // change category can be added (the combined "Proposed (new or revived)" is left out so nothing counts twice).
-// Activity by year: the single changes listed in the picker, and the default set — the three combined
-// changes plus Permitted, Started operating and Retired (six legend entries). A dashboard built before
+// Activity by year: the single changes listed in the picker, and the default set — the two combined
+// proposal and construction changes plus Permitted, Started operating, Cancelled and Retired (six legend entries). A dashboard built before
 // the combined changes existed falls back to the single changes.
 const ACTIVITY_SINGLES=['Newly proposed','Re-proposed','Permitted','Started construction','Resumed construction','Started operating','Retired','Shelved','Cancelled'];
-const ACTIVITY_COMBINED_DEFAULT=['Proposed (new or revived)','Construction (started or resumed)','Shelved + Cancelled','Permitted','Started operating','Retired'];
-function activityDefault(){const all=metadata?.change_categories||[];return COMBINED_CHANGES.every(c=>all.includes(c))?ACTIVITY_COMBINED_DEFAULT:ACTIVITY_SINGLES.filter(c=>c!=='Shelved');}
+const ACTIVITY_COMBINED_DEFAULT=['Proposed (new or revived)','Construction (started or resumed)','Permitted','Started operating','Cancelled','Retired'];
+function activityDefault(){const all=metadata?.change_categories||[];return ['Proposed (new or revived)','Construction (started or resumed)'].every(c=>all.includes(c))?ACTIVITY_COMBINED_DEFAULT.filter(c=>c==='Permitted'||all.includes(c)):ACTIVITY_SINGLES.filter(c=>c!=='Shelved');}
 let activityCats=null; // null = the default set
 // A shared figure opened from a snapshot link (internal site), and the data behind the last figure drawn.
 let figureSnapshot=null,lastDraw=null;
