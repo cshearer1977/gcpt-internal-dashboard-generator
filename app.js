@@ -1,5 +1,5 @@
-import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.23';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES} from './dashboard-controls.js?v=20261229.23';
+import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.26';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES,changeMenuOrder} from './dashboard-controls.js?v=20261229.26';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -97,13 +97,19 @@ function showProgress(title, message){ setup.hidden=true;dashboard.hidden=true;e
 function showError(message){ progress.hidden=true;dashboard.hidden=true;errorPanel.hidden=false;$('#error-message').textContent=message; }
 function optionList(select, items, preferred){ select.replaceChildren(...items.map(item=>new Option(item,item))); if(preferred&&items.includes(preferred))select.value=preferred; }
 function statusLabel(value){return String(value).split(' ').map(word=>word==='+'?word:word.charAt(0).toUpperCase()+word.slice(1)).join(' ');}
-function statusOptionList(select,items,preferred){select.replaceChildren(...items.map(item=>new Option(statusLabel(item),item)));if(preferred&&items.includes(preferred))select.value=preferred;}
+// Status and change menus share one layout: the combined ones first (as in the Status trends picker),
+// then the single statuses or changes.
+function groupedOptions(select,groups,label,preferred){const all=groups.flatMap(([,list])=>list);
+  select.replaceChildren(...groups.filter(([,list])=>list.length).map(([title,list])=>{const g=document.createElement('optgroup');g.label=title;list.forEach(item=>g.append(new Option(label(item),item)));return g;}));
+  if(preferred&&all.includes(preferred))select.value=preferred;}
+function statusOptionList(select,items,preferred){groupedOptions(select,[['Combined statuses',items.filter(s=>/[A-Z]/.test(String(s).charAt(0)))],['Statuses',items.filter(s=>!/[A-Z]/.test(String(s).charAt(0)))]],statusLabel,preferred);}
+function changeOptionList(select,items,preferred){groupedOptions(select,[['Combined changes',items.filter(c=>COMBINED_CHANGES.includes(c))],['Status changes',changeMenuOrder(items.filter(c=>!COMBINED_CHANGES.includes(c)))]],c=>c,preferred);}
 function formatNumber(value){ const n=Number(value)||0; return new Intl.NumberFormat('en-US',{maximumFractionDigits:1}).format(n); }
 function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textContent || ''; }
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261229.23',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261229.26',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -214,7 +220,7 @@ function setView(view){
   $('#status-filter-wrap').hidden=!['half_totals','status_changes','status_today','country_compare','status_rank','status_all','changes_all','age'].includes(view);
   $('#status-filter-label').textContent=['status_changes','status_today','changes_all'].includes(view)?'Change':'Status';
   const selector=$('#filter-status'),mode=['status_changes','status_today','changes_all'].includes(view)?'changes':'statuses',items=mode==='changes'?changeItems():metadata.statuses;
-  if(selector.dataset.mode!==mode){(mode==='statuses'?statusOptionList:optionList)(selector,items,mode==='changes'?'Retired':'operating');selector.dataset.mode=mode;}
+  if(selector.dataset.mode!==mode){(mode==='statuses'?statusOptionList:changeOptionList)(selector,items,mode==='changes'?'Retired':'operating');selector.dataset.mode=mode;}
   // Countries by changes is always annual and chosen by year (below), so it has no intervals or half-years.
   $('#frequency-filter-wrap').hidden=!isTimeSeries||view==='changes_all';
   $('#start-filter-wrap').hidden=!isTimeSeries||view==='changes_all';
@@ -272,8 +278,13 @@ function chosenMeasures(){const m=[...document.querySelectorAll('#measures-filte
 document.querySelector('#measures-filter-wrap')?.addEventListener('change',e=>{if(!document.querySelector('#measures-filter-wrap input:checked')){e.target.checked=true;return;}renderView();});
 // Activity by year: which status changes count, from a checklist. Opens on the usual eight; any
 // change category can be added (the combined "Proposed (new or revived)" is left out so nothing counts twice).
-const ACTIVITY_DEFAULT=['Newly proposed','Re-proposed','Permitted','Started construction','Resumed construction','Started operating','Retired','Cancelled'];
-let activityCats=null; // null = the default eight
+// Activity by year: the single changes listed in the picker, and the default set — the three combined
+// changes plus Permitted, Started operating and Retired (six legend entries). A dashboard built before
+// the combined changes existed falls back to the single changes.
+const ACTIVITY_SINGLES=['Newly proposed','Re-proposed','Permitted','Started construction','Resumed construction','Started operating','Retired','Shelved','Cancelled'];
+const ACTIVITY_COMBINED_DEFAULT=['Proposed (new or revived)','Construction (started or resumed)','Shelved + Cancelled','Permitted','Started operating','Retired'];
+function activityDefault(){const all=metadata?.change_categories||[];return COMBINED_CHANGES.every(c=>all.includes(c))?ACTIVITY_COMBINED_DEFAULT:ACTIVITY_SINGLES.filter(c=>c!=='Shelved');}
+let activityCats=null; // null = the default set
 // A shared figure opened from a snapshot link (internal site), and the data behind the last figure drawn.
 let figureSnapshot=null,lastDraw=null;
 const restOfWorld={}; // view -> Rest of world shown (figure Options)
@@ -287,7 +298,7 @@ function buildActivityPicker(){
   $('#activity-scope-filter-wrap').after(w);
   w.addEventListener('change',e=>{const v=e.target?.value;
     if(e.target?.checked&&v){const clash=CHANGE_PARTS[v]||Object.keys(CHANGE_PARTS).filter(k=>CHANGE_PARTS[k].includes(v));w.querySelectorAll('.status-list input').forEach(i=>{if(clash.includes(i.value))i.checked=false;});}
-    const picked=[...w.querySelectorAll('.status-list input:checked')].map(i=>i.value),chosen=activityOrdered?keepOrder(activityCats||ACTIVITY_DEFAULT,picked):picked;
+    const picked=[...w.querySelectorAll('.status-list input:checked')].map(i=>i.value),chosen=activityOrdered?keepOrder(activityCats||activityDefault(),picked):picked;
     setActivityCats(chosen);renderView();});
   w.addEventListener('click',e=>{if(e.target.closest('.activity-default')){activityCats=null;activityOrdered=false;fillActivityPicker();renderView();}
     if(e.target.closest('.activity-clear')){activityCats=[];activityOrdered=false;fillActivityPicker();renderView();}});
@@ -316,7 +327,10 @@ function fillCountryPicker(){
   const options=[...$('#filter-status').options].filter(o=>!o.disabled&&o.value);
   const chosen=countryPicks[activeView]??=[$('#filter-status').value];
   $('#country-status-label').textContent=activeView==='changes_all'?'Changes':'Statuses';
-  box.innerHTML='<div class="region-picker-head"><div class="region-chips" hidden></div></div><div class="status-list">'+options.map(o=>`<label><input type="checkbox" value="${escText(o.value)}"${chosen.includes(o.value)?' checked':''}> ${escText(o.textContent)}</label>`).join('')+'</div><div class="activity-actions"><button type="button" class="country-clear link-button activity-clear">Clear all</button></div>';
+  const row=o=>`<label><input type="checkbox" value="${escText(o.value)}"${chosen.includes(o.value)?' checked':''}> ${escText(o.textContent)}</label>`;
+  // Grouped like the Status menu: combined statuses (or changes) first.
+  const groups=[...$('#filter-status').children].map(g=>g.tagName==='OPTGROUP'?[g.label,[...g.children].filter(o=>options.includes(o))]:['',[g].filter(o=>options.includes(o))]).filter(([,l])=>l.length);
+  box.innerHTML='<div class="region-picker-head"><div class="region-chips" hidden></div></div><div class="status-list">'+groups.map(([t,l])=>t?`<div class="region-group"><div class="region-group-title">${escText(t)}</div>${l.map(row).join('')}</div>`:l.map(row).join('')).join('')+'</div><div class="activity-actions"><button type="button" class="country-clear link-button activity-clear">Clear all</button></div>';
   syncCountrySummary();renderCountryChips();
 }
 function renderCountryChips(){const list=countryPicks[activeView]||[],label=v=>[...$('#filter-status').options].find(o=>o.value===v)?.textContent||v;
@@ -327,18 +341,18 @@ function syncCountrySummary(){const s=$('#country-status-summary');if(!s)return;
 function fillActivityPicker(){
   const box=$('#activity-cats-options');if(!box)return;
   const all=metadata.change_categories||[],combined=COMBINED_CHANGES.filter(c=>all.includes(c));
-  const extra=all.filter(c=>!ACTIVITY_DEFAULT.includes(c)&&!COMBINED_CHANGES.includes(c)&&c!=='No change'&&!String(c).startsWith('['));
-  const chosen=activityCats||ACTIVITY_DEFAULT,row=c=>`<label><input type="checkbox" value="${escText(c)}"${chosen.includes(c)?' checked':''}> ${escText(c)}</label>`;
+  const singles=ACTIVITY_SINGLES.filter(c=>all.includes(c)||c==='Permitted'),extra=all.filter(c=>!ACTIVITY_SINGLES.includes(c)&&!COMBINED_CHANGES.includes(c)&&c!=='No change'&&!String(c).startsWith('['));
+  const chosen=activityCats||activityDefault(),row=c=>`<label><input type="checkbox" value="${escText(c)}"${chosen.includes(c)?' checked':''}> ${escText(c)}</label>`;
   // Combined changes first; a combined change and its parts can't both count, so picking one clears the other.
-  box.innerHTML='<div class="region-picker-head"><div class="region-chips" hidden></div></div><div class="status-list">'+(combined.length?`<div class="region-group"><div class="region-group-title">Combined changes</div>${combined.map(row).join('')}</div><div class="region-group"><div class="region-group-title">Changes</div>`:'')+[...ACTIVITY_DEFAULT,...extra].map(row).join('')+(combined.length?'</div>':'')+'</div><div class="activity-actions"><button type="button" class="activity-default link-button">Default changes</button><button type="button" class="activity-clear link-button">Clear all</button></div>';
+  box.innerHTML='<div class="region-picker-head"><div class="region-chips" hidden></div></div><div class="status-list">'+(combined.length?`<div class="region-group"><div class="region-group-title">Combined changes</div>${combined.map(row).join('')}</div><div class="region-group"><div class="region-group-title">Changes</div>`:'')+changeMenuOrder([...singles,...extra]).map(row).join('')+(combined.length?'</div>':'')+'</div><div class="activity-actions"><button type="button" class="activity-default link-button">Default changes</button><button type="button" class="activity-clear link-button">Clear all</button></div>';
   syncActivitySummary();renderActivityChips();
 }
-// The default eight, in their default order, is stored as null (so shared links keep "Default").
-function setActivityCats(list){activityCats=!list.length?[]:!activityOrdered&&list.length===ACTIVITY_DEFAULT.length&&ACTIVITY_DEFAULT.every(c=>list.includes(c))?null:list;syncActivitySummary();renderActivityChips();}
+// The default set, in its default order, is stored as null (so shared links keep "Default").
+function setActivityCats(list){const d=activityDefault();activityCats=!list.length?[]:!activityOrdered&&list.length===d.length&&d.every(c=>list.includes(c))?null:list;syncActivitySummary();renderActivityChips();}
 // Until dragged, the chips show the chart's own (pipeline) order.
-function renderActivityChips(){const chosen=activityCats||ACTIVITY_DEFAULT,list=activityOrdered?chosen:chosen.map((c,i)=>[c,i]).sort((a,b)=>schemeRank('changes',a[0])-schemeRank('changes',b[0])||a[1]-b[1]).map(([c])=>c);
+function renderActivityChips(){const chosen=activityCats||activityDefault(),list=activityOrdered?chosen:chosen.map((c,i)=>[c,i]).sort((a,b)=>schemeRank('changes',a[0])-schemeRank('changes',b[0])||a[1]-b[1]).map(([c])=>c);
   orderChips($('#activity-cats-options .region-chips'),list,{onOrder:l=>{activityOrdered=true;setActivityCats(l);renderView();},onRemove:n=>{setActivityCats(list.filter(c=>c!==n));const i=[...document.querySelectorAll('#activity-cats-options .status-list input')].find(x=>x.value===n);if(i)i.checked=false;renderView();}});}
-function syncActivitySummary(){const s=$('#activity-cats-summary');if(!s)return;const n=(activityCats||ACTIVITY_DEFAULT).length;s.textContent=!activityCats?'Default (8 changes)':n?`${n} change${n===1?'':'s'}`:'None selected';}
+function syncActivitySummary(){const s=$('#activity-cats-summary');if(!s)return;const n=(activityCats||activityDefault()).length;s.textContent=!activityCats?`Default (${n} changes)`:n?`${n} change${n===1?'':'s'}`:'None selected';}
 // Closure commitments: Values applies to Today's fleet; the US pledge checkbox appears only while the
 // tracker has US phaseout pledges (it goes away by itself if they leave the data).
 function syncCommitFilters(view=activeView){const on=view==='commitments';$('#commit-values-filter-wrap').hidden=!on||$('#filter-commit-show').value!=='today';$('#commit-us-filter-wrap').hidden=!on||!metadata?.us_phaseout;$('#commit-construction-filter-wrap').hidden=!on;{const g=on?selectedGeographies():[];$('#commit-other-filter-wrap').hidden=!(g.includes('Global')&&g.length>1);}$('#plant-type-filter-wrap').hidden=on||['utilisation','profile','summary','public','overview'].includes(view);}
@@ -363,7 +377,7 @@ async function renderView(){
   if(!metadata)return;if(activeView==='commitments')syncCommitFilters();
   if(COUNTRY_VIEWS.includes(activeView)&&!(countryPicks[activeView]||[]).length){++latestRender;lastViewData=null;$('#download-view').disabled=true;$('#summary-cards').replaceChildren();$('#table-panel').replaceChildren();$('#chart-panel').hidden=false;$('#chart-panel').innerHTML=`<div class="empty-state">Choose at least one ${activeView==='changes_all'?'change':'status'}.</div>`;return;}
   if(activeView==='activity'&&activityCats&&!activityCats.length){++latestRender;lastViewData=null;$('#download-view').disabled=true;$('#summary-cards').replaceChildren();$('#table-panel').replaceChildren();$('#chart-panel').hidden=false;$('#chart-panel').innerHTML='<div class="empty-state">Choose at least one change in Changes.</div>';return;}
-  const token=++latestRender;const params={...(activeView==='summary'?summaryParams():{}),...(activeView==='public'?publicParams():{}),view:activeView,geography:['additions_retirements','operating_history','planned_retirements','age'].includes(activeView)?selectedGeographies()[0]:$('#filter-geography').value,geographies:['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],util_show:$('#filter-util-show').value,retire_show:$('#filter-retire-show').value,age_split:$('#filter-age-split').value,country:$('#filter-country').value,permit_scope:$('#filter-permit-scope').value,permit_show:$('#filter-permit-show').value,permit_layout:$('#filter-permit-layout').value,permit_by:$('#filter-permit-by').value,rest_of_world:!!restOfWorld[activeView],activity_categories:activityCats||undefined,statuses:COUNTRY_VIEWS.includes(activeView)?countryPicks[activeView]:undefined,commit_show:$('#filter-commit-show').value,count_us_phaseout:$('#filter-commit-us').checked,include_construction:$('#filter-commit-construction').checked,commit_other:!$('#commit-other-filter-wrap').hidden&&$('#filter-commit-other').checked,measures:chosenMeasures(),metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,within:$('#filter-within').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
+  const token=++latestRender;const params={...(activeView==='summary'?summaryParams():{}),...(activeView==='public'?publicParams():{}),view:activeView,geography:['additions_retirements','operating_history','planned_retirements','age'].includes(activeView)?selectedGeographies()[0]:$('#filter-geography').value,geographies:['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(activeView)?selectedGeographies():[$('#filter-geography').value],util_show:$('#filter-util-show').value,retire_show:$('#filter-retire-show').value,age_split:$('#filter-age-split').value,country:$('#filter-country').value,permit_scope:$('#filter-permit-scope').value,permit_show:$('#filter-permit-show').value,permit_layout:$('#filter-permit-layout').value,permit_by:$('#filter-permit-by').value,rest_of_world:!!restOfWorld[activeView],activity_categories:activeView==='activity'?(activityCats||activityDefault()):undefined,statuses:COUNTRY_VIEWS.includes(activeView)?countryPicks[activeView]:undefined,commit_show:$('#filter-commit-show').value,count_us_phaseout:$('#filter-commit-us').checked,include_construction:$('#filter-commit-construction').checked,commit_other:!$('#commit-other-filter-wrap').hidden&&$('#filter-commit-other').checked,measures:chosenMeasures(),metric:$('#filter-metric').value,plant_type:$('#filter-plant-type').value,period:$('#filter-period').value,period2:$('#filter-period2').value,activity_year:$('#filter-activity-year').value,activity_scope:$('#filter-activity-scope').value,within:$('#filter-within').value,status:$('#filter-status').value,frequency:$('#filter-frequency').value,capacity_unit:$('#filter-capacity-unit').value,start_period:$('#filter-start-period').value,end_period:$('#filter-end-period').value,start_year:$('#filter-start-year').value,end_year:$('#filter-end-year').value};
   // Shared figure (snapshot link): the figure's own data, saved with the link, draws it without the
   // calculation engine. Any change that needs new numbers loads the full dashboard instead.
   if(figureSnapshot){if(!figureSnapshot.ready)return;const key=JSON.stringify(params);
@@ -913,7 +927,8 @@ function captureFigure(){
     selects:Object.fromEntries([...document.querySelectorAll('.filter-bar select[id]')].map(s=>[s.id,s.value])),
     checks:Object.fromEntries([...document.querySelectorAll('.filter-bar input[type=checkbox][id]')].map(i=>[i.id,i.checked])),
     places:selectedGeographies(),placesDragged:placeOrderDragged(),compare:getCompareState(view),
-    activity:activityCats,activityOrdered,countryPicks:countryPicks[view]??null,restOfWorld:!!restOfWorld[view],charts:exportFigureState(view)};
+    // The changes actually chosen, never null: the default set can change between releases of this page.
+    activity:activityCats??activityDefault(),activityOrdered,countryPicks:countryPicks[view]??null,restOfWorld:!!restOfWorld[view],charts:exportFigureState(view)};
 }
 async function applyFigure(state){
   if(!state||state.v!==1||!views.some(([id])=>id===state.view))return false;
@@ -923,7 +938,12 @@ async function applyFigure(state){
   Object.entries(state.checks||{}).forEach(([id,v])=>{const el=document.getElementById(id);if(el)el.checked=!!v;});
   if(state.places?.length){viewGeographyState[view]=state.places;viewPlaceDragged[view]=!!state.placesDragged;}
   setCompareState(view,state.compare);
-  activityCats=state.activity??null;activityOrdered=!!state.activityOrdered;if(state.countryPicks)countryPicks[view]=state.countryPicks;
+  // Links made before the default changed saved null for "Default": that was the eight single changes,
+  // so they reopen with those. A saved list matching today's default (in its order) shows as Default.
+  {const OLD_ACTIVITY_DEFAULT=['Newly proposed','Re-proposed','Permitted','Started construction','Resumed construction','Started operating','Retired','Cancelled'];
+    activityOrdered=!!state.activityOrdered;
+    const saved=Array.isArray(state.activity)?state.activity:view==='activity'?OLD_ACTIVITY_DEFAULT:null,d=activityDefault();
+    activityCats=saved&&!activityOrdered&&saved.length===d.length&&d.every(c=>saved.includes(c))?null:saved;fillActivityPicker();}if(state.countryPicks)countryPicks[view]=state.countryPicks;
   restOfWorld[view]=!!state.restOfWorld; // Rest of world (figure Options) is kept by the page, so the link carries it
   importFigureState(state.charts,view);
   $('#chart-panel')._chart=null; // so the shared title and legend edits are not cleared as the page changes
