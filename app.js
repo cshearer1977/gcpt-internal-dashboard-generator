@@ -1,5 +1,5 @@
-import {CHANGE_COLOURS,schemeRank,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.27';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES,changeMenuOrder} from './dashboard-controls.js?v=20261229.27';
+import {CHANGE_COLOURS,schemeRank,refreshRegionPicker,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261229.29';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES,changeMenuOrder} from './dashboard-controls.js?v=20261229.29';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -109,7 +109,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261229.27',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261229.29',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -211,7 +211,7 @@ function updateGeographySummary(){const selected=selectedGeographies();$('#multi
 function captureViewFilters(view){if(!metadata||!view)return;viewFilterState[view]=Object.fromEntries(filterIds.map(id=>[id,$(`#${id}`).value]));if(['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','permits','commitments'].includes(view)){viewGeographyState[view]=selectedGeographies();viewPlaceDragged[view]=placeOrderDragged();}}
 function defaultViewFilters(view){return {'filter-geography':'Global','filter-metric':'capacity_mw','filter-plant-type':'All','filter-period':view==='country_compare'?(metadata.periods.includes('H2 2014')?'H2 2014':metadata.periods[0]):metadata.periods.at(-2)||metadata.latest_period,'filter-period2':metadata.latest_period,'filter-activity-year':(metadata.activity_periods||metadata.annual_periods).at(-1),'filter-activity-scope':'countries','filter-within':'Global','filter-permit-scope':'countries','filter-permit-show':'total','filter-permit-layout':'ranked','filter-permit-by':'year','filter-compare-view':'arrows','filter-status':view==='status_today'?(metadata.change_categories.includes('Proposed (new or revived)')?'Proposed (new or revived)':'Newly proposed'):['status_changes','changes_all'].includes(view)?'Retired':['status_all','country_compare'].includes(view)?'Active pipeline':'operating','filter-frequency':'annual','filter-capacity-unit':'gw','filter-start-period':['status_changes','status_today','changes_all'].includes(view)&&metadata.periods.includes('H1 2015')?'H1 2015':metadata.periods[0],'filter-end-period':metadata.latest_period,'filter-start-year':view==='changes_all'?String((metadata.annual_periods||[])[0]):view==='permits'?((metadata.permit_years||[]).includes('2005')?'2005':(metadata.permit_years||[])[0]):metadata.addition_years[0],'filter-end-year':view==='changes_all'?String((metadata.annual_periods||[]).at(String(metadata.latest_period).startsWith('H1')&&(metadata.annual_periods||[]).length>1?-2:-1)):view==='permits'?(metadata.permit_years||[]).at(-1):metadata.addition_years.at(-1)};}
 function restoreViewFilters(view){const state=viewFilterState[view]||defaultViewFilters(view);filterIds.forEach(id=>{const select=$(`#${id}`),value=state[id];if(select&&(select.options?[...select.options].some(option=>option.value===value):value!=null))select.value=value;});}
-function restoreGeographies(view){const saved=viewGeographyState[view]||(view==='permits'?['China','India']:['Global']);setPlaceOrder(saved,viewPlaceDragged[view]);const selected=new Set(saved);document.querySelectorAll('#multi-geography-options input').forEach(input=>input.checked=selected.has(input.value));updateGeographySummary();}
+function restoreGeographies(view){const saved=viewGeographyState[view]||(view==='permits'?['China','India']:['Global']);setPlaceOrder(saved,viewPlaceDragged[view]);const selected=new Set(saved);document.querySelectorAll('#multi-geography-options input').forEach(input=>input.checked=selected.has(input.value));refreshRegionPicker($('#multi-geography-options'));updateGeographySummary();}
 
 function setView(view){
   captureViewFilters(activeView);

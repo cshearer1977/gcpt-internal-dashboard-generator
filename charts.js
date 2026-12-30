@@ -521,10 +521,10 @@ function columnPlot(spec, x0, y0, w) {
   // period. Stacked bars carry totals; Shares carry the percentage inside each segment.
   if (spec.showValues) {
     const text = (v) => fmtValue(v, axisOff);
-    // Fill the panel: wide bars get labels sized to them (13–22 px); a bar tall and wide enough holds
+    // Fill the panel: wide bars get slightly larger labels (13–15 px); a bar tall and wide enough holds
     // its label inside, near the top, and a short one keeps it outside. Collisions use that size.
     const fill = spec.barFill === 'fill', paintW = kind === 'grouped' ? Math.max(1, sub * (k > 1 ? 0.86 : 1)) : bw;
-    const fs = fill ? Math.max(13, Math.min(22, Math.round(paintW * 0.16))) : 13, fsStyle = fs !== 13 ? `;font-size:${fs}px` : '';
+    const fs = fill ? Math.max(13, Math.min(15, Math.round(paintW * 0.12))) : 13, fsStyle = fs !== 13 ? `;font-size:${fs}px` : '';
     const label = (x, yy, t, fill = INK) => `<text class="t-value" data-v="1" x="${r1(x)}" y="${r1(yy)}" text-anchor="middle" style="fill:${fill}${fsStyle}">${esc(t)}</text>`;
     const inside = (x, v, color) => {
       if (!fill || !(v > 0)) return '';
@@ -2498,6 +2498,14 @@ export function setPlaceOrder(list = [], dragged = false) { placeOrder.list = [.
 export function placeOrderDragged() { return placeOrder.dragged; }
 
 const pickerStatus = (n) => `${n} of ${MAX_REGIONS} selected${n > 1 ? ' · Drag to reorder' : ''}`;
+// After the page ticks places itself (switching views, opening a link), bring the picker's count and
+// chips in line with the ticked boxes.
+export function refreshRegionPicker(box) {
+  if (!box) return;
+  const state = box.querySelector('.region-picker-status');
+  if (state) state.textContent = pickerStatus(box.querySelectorAll('.region-list input:checked').length);
+  renderRegionChips(box);
+}
 // The places currently chosen, as chips above the list: drag to reorder, × to remove.
 function renderRegionChips(box) {
   const holder = box.querySelector('.region-chips');
