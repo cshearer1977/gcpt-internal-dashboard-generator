@@ -1,5 +1,5 @@
-import {CHANGE_COLOURS,schemeRank,refreshRegionPicker,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261231.5';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES,changeMenuOrder} from './dashboard-controls.js?v=20261231.5';
+import {CHANGE_COLOURS,schemeRank,refreshRegionPicker,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261231.6';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES,changeMenuOrder} from './dashboard-controls.js?v=20261231.6';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -113,7 +113,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261231.5',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261231.6',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -239,6 +239,11 @@ function setView(view){
       if(yearMode==='change'&&String(metadata.latest_period).startsWith('H1'))[$('#filter-start-year'),$('#filter-end-year')].forEach(s=>{const o=[...s.options].find(x=>x.value===String(metadata.latest_period).slice(-4));if(o)o.textContent=`${o.value} (first half only)`;});}
   }
   $('#period2-filter-wrap').hidden=!['country_compare','status_rank'].includes(view);$('#compare-view-filter-wrap').hidden=view!=='country_compare';
+  // Countries by status / by changes: Show (number of countries, cumulative, heatmap) sits with the
+  // filters, so it's seen; the page keeps the choice per view.
+  {const wrap=$('#country-show-filter-wrap'),on=['status_all','changes_all'].includes(view);wrap.hidden=!on;
+    if(on){const sel=$('#filter-country-show'),items=[['count','Number of countries'],...(view==='changes_all'?[['cumulative','Cumulative countries']]:[]),['heatmap','Heatmap by country']];
+      sel.replaceChildren(...items.map(([v,t])=>new Option(t,v)));sel.value=items.some(([v])=>v===countryShow[view])?countryShow[view]:'count';}}
   const isMultiRegion=['half_totals','status_changes','status_today','additions_retirements','operating_history','utilisation','planned_retirements','age','commitments'].includes(view);
   $('#multi-geography-wrap').hidden=!isMultiRegion;
   $('#permit-scope-filter-wrap').hidden=view!=='permits';$('#measures-filter-wrap').hidden=view!=='additions_retirements';$('#permit-show-filter-wrap').hidden=view!=='permits';
@@ -362,6 +367,7 @@ function syncActivitySummary(){const s=$('#activity-cats-summary');if(!s)return;
 // tracker has US phaseout pledges (it goes away by itself if they leave the data).
 function syncCommitFilters(view=activeView){const on=view==='commitments';$('#commit-values-filter-wrap').hidden=!on||$('#filter-commit-show').value!=='today';$('#commit-us-filter-wrap').hidden=!on||!metadata?.us_phaseout;$('#commit-construction-filter-wrap').hidden=!on;{const g=on?selectedGeographies():[];$('#commit-other-filter-wrap').hidden=!(g.includes('Global')&&g.length>1);}$('#plant-type-filter-wrap').hidden=on||['utilisation','profile','summary','public','overview'].includes(view);}
 $('#filter-commit-show').addEventListener('change',()=>syncCommitFilters());
+$('#filter-country-show').addEventListener('change',e=>{countryShow[activeView]=e.target.value;renderView();});
 // Permits: Ranking or Over time applies to provinces and states.
 $('#filter-permit-scope').addEventListener('change',()=>{if(activeView==='permits')$('#permit-layout-filter-wrap').hidden=['countries','china','india'].includes($('#filter-permit-scope').value);syncPermitBy();});
 // Permits by year, quarter or month: only over time (China and India, or provinces and states over
@@ -754,8 +760,7 @@ function chartSpec(data){
     // of the values by country and period. The page keeps the choice per view; links carry it.
     const show=countryShow[view]==='cumulative'&&!change?'count':countryShow[view]||'count',labels=lineRows.map(r=>r.label);
     const partNote=change&&data.partialYear?` ${data.partialYear} covers only H2 ${Number(data.partialYear)-1} to H1 ${data.partialYear}, the latest update.`:'';
-    const showSel={key:'countryShow',label:'Show',choices:[['count','Number of countries'],...(change?[['cumulative','Cumulative countries']]:[]),['heatmap','Heatmap by country']],value:show,onChange:v=>{countryShow[view]=v;renderView();}};
-    spec.optionSelects=[showSel];
+    spec.optionSelects=[]; // Show itself is a filter above the figure (#filter-country-show)
     const tidy=(data.rows||[]).filter(r=>!r._summary);
     if(show==='cumulative'){
       // Countries that have recorded the change at least once from the first year shown onwards.
@@ -773,7 +778,7 @@ function chartSpec(data){
       const cells=[];
       // With several chosen, Options pick which one the heatmap shows (the page keeps it, for the title).
       const pick=names.includes(heatPick[view])?heatPick[view]:names[0];
-      const opts=[showSel,...(names.length>1?[{key:'heatOf',label:change?'Change':'Status',choices:names.map(n=>[n,n]),value:pick,onChange:v=>{heatPick[view]=v;renderView();}}]:[]),
+      const opts=[...(names.length>1?[{key:'heatOf',label:change?'Change':'Status',choices:names.map(n=>[n,n]),value:pick,onChange:v=>{heatPick[view]=v;renderView();}}]:[]),
         {key:'heatTop',label:'Countries',choices:[['15','Top 15'],['20','Top 20'],['30','Top 30'],['all','All']],value:'20'},
         {key:'heatScale',label:'Shading',choices:[['row','Each country’s own peak'],['shared','Same scale for all']],value:'row'},
         {key:'heatSort',label:'Order',choices:[['peakYear','Year of peak'],['peak','Peak'],['latest',`Latest (${labels.at(-1)})`],['alpha','A–Z']],value:'peakYear'}];
