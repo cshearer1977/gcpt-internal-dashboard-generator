@@ -245,6 +245,23 @@ function getGcptReferenceData() {
     emissions = '';
   }
 
+  // Monthly coal generation from two years back, for the provisional current year on the Capacity
+  // factor & emissions page (the year after Ember's latest annual figure). Optional: the build
+  // carries on without it.
+  let monthly = '';
+  try {
+    const from = (new Date().getFullYear() - 2) + '-01';
+    const monthlyResponse = UrlFetchApp.fetch(
+      'https://api.ember-energy.org/v1/electricity-generation/monthly?' + [
+        'api_key=' + encodeURIComponent(apiKey), 'is_aggregate_entity=false', 'series=Coal', 'start_date=' + from,
+      ].join('&'),
+      {muteHttpExceptions: true}
+    );
+    if (monthlyResponse.getResponseCode() === 200) monthly = coalOnly(monthlyResponse.getContentText());
+  } catch (error) {
+    monthly = '';
+  }
+
   const sheetId = properties.getProperty('GCPT_COMMITMENTS_SHEET_ID') ||
     '1CbQtzso2UWqSzij_aOYrZUTLW_fRls8f8VRvq7cl9qI';
   const tabName = properties.getProperty('GCPT_COMMITMENTS_TAB') || 'combined';
@@ -258,7 +275,7 @@ function getGcptReferenceData() {
   const csv = [wanted].concat(values.slice(1).map(row => indexes.map(index => row[index])))
     .map(row => row.map(value => '"' + String(value).replace(/"/g, '""') + '"').join(','))
     .join('\n');
-  return {ember: response.getContentText(), emissions, commitments: csv};
+  return {ember: response.getContentText(), emissions, monthly, commitments: csv};
 }
 
 function publishDashboard(period, data, extras) {

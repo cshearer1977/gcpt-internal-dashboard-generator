@@ -1,5 +1,5 @@
-import {CHANGE_COLOURS,schemeRank,refreshRegionPicker,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261231.1';
-import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES,changeMenuOrder} from './dashboard-controls.js?v=20261231.1';
+import {CHANGE_COLOURS,schemeRank,refreshRegionPicker,renderChart,exportBrief,formatValue,buildRegionOptions,MAX_REGIONS,seriesColors,orderPlaces,setPlaceOrder,placeOrderDragged,enableFigureLinks,exportFigureState,importFigureState,encodeFigure,decodeFigure,showFigureLink} from './charts.js?v=20261231.4';
+import {syncCompareControls,compareQuery,getCompareState,setCompareState,keepOrder,orderChips,setStatusRank,COMBINED_CHANGES,changeMenuOrder} from './dashboard-controls.js?v=20261231.4';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#generator-form');
 const setup = $('#setup');
@@ -113,7 +113,7 @@ function metricLabel(){ return $('#filter-metric').selectedOptions[0]?.textConte
 
 function ensureWorker(){
   if(worker) worker.terminate();
-  worker = new Worker('worker.mjs?v=20261231.1',{type:'module'});
+  worker = new Worker('worker.mjs?v=20261231.4',{type:'module'});
   worker.onmessage = event => {
     const msg=event.data;
     if(msg.type==='progress'){showProgress(msg.title,msg.message);return;}
@@ -610,6 +610,9 @@ function chartSpec(data){
       :show==='emissions_mt'||show==='intensity_t_mwh'?'CO₂ is Ember’s coal power generation times the fleet’s emissions intensity in GEM’s unit data (heat rate by technology, size and age; emission factor by coal type).'
       :show==='capacity_avg_mw'?`Capacity is ${capText}.`:'Generation is Ember’s yearly coal power generation, including captive plants where Ember estimates them.',
       show==='capacity_avg_mw'?'':'Groups and regions count only countries with Ember data.',
+      // The provisional year: Ember's monthly data, year to date, against the same months a year earlier.
+      data.utilProvisional?.year?(()=>{const P=data.utilProvisional,y=P.year,m=P.months.length===1&&!P.months[0].includes(' to ')?`${P.months[0]} ${y}`:`${y} to date (the months each country reports)`;
+        return `${y} is provisional (hollow): Ember’s ${y-1} annual coal generation scaled by the change in its monthly data, ${m} against the same months of ${y-1}. Places appear only where countries with monthly data hold at least 90% of the capacity.${show==='capacity_factor'?' The capacity factor counts those countries only.':` In regional totals, countries without monthly data are held at their ${y-1} level (no change assumed), so totals compare like with like; hover for the share.`} Ember’s annual figure replaces the estimate once published.`;})():'',
       hollowSentence,
       (data.utilHidden||[]).length?`Capacity factors above 90% are left out, as Ember’s generation and GEM’s capacity don’t match (${data.utilHidden.join(', ')}).`:'',
       (data.utilChecks||[]).length?`Capacity factors below 10% need checking (${data.utilChecks.join(', ')}).`:'',
@@ -935,7 +938,7 @@ function chartSpec(data){
   spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${note.trim()?`. ${note.trim()}`:''}`;
   if(type==='operating-history'){spec.editKey=view;return spec;}
   if(type==='remaining'){spec.editKey=`${view}:remaining:${data.remainShare?'share':'capacity'}:${series.length>1?'many':'one'}`;return spec;}
-  if(type==='utilisation'){spec.editKey=`${view}:${data.utilShow}`;spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${data.utilShow==='capacity_avg_mw'?'':`; Ember, yearly electricity data${data.utilAccessed?` (accessed ${data.utilAccessed})`:''}`}${note.trim()?`. ${note.trim()}`:''}`; // average capacity is GEM's alone
+  if(type==='utilisation'){spec.editKey=`${view}:${data.utilShow}`;spec.source=`Source: Global Energy Monitor, Global Coal Plant Tracker, ${releaseLabel(metadata.latest_period)}${data.utilShow==='capacity_avg_mw'?'':`; Ember, ${data.utilProvisional?.year?'yearly and monthly':'yearly'} electricity data${data.utilAccessed?` (accessed ${data.utilAccessed})`:''}`}${note.trim()?`. ${note.trim()}`:''}`; // average capacity is GEM's alone
     // With hollow points hidden (Options), the footnote names the years they marked.
     const [hs,ys]=spec.hollowSwap||[];if(hs)spec.hollowSource=spec.source.replace(hs,ys);return spec;}
   if(type==='status-today'){spec.editKey=`${view}:${spec.panels?'grid':'single'}`;return spec;}
@@ -1086,7 +1089,7 @@ function emberBundle(references){
   try{
     const parse=t=>{if(!t)return null;const p=JSON.parse(t);return (Array.isArray(p)?p:(p.data||[])).filter(r=>String(r.series).toLowerCase()==='coal');};
     const accessed=new Date().toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'});
-    return JSON.stringify({generation:parse(references?.ember),emissions:parse(references?.emissions),accessed});
+    return JSON.stringify({generation:parse(references?.ember),emissions:parse(references?.emissions),monthly:parse(references?.monthly),accessed});
   }catch{return null;}
 }
 // Units page: every unit in the selected place, its status each half-year as a strip of coloured

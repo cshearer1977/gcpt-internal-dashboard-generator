@@ -447,8 +447,50 @@ CF_CHECK_HIGH, CF_CHECK_LOW = 90, 10  # above 90%: not shown, as in the GCPT bui
 CF_COLUMNS = [
     "geography", "year", "capacity_avg_mw", "capacity_end_mw", "generation_twh", "capacity_factor",
     "emissions_mt", "intensity_t_mwh", "ember_emissions_mt", "coverage", "missing", "assumed_share",
-    "check", "ember_accessed",
+    "check", "ember_accessed", "provisional", "held_share", "held", "basis",
 ]
+# Provisional current year: Ember's annual series ends a year or more behind, so the year after its
+# latest annual figure is estimated from Ember's monthly data. Each country's last annual generation
+# is scaled by the change over the months reported in both years (e.g. Jan–Oct 2026 against Jan–Oct
+# 2025). A place is shown only when countries with monthly data hold at least CF_PROVISIONAL_COVERAGE
+# of its capacity; the annual figure replaces the estimate once Ember publishes it.
+CF_PROVISIONAL_MIN_MONTHS = 3
+CF_PROVISIONAL_COVERAGE = 0.9
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def _ember_monthly(payload) -> pd.DataFrame:
+    """Ember's monthly API rows as iso3 | year | month | value, coal only (empty when absent)."""
+    rows = payload.get("data", payload) if isinstance(payload, dict) else payload
+    frame = pd.DataFrame(rows or [])
+    if frame.empty or not {"entity_code", "date", "series", "generation_twh"} <= set(frame.columns):
+        return pd.DataFrame(columns=["iso3", "year", "month", "value"])
+    frame = frame[frame["series"].astype(str).str.casefold().eq("coal")]
+    date = pd.to_datetime(frame["date"].astype(str), errors="coerce")
+    out = pd.DataFrame({"iso3": frame["entity_code"].astype("string").str.upper().str.strip(), "year": date.dt.year,
+                        "month": date.dt.month, "value": pd.to_numeric(frame["generation_twh"], errors="coerce")})
+    out = out.dropna(subset=["iso3", "year", "month", "value"])
+    out[["year", "month"]] = out[["year", "month"]].astype(int)
+    return out.drop_duplicates(["iso3", "year", "month"], keep="last")
+
+
+def _provisional_generation(monthly: pd.DataFrame, gen: pd.Series, year: int) -> dict:
+    """iso3 -> (estimated generation in `year`, last common month) from the months both years report."""
+    out = {}
+    for iso, m in monthly.groupby("iso3"):
+        now = m[m["year"] == year].set_index("month")["value"]
+        before = m[m["year"] == year - 1].set_index("month")["value"]
+        common = sorted(set(now.index) & set(before.index))
+        # Months must run from January without gaps, so every country's window is a true year-to-date.
+        common = [c for i, c in enumerate(common, 1) if c == i]
+        annual = gen.get((iso, year - 1), np.nan)
+        if len(common) < CF_PROVISIONAL_MIN_MONTHS or not np.isfinite(annual):
+            continue
+        base = float(before.loc[common].sum())
+        if base <= 0:
+            continue
+        out[iso] = (float(annual) * float(now.loc[common].sum()) / base, common[-1])
+    return out
 
 
 def _ember_frame(payload, value_hint: str) -> pd.DataFrame:
@@ -491,6 +533,7 @@ def capacity_factor_history(latest: pd.DataFrame, units: pd.DataFrame, membershi
     if generation.empty:
         return pd.DataFrame(columns=CF_COLUMNS), info
     info.update(available=True, accessed=payload.get("accessed") or "", ember_latest_year=int(generation["year"].max()))
+    monthly = _ember_monthly(payload.get("monthly")) if payload.get("monthly") else _ember_monthly(None)
 
     u = units[["GEM unit/phase ID", "Country/Area", "Capacity (MW)", "Status", "Start year", "Retired year", *all_periods]].copy()
     extra = [c for c in ["Country ISO 3", "Heat rate (Btu per kWh)", "Emission factor (kg of CO2 per TJ)",
@@ -505,14 +548,24 @@ def capacity_factor_history(latest: pd.DataFrame, units: pd.DataFrame, membershi
     # Years: from 2000 to the last year with both a year-end status (H2) and Ember generation.
     h2_years = sorted(int(p[3:]) for p in all_periods if p.startswith("H2 "))
     last_year = min(max([CF_STATUS_FROM - 1] + h2_years), info["ember_latest_year"])
+    # The provisional year needs monthly data for it and a status at its end (H2) or, on a mid-year
+    # release, its middle (H1, so its capacity is the mean of last year-end and mid-year).
+    prov_year = info["ember_latest_year"] + 1
+    if (not monthly.empty and (monthly["year"] == prov_year).any() and prov_year > last_year
+            and (f"H2 {prov_year}" in all_periods or f"H1 {prov_year}" in all_periods) and f"H2 {prov_year - 1}" in all_periods):
+        info["provisional_year"] = prov_year
+        last_year = prov_year
+    else:
+        prov_year = None
     years = list(range(CF_FIRST_YEAR - 1, last_year + 1))
     running, assumed = {}, {}
     start_f = start.fillna(CF_FIRST_YEAR - 1).to_numpy()
     no_start = (ran & start.isna().to_numpy())
     no_retire = (status.eq("retired") & retired.isna()).to_numpy()
     for y in years:
-        if y >= CF_STATUS_FROM and f"H2 {y}" in all_periods:
-            s = u[f"H2 {y}"].astype("string").str.strip().str.lower()
+        end_period = f"H2 {y}" if f"H2 {y}" in all_periods else f"H1 {y}" if y == prov_year else None
+        if y >= CF_STATUS_FROM and end_period:
+            s = u[end_period].astype("string").str.strip().str.lower()
             running[y] = s.isin(["operating", "mothballed"]).to_numpy()
             assumed[y] = np.zeros(len(u), dtype=bool)
         else:
@@ -553,6 +606,20 @@ def capacity_factor_history(latest: pd.DataFrame, units: pd.DataFrame, membershi
     by_country["iso3"] = by_country["country"].map(country_iso)
     keys = list(zip(by_country["iso3"], by_country["year"]))
     by_country["generation_twh"] = [gen.get(k, np.nan) if isinstance(k[0], str) else np.nan for k in keys]
+    by_country["prov_month"] = np.nan
+    by_country["held"] = False
+    if prov_year:
+        prov = _provisional_generation(monthly, gen, prov_year)
+        at = by_country["year"] == prov_year
+        by_country.loc[at, "generation_twh"] = by_country.loc[at, "iso3"].map(lambda c: prov.get(c, (np.nan, np.nan))[0] if isinstance(c, str) else np.nan)
+        by_country.loc[at, "prov_month"] = by_country.loc[at, "iso3"].map(lambda c: prov.get(c, (np.nan, np.nan))[1] if isinstance(c, str) else np.nan)
+        # A country without usable monthly data keeps its last annual generation in group totals
+        # (no change assumed), so a country that stops reporting can't show up as a fall in a
+        # region's generation or CO2. Capacity factors and the coverage threshold use monthly data only.
+        held = at & by_country["generation_twh"].isna() & by_country["iso3"].map(lambda c: isinstance(c, str) and np.isfinite(gen.get((c, prov_year - 1), np.nan)))
+        by_country.loc[held, "generation_twh"] = by_country.loc[held, "iso3"].map(lambda c: gen.get((c, prov_year - 1)))
+        by_country.loc[held, "held"] = True
+        info["provisional_countries"] = len(prov)
     by_country["ember_emissions_mt"] = [em.get(k, np.nan) if em is not None and isinstance(k[0], str) else np.nan for k in keys]
     by_country["intensity"] = np.where(by_country["capacity_avg_mw"] > 0, by_country["wi"] / by_country["capacity_avg_mw"].where(by_country["capacity_avg_mw"] > 0), np.nan)
     by_country["emissions_mt"] = by_country["generation_twh"] * by_country["intensity"]
@@ -571,21 +638,51 @@ def capacity_factor_history(latest: pd.DataFrame, units: pd.DataFrame, membershi
     cov = data[data["covered"]]
     g = data.groupby(["geography", "year"]).agg(capacity_avg_mw=("capacity_avg_mw", "sum"), capacity_end_mw=("capacity_end_mw", "sum"),
                                                assumed=("assumed", "sum"))
+    cov = cov.assign(mon_cap=cov["capacity_avg_mw"].where(~cov["held"], 0), mon_gen=cov["generation_twh"].where(~cov["held"], 0),
+                     held_cap=cov["capacity_avg_mw"].where(cov["held"], 0))
+    held_names = (cov[cov["held"]].sort_values("capacity_avg_mw", ascending=False).groupby(["geography", "year"])["Country/Area"].agg(lambda s: ", ".join(s)))
     gc = cov.groupby(["geography", "year"]).agg(cov_cap=("capacity_avg_mw", "sum"), generation_twh=("generation_twh", "sum"),
+                                                mon_cap=("mon_cap", "sum"), mon_gen=("mon_gen", "sum"), held_cap=("held_cap", "sum"),
                                                 emissions_mt=("emissions_mt", "sum"),
-                                                ember_emissions_mt=("ember_emissions_mt", lambda s: s.sum() if s.notna().all() else np.nan))
+                                                ember_emissions_mt=("ember_emissions_mt", lambda s: s.sum() if s.notna().all() else np.nan),
+                                                prov_lo=("prov_month", "min"), prov_hi=("prov_month", "max"))
     missing = (data[~data["covered"]].sort_values("capacity_avg_mw", ascending=False)
                .groupby(["geography", "year"])["Country/Area"].agg(lambda s: ", ".join(s)))
-    out = g.join(gc).join(missing.rename("missing")).reset_index()
+    out = g.join(gc).join(missing.rename("missing")).join(held_names.rename("held")).reset_index()
     # Capacity at the end of a year counts units even when none ran on average (e.g. a first unit
     # commissioned that year), so keep every place-year with capacity at either end.
     out["coverage"] = (out["cov_cap"].fillna(0) / out["capacity_avg_mw"]).round(4)
     out["capacity_factor"] = out["generation_twh"] * 1e6 / (out["cov_cap"] * 8760) * 100
     out.loc[out["cov_cap"].fillna(0) <= 0, ["capacity_factor", "generation_twh", "emissions_mt", "ember_emissions_mt"]] = np.nan
+    # The provisional year: shown only where countries with monthly data hold enough of the capacity,
+    # labelled with the months it rests on ("Jan–Oct", or "Jan–Sep to Jan–Nov" when countries differ).
+    # Its capacity factor and coverage count only countries with monthly data; generation and CO2
+    # also count countries held at last year's annual figure (held_share of capacity, named in held).
+    out["provisional"] = ""
+    out["held_share"] = 0.0
+    out["basis"] = np.where(out["generation_twh"].notna(), "Yearly", "No Ember data")
+    if prov_year:
+        at = out["year"] == prov_year
+        mon_cap = out["mon_cap"].fillna(0)
+        out.loc[at, "coverage"] = (mon_cap / out["capacity_avg_mw"]).round(4)[at]
+        out.loc[at, "capacity_factor"] = (out["mon_gen"] * 1e6 / (mon_cap.where(mon_cap > 0) * 8760) * 100)[at]
+        out.loc[at, "held_share"] = (out["held_cap"].fillna(0) / out["capacity_avg_mw"]).round(4)[at]
+        label = lambda lo, hi: "" if pd.isna(hi) else f"Jan–{MONTHS[int(hi) - 1]}" if lo == hi else f"Jan–{MONTHS[int(lo) - 1]} to Jan–{MONTHS[int(hi) - 1]}"
+        out.loc[at, "provisional"] = [label(lo, hi) for lo, hi in zip(out.loc[at, "prov_lo"], out.loc[at, "prov_hi"])]
+        none = at & out["prov_hi"].isna()
+        low = at & out["prov_hi"].notna() & (out["coverage"] < CF_PROVISIONAL_COVERAGE)
+        out.loc[none | low, ["capacity_factor", "generation_twh", "emissions_mt", "ember_emissions_mt"]] = np.nan
+        out.loc[none, "basis"] = "No monthly estimate"
+        out.loc[low, "basis"] = f"Below {CF_PROVISIONAL_COVERAGE:.0%} monthly coverage"
+        ok = at & ~none & ~low
+        out.loc[ok, "basis"] = [f"Monthly, {p} (provisional)" + (f"; {h:.0%} of capacity held at {prov_year - 1}" if h >= 0.005 else "")
+                                for p, h in zip(out.loc[ok, "provisional"], out.loc[ok, "held_share"])]
+        out.loc[none | low, "provisional"] = ""
     out["intensity_t_mwh"] = out["emissions_mt"] / out["generation_twh"]
     out["assumed_share"] = (out["assumed"] / out["capacity_avg_mw"]).round(4)
     out["check"] = np.where(out["capacity_factor"] > CF_CHECK_HIGH, "High", np.where(out["capacity_factor"] < CF_CHECK_LOW, "Low", ""))
     out["missing"] = out["missing"].fillna("")
+    out["held"] = out["held"].fillna("")
     for col, digits in [("capacity_avg_mw", 1), ("capacity_end_mw", 1), ("generation_twh", 3), ("capacity_factor", 2),
                         ("emissions_mt", 3), ("intensity_t_mwh", 4), ("ember_emissions_mt", 3)]:
         out[col] = out[col].round(digits)

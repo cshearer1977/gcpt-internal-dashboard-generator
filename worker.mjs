@@ -649,11 +649,22 @@ elif view=='utilisation':
                     vals[g]=None;notes[g]=f"Above 90% ({float(r.capacity_factor):.0f}%): not shown; Ember generation and GEM capacity don't match";continue
                 if vals[g] is None:continue
                 bits=[]
+                # The provisional year (Ember monthly data, year to date): everything but GEM's own capacity.
+                pv=getattr(r,'provisional','');pv=pv if isinstance(pv,str) else ''
+                if pv and col!='capacity_avg_mw':bits.append(f"Provisional: Ember monthly data, {pv} {y} against the same months of {y-1}" if ' to ' not in pv else f"Provisional: Ember monthly data, {y} to date ({pv.replace(' to ',' or ')}, by country) against the same months of {y-1}")
                 miss=[m for m in str(r.missing).split(', ') if m and m!='nan'] if isinstance(r.missing,str) else []
                 if miss:miss=', '.join(miss[:5])+(f' and {len(miss)-5} more' if len(miss)>5 else '')
                 # Average capacity counts every country, with or without Ember data, so only the measures
                 # built on Ember's generation are partial (or need the capacity-factor check).
-                if col!='capacity_avg_mw' and pd.notna(r.coverage) and 0<float(r.coverage)<0.999:bits.append(f"Partial: countries with {float(r.coverage):.0%} of capacity" + (f" (missing {miss})" if miss else ''))
+                hs=float(getattr(r,'held_share',0) or 0) if pd.notna(getattr(r,'held_share',0)) else 0.0
+                hn=[m for m in str(getattr(r,'held','') or '').split(', ') if m and m!='nan'];hn=', '.join(hn[:5])+(f' and {len(hn)-5} more' if len(hn)>5 else '')
+                if pv and col!='capacity_avg_mw':
+                    # Provisional year: say what the estimate rests on, not the usual partial coverage.
+                    if col=='capacity_factor' and float(r.coverage)<0.999:bits.append(f"From countries with monthly data ({float(r.coverage):.0%} of capacity)")
+                    if col!='capacity_factor' and pd.notna(r.coverage) and float(r.coverage)<0.999:bits.append(f"Monthly data for {float(r.coverage):.0%} of capacity")
+                    if col!='capacity_factor' and hs>=0.005:bits.append(f"{hs:.0%} of capacity held at {y-1} levels (no monthly data: {hn})")
+                    if miss and col!='capacity_factor':bits.append(f"Not counted (no Ember data): {miss}")
+                elif col!='capacity_avg_mw' and pd.notna(r.coverage) and 0<float(r.coverage)<0.999:bits.append(f"Partial: countries with {float(r.coverage):.0%} of capacity" + (f" (missing {miss})" if miss else ''))
                 if col=='capacity_factor' and isinstance(r.check,str) and r.check:bits.append('Below 10%: check' if r.check=='Low' else 'Capacity factor above 90%: check')
                 if bits:notes[g]='; '.join(bits)
             rows.append({'label':str(y),'values':vals,'unit':series_unit,'notes':notes})
@@ -665,7 +676,8 @@ elif view=='utilisation':
         for g in geos[:4]:
             if last_year is None:break
             r=info(g,last_year);v=val(g,last_year)
-            tag=''
+            pv=getattr(r,'provisional','') if r is not None else '';pv=pv if isinstance(pv,str) else ''
+            tag=' (provisional)' if pv and col!='capacity_avg_mw' else ''
             hidden_high=col=='capacity_factor' and r is not None and isinstance(r.check,str) and r.check=='High' and v is not None
             value='Not shown (>90%)' if hidden_high else (f"{fmt_u(v)}{'%' if series_unit=='%' else ' '+series_unit}" if v is not None else 'No Ember data')
             result['cards'].append(card(f"{g} · {name}, {last_year}{tag}",value))
@@ -676,14 +688,18 @@ elif view=='utilisation':
         hidden=sorted({g for r in rows for g,n in r['notes'].items() if n.startswith('Above 90%')})
         result['chartType']='utilisation';result['series']=geos;result['chart']=rows
         result['utilShow']=col;result['utilName']=name;result['utilUnit']=series_unit;result['utilPartial']=partial;result['utilChecks']=checks;result['utilHidden']=hidden
-        result['utilProvisional']=''
+        _pv=d[d['provisional'].fillna('').astype(str).str.len().gt(0)] if 'provisional' in d.columns else d.iloc[0:0];_pv=_pv[_pv[col].notna()] if len(_pv) and col in _pv.columns else _pv
+        result['utilProvisional']={'year':int(_pv['year'].iloc[0]),'months':sorted(set(_pv['provisional'].astype(str))),'places':sorted(set(_pv['geography'].astype(str))&set(geos))} if len(_pv) and col!='capacity_avg_mw' else ''
         result['utilSubnational']=sub
         result['utilAccessed']=str(_util['ember_accessed'].dropna().iloc[0]) if 'ember_accessed' in _util.columns and _util['ember_accessed'].notna().any() else ''
         cols=[('geography','Place',False),('year','Year',False),('capacity_factor','Capacity factor (%)',True),('generation_twh','Coal power generation (TWh, Ember)',True),
               ('emissions_mt','CO₂ (Mt, GEM estimate)',True),('ember_emissions_mt','CO₂e (Mt, Ember)',True),('intensity_t_mwh','Emissions intensity (t CO₂/MWh)',True),
               ('capacity_avg_mw','Average operating capacity (MW)',True),('capacity_end_mw','Year-end operating capacity (MW)',True),('coverage','Capacity with Ember data (%)',True),
-              ('missing','Countries without Ember data',False),('assumed_share','Capacity on assumed start or retirement years (%)',True),('check','Check',False)]
+              ('missing','Countries without Ember data',False),('assumed_share','Capacity on assumed start or retirement years (%)',True),('check','Check',False),('basis','Ember basis',False)]
         t=d.sort_values(['geography','year']).copy()
+        if 'basis' not in t.columns:
+            _p=t['provisional'] if 'provisional' in t.columns else pd.Series('',index=t.index)
+            t['basis']=[f"Monthly, {p} (provisional)" if isinstance(p,str) and p else 'Yearly' for p in _p]
         t['coverage']=(t['coverage']*100).round(1);t['assumed_share']=(t['assumed_share']*100).round(1)
         order={g:i for i,g in enumerate(geos)};t=t.assign(_o=t.geography.map(order)).sort_values(['_o','year'])
         result['columns']=[{'key':k,'label':l,'numeric':n} for k,l,n in cols]

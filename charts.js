@@ -346,8 +346,8 @@ function linePlot(spec, x0, y0, w) {
   });
   if (n === 1) drawn.forEach((s) => { svg += `<circle cx="${x(0)}" cy="${r1(y(last(s)))}" r="4" fill="${colors[s]}"/>`; });
   if (series.length === 1 && drawn.length && n) {
-    const s = drawn[0], yy = r1(y(last(s))), xe = x(lastIdx(s));
-    svg += `<circle cx="${xe}" cy="${yy}" r="4.5" fill="${colors[s]}" stroke="#fff" stroke-width="1.5"/><text class="t-label" data-v="1" x="${xe + 10}" y="${yy + 5}">${esc(endText(s))}</text>`;
+    const s = drawn[0], yy = r1(y(last(s))), xe = x(lastIdx(s)), open = (spec.hollow?.[s] || []).includes(lastIdx(s)); // a hollow latest point (e.g. provisional) stays hollow
+    svg += `<circle cx="${xe}" cy="${yy}" r="4.5" fill="${open ? '#fff' : colors[s]}" stroke="${open ? colors[s] : '#fff'}" stroke-width="${open ? 2 : 1.5}"/><text class="t-label" data-v="1" x="${xe + 10}" y="${yy + 5}">${esc(endText(s))}</text>`;
   } else if (direct && n && (drawn.length || ref)) {
     // Direct labels at line ends, nudged apart so they never collide.
     const items = [...drawn.map((s) => ({ s, y: y(endY(s)) })), ...(ref ? [{ s: REF, y: y(refLast) }] : [])].sort((a, b) => a.y - b.y);
@@ -358,7 +358,8 @@ function linePlot(spec, x0, y0, w) {
     for (let i = items.length - 2; i >= 0; i--) items[i].y = Math.min(items[i].y, items[i + 1].y - lgap);
     items.forEach(({ s, y: ly }) => {
       const ex = x(s === REF ? n - 1 : lastIdx(s)), ey = r1(y(s === REF ? refLast : endY(s)));
-      svg += `<circle cx="${ex}" cy="${ey}" r="4" fill="${ink(s)}"/><path d="M${ex + 6},${ey} L${ex + 12},${r1(ly)} L${ex + 18},${r1(ly)}" fill="none" stroke="${ink(s)}" stroke-width="1.5"/><text class="t-label" x="${ex + 22}" y="${r1(ly) + Math.round(ls * 0.31)}" fill="${INK}"${lstyle}>${esc(nameOf(s))}</text>`;
+      const open = s !== REF && (spec.hollow?.[s] || []).includes(lastIdx(s));
+      svg += `<circle cx="${ex}" cy="${ey}" r="4" fill="${open ? '#fff' : ink(s)}"${open ? ` stroke="${ink(s)}" stroke-width="2"` : ''}/><path d="M${ex + 6},${ey} L${ex + 12},${r1(ly)} L${ex + 18},${r1(ly)}" fill="none" stroke="${ink(s)}" stroke-width="1.5"/><text class="t-label" x="${ex + 22}" y="${r1(ly) + Math.round(ls * 0.31)}" fill="${INK}"${lstyle}>${esc(nameOf(s))}</text>`;
     });
   }
   // Value labels on the chosen points (first and last by default). A single line already shows its
